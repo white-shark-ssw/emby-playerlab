@@ -5,13 +5,13 @@
 ## 当前基线
 
 - **OnePlayer 0.15.39 / Build306**：2026-10-09 真机验收通过，已合并到 `main`（PR #294，`dca5f14`）。
-- 下一个可用 Build 号：**307**（占号时在下表登记，并把这里加一）。
+- 下一个可用 Build 号：**308**（占号时在下表登记，并把这里加一）。
 
 ## 进行中任务
 
 | 任务文件 | 分支 / PR | 负责人 / 工具 | 已占 Build | 状态 |
 |---|---|---|---|---|
-| `tasks/seek-volume.md`（BACKLOG #4 #3） | `fix/seek-volume` | 用户本人的 Claude | — | 开工中 |
+| `tasks/seek-volume.md`（BACKLOG #4 #3） | `fix/seek-volume` | 用户本人的 Claude | 307（0.15.40） | 开工中 |
 | `tasks/pip-rotation.md`（BACKLOG #6 #5） | `feat/pip-rotation` | 同事的 Claude | — | 待开工：先出方案给用户确认 |
 | `tasks/library-ui.md`（BACKLOG #1 #2 + 删除死代码） | `fix/library-ui` | Antigravity (Gemini) | — | 待开工 |
 | `tasks/aether-multi-engine-comparison.md` | 见任务文件 | — | Build235（未出包） | 暂停中，自 2026-08 起未推进 |
