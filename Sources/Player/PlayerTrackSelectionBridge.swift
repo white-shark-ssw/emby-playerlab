@@ -33,9 +33,10 @@ struct PlayerSelectableTrack: Identifiable, Hashable {
 
 @MainActor
 extension PlayerController {
-    var supportsInteractiveTrackSelection: Bool { avPlayer?.currentItem != nil }
+    var supportsInteractiveTrackSelection: Bool { avPlayer?.currentItem != nil || mpvTrackEngine != nil }
 
     func selectableTracks() -> [PlayerSelectableTrack] {
+        if let mpv = mpvTrackEngine { return mpvSelectableTracks(mpv) }
         guard let item = avPlayer?.currentItem else { return [] }
         var result: [PlayerSelectableTrack] = []
         result.append(contentsOf: selectableTracks(kind: .audio, item: item))
@@ -45,6 +46,7 @@ extension PlayerController {
 
     @discardableResult
     func selectTrack(_ track: PlayerSelectableTrack) -> Bool {
+        if let mpv = mpvTrackEngine { return mpvSelectTrack(track, engine: mpv) }
         guard let player = avPlayer,
               let item = player.currentItem,
               let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: track.kind.characteristic) else { return false }

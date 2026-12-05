@@ -230,8 +230,8 @@ private struct PlayerSessionScreen: View {
                 source: controller.source,
                 currentRate: sessionOverrides.basePlaybackRate,
                 onRateSelected: applyBasePlaybackRate,
-                trackProvider: { controller.selectableTracks() },
-                onTrackSelected: { controller.selectTrack($0) }
+                adjustmentValue: { controller.playbackAdjustment($0) },
+                onAdjustmentChanged: { controller.setPlaybackAdjustment($0, $1) }
             )
         }
     }
@@ -403,6 +403,12 @@ private struct PlayerSessionScreen: View {
 
             PlayerBottomFunctionBar(
                 tracksEnabled: hasTrackInfo && controller.supportsInteractiveTrackSelection,
+                adjustmentsAvailable: controller.supportsPlaybackAdjustments,
+                trackProvider: { controller.selectableTracks() },
+                onTrackSelected: { _ = controller.selectTrack($0); scheduleControlsHide() },
+                onTrackMenuVisibilityChanged: { visible in
+                    if visible { controlsHideWorkItem?.cancel() } else { scheduleControlsHide() }
+                },
                 showsEpisodes: episodeCoordinator.contextAvailable,
                 currentRate: sessionOverrides.basePlaybackRate,
                 settingsPresented: playbackSettingsPresented,
@@ -903,7 +909,7 @@ private struct PlayerSessionScreen: View {
             activePanel = nil
             withAnimation(.easeOut(duration: 0.20)) { episodePanelPresented = true }
             Task { await episodeCoordinator.prepareForPlayback() }
-        case .info, .tracks, .speed:
+        case .info, .speed, .audioDelay, .subtitleSettings:
             episodePanelPresented = false
             activePanel = panel
         }

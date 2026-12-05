@@ -398,4 +398,5 @@ struct ResolvedPlaybackSource: Identifiable, Hashable {
     let initialPlaybackPositionTicks: Int64?
     let url: URL
     let headers: [String: String]
+    var externalSubtitles: [EmbyExternalSubtitle] = []
 }

@@ -7,6 +7,8 @@ struct PlayerFloatingPanelOverlay: View {
     let source: ResolvedPlaybackSource
     let currentRate: Double
     let onRateSelected: (Double) -> Void
+    let adjustmentValue: (MPVAdjustableProperty) -> Double?
+    let onAdjustmentChanged: (MPVAdjustableProperty, Double) -> Void
     let onDismiss: () -> Void
 
     var body: some View {
@@ -29,14 +31,25 @@ struct PlayerFloatingPanelOverlay: View {
                         onDismiss()
                     })
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                    .padding(.trailing, floatingHorizontalInset(width: geometry.size.width))
+                    .padding(.trailing, Self.trailingPanelInset)
                     .padding(.bottom, 40)
-                case .tracks, .episodes:
+                case .audioDelay:
+                    PlayerAudioDelayFloatingPanel(read: adjustmentValue, write: onAdjustmentChanged)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                        .padding(.trailing, Self.trailingPanelInset)
+                case .subtitleSettings:
+                    PlayerSubtitleSettingsFloatingPanel(read: adjustmentValue, write: onAdjustmentChanged)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                        .padding(.trailing, Self.trailingPanelInset)
+                case .episodes:
                     EmptyView()
                 }
             }
         }
     }
+
+    // 右侧弹窗贴近屏幕边缘（安全区内），少挡画面。
+    private static let trailingPanelInset: CGFloat = 12
 
     private func floatingHorizontalInset(width: CGFloat) -> CGFloat {
         min(116, max(72, width * 0.10))
@@ -250,4 +263,178 @@ private struct PlayerInfoField: Identifiable {
     let title: String
     let value: String
     var id: String { title + "=" + value }
+}
+
+private struct PlayerAudioDelayFloatingPanel: View {
+    let read: (MPVAdjustableProperty) -> Double?
+    let write: (MPVAdjustableProperty, Double) -> Void
+
+    @State private var delay = 0.0
+
+    var body: some View {
+        PlayerFloatingPanelChrome(width: 280) {
+            VStack(alignment: .leading, spacing: 12) {
+                PlayerAdjustmentPanelTitle(title: "音频延迟")
+                PlayerAdjustmentRow(title: "音频延迟", value: $delay, range: -5...5, step: 0.1, format: { String(format: "%.1fs", $0) }) { write(.audioDelay, $0) }
+                PlayerAdjustmentNote(text: "正值：声音推后；负值：声音提前")
+                PlayerAdjustmentResetButton {
+                    delay = 0
+                    write(.audioDelay, 0)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+            .padding(.bottom, 4)
+        }
+        .onAppear { delay = read(.audioDelay) ?? 0 }
+    }
+}
+
+private struct PlayerSubtitleSettingsFloatingPanel: View {
+    let read: (MPVAdjustableProperty) -> Double?
+    let write: (MPVAdjustableProperty, Double) -> Void
+
+    @AppStorage(PlayerSubtitleStyle.scaleKey) private var scale = 1.0
+    @AppStorage(PlayerSubtitleStyle.positionOffsetKey) private var positionOffset = 0.0
+    @State private var delay = 0.0
+
+    var body: some View {
+        PlayerFloatingPanelChrome(width: 280) {
+            VStack(alignment: .leading, spacing: 12) {
+                PlayerAdjustmentPanelTitle(title: "字幕设置")
+                PlayerAdjustmentRow(title: "字幕延迟", value: $delay, range: -10...10, step: 0.1, format: { String(format: "%.1fs", $0) }) { write(.subtitleDelay, $0) }
+                PlayerAdjustmentRow(title: "字幕大小", value: $scale, range: 0.5...2.5, step: 0.05, format: { String(format: "%.2f", $0) }) { write(.subtitleScale, $0) }
+                PlayerAdjustmentRow(title: "垂直位置", value: $positionOffset, range: -10...50, step: 1, format: { String(format: "%.0f", $0) }) {
+                    write(.subtitlePosition, PlayerSubtitleStyle(scale: scale, positionOffset: $0).mpvPosition)
+                }
+                PlayerAdjustmentNote(text: "延迟只对本次播放生效；大小和位置会记住。")
+                PlayerAdjustmentResetButton {
+                    delay = 0
+                    scale = 1
+                    positionOffset = 0
+                    write(.subtitleDelay, 0)
+                    write(.subtitleScale, 1)
+                    write(.subtitlePosition, PlayerSubtitleStyle(scale: 1, positionOffset: 0).mpvPosition)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+            .padding(.bottom, 4)
+        }
+        .onAppear { delay = read(.subtitleDelay) ?? 0 }
+    }
+}
+
+private struct PlayerAdjustmentPanelTitle: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundColor(.white)
+            .frame(maxWidth: .infinity)
+    }
+}
+
+private struct PlayerAdjustmentNote: View {
+    let text: String
+
+    var body: some View {
+        Text(text).font(.system(size: 11)).foregroundColor(.white.opacity(0.5))
+    }
+}
+
+private struct PlayerAdjustmentResetButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text("重置")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(Color(red: 1, green: 0.36, blue: 0.32))
+                .frame(maxWidth: .infinity, minHeight: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 标题 + 当前值，下面是 − / 滑杆 / + 。值按步长取整，只在真正变化时写入播放器。
+private struct PlayerAdjustmentRow: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+    let format: (Double) -> String
+    let onChange: (Double) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title).font(.system(size: 13, weight: .medium)).foregroundColor(.white)
+                Spacer()
+                Text(format(value)).font(.system(size: 13).monospacedDigit()).foregroundColor(.white.opacity(0.55))
+            }
+            HStack(spacing: 10) {
+                stepButton(systemName: "minus", delta: -step)
+                PlayerCompactSlider(value: value, range: range, onChange: update)
+                stepButton(systemName: "plus", delta: step)
+            }
+        }
+    }
+
+    private func stepButton(systemName: String, delta: Double) -> some View {
+        let atLimit = delta < 0 ? value <= range.lowerBound + step / 2 : value >= range.upperBound - step / 2
+        return Button { update(value + delta) } label: {
+            Image(systemName: systemName)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 24, height: 24)
+                .background(Circle().fill(Color.white.opacity(0.14)))
+                .frame(width: 32, height: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(atLimit)
+        .opacity(atLimit ? 0.4 : 1)
+    }
+
+    private func update(_ raw: Double) {
+        let snapped = min(range.upperBound, max(range.lowerBound, (raw / step).rounded() * step))
+        guard abs(snapped - value) >= step / 2 else { return }
+        value = snapped
+        onChange(snapped)
+    }
+}
+
+/// 细轨小圆钮的滑杆；系统 Slider 的圆钮在小面板里太大。
+private struct PlayerCompactSlider: View {
+    let value: Double
+    let range: ClosedRange<Double>
+    let onChange: (Double) -> Void
+
+    private let thumbSize: CGFloat = 14
+
+    var body: some View {
+        GeometryReader { geometry in
+            let usable = max(geometry.size.width - thumbSize, 1)
+            let fraction = CGFloat((value - range.lowerBound) / (range.upperBound - range.lowerBound))
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.2)).frame(height: 3)
+                Capsule().fill(Color.white.opacity(0.9)).frame(width: thumbSize / 2 + usable * fraction, height: 3)
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: thumbSize, height: thumbSize)
+                    .shadow(color: .black.opacity(0.3), radius: 2, x: 0, y: 1)
+                    .offset(x: usable * fraction)
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { gesture in
+                let position = min(1, max(0, (gesture.location.x - thumbSize / 2) / usable))
+                onChange(range.lowerBound + Double(position) * (range.upperBound - range.lowerBound))
+            })
+        }
+        .frame(height: 32)
+    }
 }

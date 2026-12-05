@@ -40,8 +40,8 @@ struct PlayerCapabilities {
                 supportsPictureInPicture: true,
                 supportsRotation: true,
                 supportsPictureSize: true,
-                supportsAudioTrackSelection: false,
-                supportsSubtitleSelection: false
+                supportsAudioTrackSelection: true,
+                supportsSubtitleSelection: true
             )
         case .ksAVIO:
             return PlayerCapabilities(
