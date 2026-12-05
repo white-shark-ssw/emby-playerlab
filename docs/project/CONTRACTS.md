@@ -54,6 +54,8 @@
 - 库内容排序使用复合键防分页重复/漏项：所有库（含混合库）的“加入日期”走 `DateCreated,SortName`，发行日期走 `ProductionYear,PremiereDate,SortName`，其余可并列键追加 `,SortName`；Emby 混合库中 `Movie`/`Video` 的 `DateLastContentAdded` 为空，不得隐式替换 `DateCreated`，仅纯剧集库（`tvshows`）额外提供“剧集更新日期”（`DateLastContentAdded,DateCreated,SortName`）。（Build313 真机通过）
 - 首页媒体管理页在用户未手动拖动排过序时完全跟随 Emby `/Views` 顺序（仅切开关不触发自定义排序，拖回与 Emby 一致时自动恢复跟随）；已手动排序时新增库按其在 Emby 中的相对位置插入；列表底部通过 `safeAreaInset` 按 `ServerDockMetrics.contentBottomPadding` 避让 Dock 与 Home 指示条，不动态翻转 `serverDockPage(isVisible:)`；媒体管理打开时用 `serverDockPage(isDockHidden:)` 以透明度隐藏 Dock，宿主保留。（Build322 真机通过；隐藏 Dock 为 visual-polish 用户要求）
 
+- 海报外观（visual-polish，Build342 真机通过）：圆角 12、0.75pt 动态 hairline、标题年份居中；库页三列两侧留白 20（≈122pt），首页横排卡宽 110；设置页统一用 `OnePlayerSettingsRow`（单色线性图标、56pt 行高、20pt 圆角半透明卡片），不放说明文字。
+
 ## 详情页 🔒
 
 - 高频滚动偏移只放在 Hero 区域的状态里；详情页的持久缓存只保存展示用元数据，不缓存 PlaybackInfo、MediaSource 或临时 CDN URL。（D013）
@@ -69,7 +71,7 @@
 - 首页轮播：常驻页面，只有一个手势和运行时所有者。（D012、D019–D034，Build293）
 - 首页下拉刷新（Build325，用户真机通过）：`EmbyHomeScrollOffsetObserverV3` 始终按实际滚动位置计算位移（扣除刷新控件加的顶部留白），不在刷新期间钉住拉伸，这样大图和下方内容不会错位。首页自有的 `UIRefreshControl` 只负责触发刷新、始终不可见；转圈是一个固定在顶部安全区下方的 `UIActivityIndicatorView`，下拉时逐渐显现，刷新时旋转，结束后淡出。不要再尝试移动或改色系统转圈：沉浸式布局下它会被灵动岛挡住，也会被系统重新排版覆盖（Build319/321/323 已验证无效）。
 - Dock：统一的视口宿主负责安全区、键盘和内容避让；页面根视图只声明是否可见。（Build294）
-- Dock 外观（visual-polish）：悬浮胶囊，左右留 16pt，底边距 `max(12, 安全区 - 12)`；内容避让一律走 `ServerDockMetrics.contentBottomPadding`；切换页签时高亮胶囊用弹簧动画从上一个页签滑过去（每页各自持有 Dock 实例，靠 `ServerDockHighlightMemory` 记住上一个页签）。
-- 首页关闭轮播（visual-polish）：内容同样铺满到状态栏下，顶部是渐隐毛玻璃 + 悬浮的毛玻璃服务器按钮/关闭按钮。
-- 页面背景（visual-polish）：轮播开启时所有页面沿用轮播当前已停稳页的底色（`OnePlayerBackdropTint`，只由轮播停稳时写入、轮播无条目时清空）；关闭轮播时用深/浅两套固定渐变 `OnePlayerBackdrop`。详情页、选集页保留按海报取色。
+- Dock 外观（visual-polish，Build342 真机通过）：悬浮胶囊，左右留 16pt，底边距 `max(12, 安全区 - 12)`；内容避让一律走 `ServerDockMetrics.contentBottomPadding`；切换页签时高亮胶囊用弹簧动画从上一个页签滑过去（每页各自持有 Dock 实例，靠 `ServerDockHighlightMemory` 记住上一个页签）。
+- 首页关闭轮播（visual-polish，Build342 真机通过）：内容同样铺满到状态栏下，顶部是渐隐毛玻璃 + 悬浮的毛玻璃服务器按钮/关闭按钮。
+- 页面背景（visual-polish，Build342 真机通过）：轮播开启时所有页面沿用轮播当前已停稳页的底色（`OnePlayerBackdropTint`，只由轮播停稳时写入、轮播无条目时清空）；关闭轮播时用深/浅两套固定渐变 `OnePlayerBackdrop`。详情页、选集页保留按海报取色。
 - 搜索：首次加载 9 条 + 每次增量 6 条随机推荐（用 `ExcludeItemIds` 排除已有项）；搜索状态的生命周期跟随 Dock 页签。（Build256）
