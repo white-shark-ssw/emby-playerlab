@@ -22,7 +22,7 @@ extension EmbyAPIClient {
         limit: Int = 60,
         startIndex: Int = 0,
         recursive: Bool = true,
-        sortBy: String = "DateCreated",
+        sortBy: String = "DateCreated,SortName",
         sortOrder: String = "Descending",
         includeItemTypes: [String] = [],
         filters: [String] = [],

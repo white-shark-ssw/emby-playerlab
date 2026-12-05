@@ -5,8 +5,10 @@ import UIKit
 @MainActor
 final class LibraryAdapterTests: XCTestCase {
     private func client() -> EmbyAPIClient { EmbyAPIClient(baseURL: URL(string: "https://\(UUID().uuidString).example.test")!) }
-    private func item(_ id: String, type: String = "Movie") -> LibraryItem {
-        let data = try! JSONSerialization.data(withJSONObject: ["Id": id, "Name": id, "Type": type, "CollectionType": "movies", "ProductionYear": 2026, "RunTimeTicks": 1000, "PrimaryImageItemId": "parent", "SeriesPrimaryImageTag": "parent-tag", "ImageTags": ["Primary": "own-tag"], "UserData": ["Played": true, "UnplayedItemCount": 3, "PlaybackPositionTicks": 500]])
+    private func item(_ id: String, type: String = "Movie", collectionType: String? = "movies") -> LibraryItem {
+        var json: [String: Any] = ["Id": id, "Name": id, "Type": type, "ProductionYear": 2026, "RunTimeTicks": 1000, "PrimaryImageItemId": "parent", "SeriesPrimaryImageTag": "parent-tag", "ImageTags": ["Primary": "own-tag"], "UserData": ["Played": true, "UnplayedItemCount": 3, "PlaybackPositionTicks": 500]]
+        if let collectionType { json["CollectionType"] = collectionType }
+        let data = try! JSONSerialization.data(withJSONObject: json)
         return try! JSONDecoder().decode(LibraryItem.self, from: data)
     }
     private func page(_ values: [LibraryItem], total: Int) -> EmbyItemPage {
@@ -27,7 +29,8 @@ final class LibraryAdapterTests: XCTestCase {
             guard await wait(1, source) else { return }
             let first = source.requests[0]
             XCTAssertEqual(first.parent, "lib"); XCTAssertEqual(first.limit, 60); XCTAssertTrue(first.recursive)
-            XCTAssertEqual(first.types, [type]); XCTAssertEqual(first.filters, filters); XCTAssertEqual(first.sort, "DateCreated")
+            XCTAssertEqual(first.types, [type]); XCTAssertEqual(first.filters, filters)
+            XCTAssertEqual(first.sort, "DateCreated,SortName"); XCTAssertEqual(first.order, "Descending")
             source.requests[0].continuation.resume(returning: page([item("a", type: type), item("a", type: type), item("wrong", type: "Person")], total: 100))
             await initial.value
             let replacement = owner.replacement(for: tab), revision = owner.revision(for: tab)
@@ -56,6 +59,7 @@ final class LibraryAdapterTests: XCTestCase {
         guard await wait(1, source) else { return }
         let sorted = Task { await model.changeSort(to: "SortName", tab: .collections) }
         guard await wait(2, source) else { return }
+        XCTAssertEqual(source.requests[1].sort, "SortName"); XCTAssertEqual(source.requests[1].order, "Ascending")
         source.requests[1].continuation.resume(returning: page([item("new", type: "BoxSet")], total: 1)); await sorted.value
         let revision = model.revision(for: .collections), replacement = model.replacement(for: .collections)
         source.requests[0].continuation.resume(returning: page([item("old", type: "BoxSet")], total: 1)); await old.value
@@ -65,6 +69,83 @@ final class LibraryAdapterTests: XCTestCase {
         guard await wait(3, source) else { return }
         source.requests[2].continuation.resume(returning: page([item("refreshed", type: "BoxSet")], total: 1)); await refresh.value
         XCTAssertGreaterThan(model.replacement(for: .collections), replacement)
+    }
+
+    func testMixedAndTVLibrariesUseCompoundSortKeysOrderDefaultsAndPreferencePersistence() async {
+        for collectionType in ["tvshows", "mixed", nil] as [String?] {
+            let source = client()
+            let library = item("lib-\(collectionType ?? "nil")", type: "CollectionFolder", collectionType: collectionType)
+            let model = V3LibraryBrowserViewModel(library: library, client: source)
+            let initial = Task { await model.load(tab: .items) }
+            guard await wait(1, source) else { return }
+            XCTAssertEqual(source.requests[0].sort, "DateLastContentAdded,SortName")
+            XCTAssertEqual(source.requests[0].order, "Descending")
+            source.requests[0].continuation.resume(returning: page([item("a")], total: 1)); await initial.value
+
+            let collections = Task { await model.load(tab: .collections) }
+            guard await wait(2, source) else { return }
+            XCTAssertEqual(source.requests[1].sort, "DateCreated,SortName")
+            source.requests[1].continuation.resume(returning: page([item("b", type: "BoxSet")], total: 1)); await collections.value
+
+            let premiere = Task { await model.changeSort(to: "PremiereDate", tab: .items) }
+            guard await wait(3, source) else { return }
+            XCTAssertEqual(source.requests[2].sort, "ProductionYear,PremiereDate,SortName")
+            XCTAssertEqual(source.requests[2].order, "Descending")
+            source.requests[2].continuation.resume(returning: page([item("c")], total: 1)); await premiere.value
+
+            let ascending = Task { await model.changeSortOrder(to: .ascending, tab: .items) }
+            guard await wait(4, source) else { return }
+            XCTAssertEqual(source.requests[3].sort, "ProductionYear,PremiereDate,SortName")
+            XCTAssertEqual(source.requests[3].order, "Ascending")
+            source.requests[3].continuation.resume(returning: page([item("d")], total: 1)); await ascending.value
+
+            // D017: a new page owner restores the persisted user sort preference even when a disk snapshot exists.
+            let reopened = V3LibraryBrowserViewModel(library: library, client: source)
+            XCTAssertEqual(reopened.sortBy, "PremiereDate")
+            XCTAssertEqual(reopened.sortOrder, .ascending)
+            let reload = Task { await reopened.load(tab: .items) }
+            guard await wait(5, source) else { return }
+            XCTAssertEqual(source.requests[4].sort, "ProductionYear,PremiereDate,SortName")
+            XCTAssertEqual(source.requests[4].order, "Ascending")
+            source.requests[4].continuation.resume(returning: page([item("e")], total: 1)); await reload.value
+        }
+    }
+
+    func testImmersiveNavigationAppearanceConfiguresDestinationOnceWithoutSnapshotOrRestoreRace() {
+        let libraryVC = UIViewController()
+        let detailVC = UIViewController()
+        let nav = UINavigationController(rootViewController: libraryVC)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 430, height: 800))
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        libraryVC.loadViewIfNeeded(); libraryVC.view.layoutIfNeeded()
+        let initialLibrarySubviews = libraryVC.view.subviews.count
+        XCTAssertNil(libraryVC.navigationItem.standardAppearance)
+
+        let bridge = ImmersiveNavigationAppearanceViewController()
+        detailVC.addChild(bridge)
+        detailVC.view.addSubview(bridge.view)
+        bridge.didMove(toParent: detailVC)
+
+        nav.pushViewController(detailVC, animated: false)
+        detailVC.viewWillAppear(false)
+        bridge.viewWillAppear(false)
+
+        XCTAssertNotNil(detailVC.navigationItem.standardAppearance)
+        XCTAssertEqual(detailVC.navigationItem.standardAppearance?.backgroundColor, .clear)
+        XCTAssertEqual(detailVC.navigationItem.scrollEdgeAppearance?.backgroundColor, .clear)
+        XCTAssertNil(libraryVC.navigationItem.standardAppearance, "Previous VC navigationItem must remain untouched")
+        XCTAssertEqual(libraryVC.view.subviews.count, initialLibrarySubviews, "No snapshot overlay may be added to previous VC")
+
+        // Disappearing and reappearing (e.g., pushing another destination or cancelling interactive pop) keeps appearance intact.
+        let appearanceBeforeDisappear = detailVC.navigationItem.standardAppearance
+        bridge.viewDidDisappear(false)
+        XCTAssertTrue(detailVC.navigationItem.standardAppearance === appearanceBeforeDisappear)
+
+        nav.popViewController(animated: false)
+        XCTAssertNil(libraryVC.navigationItem.standardAppearance)
+        XCTAssertEqual(libraryVC.view.subviews.count, initialLibrarySubviews)
+        window.isHidden = true
     }
 
     func testGenreResultKeepsNamedFilterAscendingSortDedupAndFailedAppend() async {

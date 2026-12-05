@@ -35,6 +35,22 @@ private struct V3LibraryPageState {
     var seenItemIDs = Set<String>()
 }
 
+enum V3LibrarySortOrder: String, CaseIterable {
+    case ascending = "Ascending"
+    case descending = "Descending"
+
+    var title: String { self == .ascending ? "升序" : "降序" }
+
+    static func defaultOrder(for sortBy: String) -> V3LibrarySortOrder {
+        sortBy == "SortName" ? .ascending : .descending
+    }
+}
+
+struct V3LibrarySortPreference: Equatable {
+    let sortBy: String
+    let sortOrder: V3LibrarySortOrder
+}
+
 struct V3LibraryBrowserView: View {
     let library: LibraryItem
     let client: EmbyAPIClient
@@ -57,6 +73,7 @@ struct V3LibraryBrowserView: View {
         }
         .navigationTitle(library.name)
         .navigationBarTitleDisplayMode(.inline)
+        .systemNavigationBarVisible(true)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) { sortMenu.disabled(!selectedTab.supportsSorting).opacity(selectedTab.supportsSorting ? 1 : 0.35) }
         }
@@ -201,6 +218,11 @@ struct V3LibraryBrowserView: View {
             sortButton("播放次数", key: "PlayCount")
             sortButton("播放时长", key: "Runtime")
             sortButton("随机", key: "Random")
+            if model.sortBy != "Random" {
+                Divider()
+                sortOrderButton(.ascending)
+                sortOrderButton(.descending)
+            }
         } label: {
             Image(systemName: "arrow.up.arrow.down").font(.system(size: 20))
         }
@@ -209,6 +231,10 @@ struct V3LibraryBrowserView: View {
 
     private func sortButton(_ title: String, key: String) -> some View {
         Button { Task { await model.changeSort(to: key, tab: selectedTab) } } label: { if model.sortBy == key { Label(title, systemImage: "checkmark") } else { Text(title) } }
+    }
+
+    private func sortOrderButton(_ order: V3LibrarySortOrder) -> some View {
+        Button { Task { await model.changeSortOrder(to: order, tab: selectedTab) } } label: { if model.sortOrder == order { Label(order.title, systemImage: "checkmark") } else { Text(order.title) } }
     }
 
     private func emptyState(text: String) -> some View {
@@ -238,10 +264,11 @@ private final class V3LibraryBrowserViewModel: ObservableObject {
     private(set) var folderRevision = 0
     private var tabRevisions: [V3LibraryTab: Int] = [:]
     private var tabReplacements: [V3LibraryTab: Int] = [:]
-    private var liveTabSortBy: [V3LibraryTab: String] = [:]
+    private var liveTabSort: [V3LibraryTab: V3LibrarySortPreference] = [:]
     private var liveCoverTabs = Set<V3LibraryTab>()
     private var lastRequestedTab: V3LibraryTab?
-    @Published var sortBy = "DateCreated"
+    @Published var sortBy: String
+    @Published var sortOrder: V3LibrarySortOrder
     @Published private var loadingTabs = Set<V3LibraryTab>()
     @Published private var loadedTabs = Set<V3LibraryTab>()
     @Published private var errorMessages: [V3LibraryTab: String] = [:]
@@ -253,16 +280,20 @@ private final class V3LibraryBrowserViewModel: ObservableObject {
     private var fetchGenerations: [V3LibraryTab: Int] = [:]
     // Disk restoration and failed requests also populate loadedTabs; only a successful live response for this sort
     // makes this page's ordinary reappearance safe to skip. Explicit refresh/sort keep their reset path.
-    private var liveItemsSortBy: String?
+    private var liveItemsSort: V3LibrarySortPreference?
     private let pageTraceID = String(UUID().uuidString.prefix(8))
     private var pageTraceEvents = 0
 
     init(library: LibraryItem, client: EmbyAPIClient) {
         self.library = library
         self.client = client
+        let saved = Self.loadSortPreference(client: client, libraryID: library.id)
+        sortBy = saved.sortBy
+        sortOrder = saved.sortOrder
         restoration = Task { await V3PagePersistentCache.shared.restoreLibrary(client: client, libraryID: library.id) }
     }
 
+    private var currentSortPreference: V3LibrarySortPreference { V3LibrarySortPreference(sortBy: sortBy, sortOrder: sortOrder) }
     private var restoration: Task<(V3LibraryPersistentSnapshot, [String: Set<String>])?, Never>?
 
     private func restoreIfNeeded() async {
@@ -281,7 +312,6 @@ private final class V3LibraryBrowserViewModel: ObservableObject {
         recommendationSections = snapshot.recommendationSections
         genres = snapshot.genres
         folderItems = snapshot.folderItems
-        sortBy = snapshot.sortBy
         loadedTabs = Set(snapshot.loadedTabs.compactMap(V3LibraryTab.init(rawValue:)))
         for (rawTab, persisted) in snapshot.pageStates {
             guard let tab = V3LibraryTab(rawValue: rawTab) else { continue }
@@ -306,9 +336,9 @@ private final class V3LibraryBrowserViewModel: ObservableObject {
         guard !isLoading(tab: tab) else { return }
         let samePage = lastRequestedTab == tab
         lastRequestedTab = tab
-        if tab == .items && liveItemsSortBy == sortBy { return }
+        if tab == .items && liveItemsSort == currentSortPreference { return }
         // A push/pop keeps this successful query, while an explicit tab switch retains its original reload.
-        if samePage && (liveTabSortBy[tab] == sortBy || liveCoverTabs.contains(tab)) { return }
+        if samePage && (liveTabSort[tab] == currentSortPreference || liveCoverTabs.contains(tab)) { return }
         switch tab {
         case .items, .trailers, .collections, .favorites: await fetchPage(tab: tab, reset: true)
         case .suggestions: await loadSuggestions(force: true)
@@ -338,6 +368,16 @@ private final class V3LibraryBrowserViewModel: ObservableObject {
         await restoreIfNeeded()
         guard tab.supportsSorting, key != sortBy else { return }
         sortBy = key
+        sortOrder = V3LibrarySortOrder.defaultOrder(for: key)
+        saveSortPreference()
+        await fetchPage(tab: tab, reset: true, supersede: true)
+    }
+
+    func changeSortOrder(to order: V3LibrarySortOrder, tab: V3LibraryTab) async {
+        await restoreIfNeeded()
+        guard tab.supportsSorting, sortBy != "Random", order != sortOrder else { return }
+        sortOrder = order
+        saveSortPreference()
         await fetchPage(tab: tab, reset: true, supersede: true)
     }
 
@@ -367,6 +407,51 @@ private final class V3LibraryBrowserViewModel: ObservableObject {
         case "mixed": return ["Movie", "Series", "Video"]
         default: return []
         }
+    }
+
+    private var usesContentAddedSort: Bool {
+        guard let type = library.collectionType?.lowercased(), !type.isEmpty else { return true }
+        return type == "tvshows" || type == "mixed"
+    }
+
+    private func resolvedSortBy(for key: String, tab: V3LibraryTab) -> String {
+        switch key {
+        case "DateCreated":
+            return usesContentAddedSort && (tab == .items || tab == .favorites) ? "DateLastContentAdded,SortName" : "DateCreated,SortName"
+        case "SortName":
+            return "SortName"
+        case "PremiereDate":
+            return "ProductionYear,PremiereDate,SortName"
+        case "DatePlayed":
+            return "DatePlayed,SortName"
+        case "PlayCount":
+            return "PlayCount,SortName"
+        case "Runtime":
+            return "Runtime,SortName"
+        case "Random":
+            return "Random"
+        default:
+            return "\(key),SortName"
+        }
+    }
+
+    private static func sortPreferenceKeys(client: EmbyAPIClient, libraryID: String) -> (sortBy: String, sortOrder: String) {
+        let scope = "\(client.baseURL.absoluteString)|\(client.userId ?? "")|\(libraryID)"
+        let encoded = Data(scope.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        return ("OnePlayer.LibrarySortBy.\(encoded)", "OnePlayer.LibrarySortOrder.\(encoded)")
+    }
+
+    private static func loadSortPreference(client: EmbyAPIClient, libraryID: String) -> V3LibrarySortPreference {
+        let keys = sortPreferenceKeys(client: client, libraryID: libraryID)
+        let sortBy = UserDefaults.standard.string(forKey: keys.sortBy) ?? "DateCreated"
+        let sortOrder = UserDefaults.standard.string(forKey: keys.sortOrder).flatMap(V3LibrarySortOrder.init(rawValue:)) ?? V3LibrarySortOrder.defaultOrder(for: sortBy)
+        return V3LibrarySortPreference(sortBy: sortBy, sortOrder: sortOrder)
+    }
+
+    private func saveSortPreference() {
+        let keys = Self.sortPreferenceKeys(client: client, libraryID: library.id)
+        UserDefaults.standard.set(sortBy, forKey: keys.sortBy)
+        UserDefaults.standard.set(sortOrder.rawValue, forKey: keys.sortOrder)
     }
 
     private func spec(for tab: V3LibraryTab) -> (types: [String], filters: [String]) {
@@ -402,8 +487,9 @@ private final class V3LibraryBrowserViewModel: ObservableObject {
         }
         do {
             let query = spec(for: tab)
-            let requestedSortBy = sortBy
-            let page = try await client.libraryHubItemsPage(parentId: library.id, limit: pageSize, startIndex: start, recursive: true, sortBy: requestedSortBy, includeItemTypes: query.types, filters: query.filters)
+            let requestedSort = currentSortPreference
+            let apiSortBy = resolvedSortBy(for: requestedSort.sortBy, tab: tab)
+            let page = try await client.libraryHubItemsPage(parentId: library.id, limit: pageSize, startIndex: start, recursive: true, sortBy: apiSortBy, sortOrder: requestedSort.sortOrder.rawValue, includeItemTypes: query.types, filters: query.filters)
             tracePage("response")
             guard fetchGenerations[tab] == generation else { return }
             let allowed = Set(query.types.map { $0.lowercased() })
@@ -424,8 +510,8 @@ private final class V3LibraryBrowserViewModel: ObservableObject {
             }
             pageStates[tab] = state
             loadedTabs.insert(tab)
-            if tab == .items { liveItemsSortBy = requestedSortBy }
-            else { tabRevisions[tab, default: 0] += 1; liveTabSortBy[tab] = requestedSortBy }
+            if tab == .items { liveItemsSort = requestedSort }
+            else { tabRevisions[tab, default: 0] += 1; liveTabSort[tab] = requestedSort }
             tracePage("published")
             await persistSnapshot()
             tracePage("persisted")
@@ -605,6 +691,7 @@ private struct V3LibraryGenreGridView: View {
             onApproachingEnd: { if model.hasMore { Task { await model.loadNextPage() } } }, onRefresh: { Task { await model.refresh() } })
         .navigationTitle(genre.name)
         .navigationBarTitleDisplayMode(.inline)
+        .systemNavigationBarVisible(true)
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .serverDockPage()
         .nativeInteractivePop()
@@ -689,6 +776,7 @@ private struct V3LibraryFolderBrowserView: View {
             emptyText: "这个文件夹暂无内容", onRefresh: { Task { await model.load(force: true) } })
         .navigationTitle(folder.name)
         .navigationBarTitleDisplayMode(.inline)
+        .systemNavigationBarVisible(true)
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .serverDockPage()
         .nativeInteractivePop()
@@ -740,7 +828,7 @@ struct V3EmbyFavoritesView: View {
                 .background(Color(uiColor: .systemBackground).ignoresSafeArea())
                 .serverDockPage()
                 .onAppear { Task { await model.load() } }
-                .navigationBarHidden(true)
+                .systemNavigationBarVisible(false)
         }
         .navigationViewStyle(StackNavigationViewStyle())
     }
@@ -794,6 +882,7 @@ private struct V3FavoriteCategoryGridView: View {
         })
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+        .systemNavigationBarVisible(true)
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .serverDockPage()
         .nativeInteractivePop()
@@ -928,137 +1017,6 @@ private final class V3FavoritesViewModel: ObservableObject {
     }
 }
 
-private enum V3SearchDefaults {
-    static let detailedSearchEnabled = false
-}
-
-struct V3EmbySearchView: View {
-    let client: EmbyAPIClient
-    let onClose: () -> Void
-    @StateObject private var model: V3SearchViewModel
-    @State private var searchText = ""
-
-    init(client: EmbyAPIClient, onClose: @escaping () -> Void) {
-        self.client = client
-        self.onClose = onClose
-        _model = StateObject(wrappedValue: V3SearchViewModel(client: client, detailedSearchEnabled: V3SearchDefaults.detailedSearchEnabled))
-    }
-
-    var body: some View {
-        NavigationView {
-            VStack(spacing: 10) {
-                V3PageHeader(title: "搜索", onClose: onClose)
-                HStack(spacing: 9) {
-                    Image(systemName: "magnifyingglass").foregroundColor(.secondary)
-                    TextField("搜索当前 Emby", text: $searchText, onCommit: { Task { await model.search(searchText) } }).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    if !searchText.isEmpty { Button { searchText = ""; model.clear() } label: { Image(systemName: "xmark.circle.fill").foregroundColor(.secondary) } }
-                }
-                .padding(.horizontal, 12)
-                .frame(height: 42)
-                .background(Color(uiColor: .secondarySystemBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .padding(.horizontal, 16)
-
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 0) {
-                        if model.isInitialLoading && model.items.isEmpty {
-                            ProgressView().frame(maxWidth: .infinity).padding(.top, 44)
-                        } else {
-                            EmbyPosterGrid(items: model.items, onApproachingEnd: {
-                                guard model.hasMore else { return }
-                                Task { await model.loadNextPage() }
-                            }) { item in
-                                EmbyPosterDetailLink(item: item, client: client) { V3PosterCard(item: item, client: client, width: nil) }
-                            }
-                        }
-                    }
-                    .serverDockContentPadding()
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(uiColor: .systemBackground).ignoresSafeArea())
-            .serverDockPage()
-            .navigationBarHidden(true)
-        }
-        .navigationViewStyle(StackNavigationViewStyle())
-    }
-}
-
-@MainActor
-private final class V3SearchViewModel: ObservableObject {
-    @Published private(set) var items: [LibraryItem] = []
-    @Published var isInitialLoading = false
-    private(set) var hasMore = false
-    private let client: EmbyAPIClient
-    private let detailedSearchEnabled: Bool
-    private let pageSize = 60
-    private var nextStartIndex = 0
-    private var currentTerm = ""
-    private var isFetching = false
-    private var seenItemIDs = Set<String>()
-    private var generation = 0
-
-    init(client: EmbyAPIClient, detailedSearchEnabled: Bool) { self.client = client; self.detailedSearchEnabled = detailedSearchEnabled }
-
-    private var includeItemTypes: [String] { detailedSearchEnabled ? ["Movie", "Series", "Episode", "BoxSet"] : ["Movie", "Series", "BoxSet"] }
-
-    func search(_ term: String) async {
-        let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { clear(); return }
-        generation += 1
-        currentTerm = trimmed
-        items = []
-        seenItemIDs.removeAll(keepingCapacity: true)
-        nextStartIndex = 0
-        hasMore = true
-        isFetching = false
-        await fetchNextPage(generation: generation)
-    }
-
-    func loadNextPage() async {
-        guard !currentTerm.isEmpty, hasMore, !isFetching else { return }
-        await fetchNextPage(generation: generation)
-    }
-
-    func clear() {
-        generation += 1
-        currentTerm = ""
-        items = []
-        seenItemIDs.removeAll(keepingCapacity: true)
-        nextStartIndex = 0
-        hasMore = false
-        isInitialLoading = false
-        isFetching = false
-    }
-
-    private func fetchNextPage(generation requestGeneration: Int) async {
-        guard requestGeneration == generation, !isFetching, hasMore, !currentTerm.isEmpty else { return }
-        isFetching = true
-        if items.isEmpty { isInitialLoading = true }
-        let start = nextStartIndex
-        let term = currentTerm
-        defer {
-            if requestGeneration == generation {
-                isFetching = false
-                if isInitialLoading { isInitialLoading = false }
-            }
-        }
-        do {
-            let page = try await client.searchItemsPage(term: term, limit: pageSize, startIndex: start, includeItemTypes: includeItemTypes)
-            guard requestGeneration == generation, term == currentTerm else { return }
-            let newItems = page.items.filter { seenItemIDs.insert($0.id).inserted }
-            if !newItems.isEmpty { items.append(contentsOf: newItems) }
-            nextStartIndex = start + page.items.count
-            if let total = page.totalRecordCount { hasMore = nextStartIndex < total }
-            else { hasMore = page.items.count == pageSize }
-        } catch {
-            guard requestGeneration == generation else { return }
-            if !isEmbyRequestCancellation(error) { items = [] }
-            hasMore = false
-        }
-    }
-}
-
 struct V3EmbyServerSettingsView: View {
     let session: EmbySession
     let onClose: () -> Void
@@ -1092,7 +1050,7 @@ struct V3EmbyServerSettingsView: View {
             }
             .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
             .serverDockPage()
-            .navigationBarHidden(true)
+            .systemNavigationBarVisible(false)
             .sheet(isPresented: Binding(get: { shareURL != nil }, set: { if !$0 { shareURL = nil } })) { if let shareURL { ActivityView(items: [shareURL]) } }
         }
         .navigationViewStyle(StackNavigationViewStyle())

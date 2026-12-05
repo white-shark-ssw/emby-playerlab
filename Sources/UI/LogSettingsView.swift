@@ -14,6 +14,7 @@ struct LogSettingsView: View {
         }
         .navigationTitle("日志")
         .navigationBarTitleDisplayMode(.inline)
+        .systemNavigationBarVisible(true)
         .sheet(isPresented: Binding(get: { shareURL != nil }, set: { if !$0 { shareURL = nil } })) { if let shareURL { ActivityView(items: [shareURL]) } }
         .alert("清理日志", isPresented: Binding(get: { clearChannel != nil }, set: { if !$0 { clearChannel = nil } })) {
             Button("取消", role: .cancel) { clearChannel = nil }

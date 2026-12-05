@@ -34,6 +34,7 @@ struct CacheSettingsView: View {
             }
         }
         .navigationTitle("缓存管理")
+        .systemNavigationBarVisible(true)
         .task {
             wifiCacheMB = VideoCacheCapacity.normalizedMB(wifiCacheMB, defaultValue: VideoCacheCapacity.defaultWiFiMB)
             cellularCacheMB = VideoCacheCapacity.normalizedMB(cellularCacheMB, defaultValue: VideoCacheCapacity.defaultCellularMB)

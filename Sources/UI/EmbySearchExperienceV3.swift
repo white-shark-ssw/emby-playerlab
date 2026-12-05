@@ -243,7 +243,7 @@ struct V3EmbyGlobalSearchView: View {
             .background(Color(uiColor: .systemBackground).ignoresSafeArea())
             .serverDockPage()
             .background(directSearchLink)
-            .navigationBarHidden(true)
+            .systemNavigationBarVisible(false)
             .alert("清除搜索历史", isPresented: $showClearHistoryAlert) {
                 Button("取消", role: .cancel) {}
                 Button("全部清除", role: .destructive) { model.clearHistory() }
@@ -452,7 +452,7 @@ private struct V3GlobalSearchServerGridView: View {
         })
         .navigationTitle(serverName)
         .navigationBarTitleDisplayMode(.inline)
-        .navigationBarHidden(false)
+        .systemNavigationBarVisible(true)
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .serverDockPage()
         .nativeInteractivePop()
