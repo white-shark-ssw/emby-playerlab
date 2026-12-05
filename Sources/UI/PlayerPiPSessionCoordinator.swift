@@ -433,6 +433,8 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
     private func beginReturnRendererRestore(targetPosition: Double) {
         guard !returnRendererReady, !returnRendererRestoreInProgress else { return }
         returnRendererRestoreInProgress = true
+        // MPV's resync seek mutes audio until it restarts (0.4-1.4 s in Build315 logs); hold the bridge frame meanwhile so it does not run ahead silently and jump back at handoff.
+        setReturnBridgeFrozen(behavior.exitIntent == .returnToPlayer && behavior.playback == .playing)
         restoreInlineRendererWhenForeground(targetPosition: targetPosition) { [weak self] success, actualPosition in
             guard let self else { return }
             self.returnRendererRestoreInProgress = false
@@ -498,6 +500,7 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
         if behavior.exitIntent == .returnToPlayer, returnSystemStopped, returnRendererReady, gateReleased {
             if let measurement = returnBridgeHandoffMeasurement() {
                 if abs(measurement.drift) <= 0.12 {
+                    setReturnBridgeFrozen(false)
                     DiagnosticsLogger.shared.playback("PiPState", "visual bridge handoff aligned driftMs=\(String(format: "%.1f", measurement.drift * 1000)) authority=\(String(format: "%.3f", measurement.authority)) bridge=\(String(format: "%.3f", measurement.bridge)) policy=no-periodic-sync action=crossfade")
                     beginVisualBridgeCrossfade(reason: "return-to-player") { [weak self] in self?.completeReturnAfterSystemStop() }
                     return
@@ -554,6 +557,7 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
 
         if behavior.exitIntent == .returnToPlayer, returnSystemRestoreAccepted || returnSystemStopped {
             guard returnPostStopRetryCount < 3 else {
+                setReturnBridgeFrozen(false)
                 DiagnosticsLogger.shared.playback("PiPState", "return renderer unresolved reason=\(reason) retries=\(returnPostStopRetryCount) action=keep-live-samplebuffer-bridge")
                 return
             }
@@ -579,6 +583,7 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
         if controller?.isPictureInPictureActive == true {
             behavior.presentation = .active
             behavior.exitIntent = .none
+            setReturnBridgeFrozen(false)
             DiagnosticsLogger.shared.playback("PiPState", "return cancelled reason=\(reason) action=keep-pip")
         }
     }
@@ -719,6 +724,12 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
     private func syncTimebase(_ timebase: CMTimebase, to position: Double, playing: Bool) {
         CMTimebaseSetTime(timebase, time: CMTime(seconds: max(0, position), preferredTimescale: 60000))
         CMTimebaseSetRate(timebase, rate: playing ? 1 : 0)
+    }
+
+    private func setReturnBridgeFrozen(_ frozen: Bool) {
+        clock.setPlaying(!frozen && behavior.playback == .playing)
+        guard let timebase = controlTimebase else { return }
+        syncTimebase(timebase, to: clock.position(), playing: !frozen && behavior.playback == .playing)
     }
 
     private func syncTimebaseToClock() {

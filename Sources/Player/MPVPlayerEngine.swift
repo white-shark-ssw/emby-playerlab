@@ -697,6 +697,11 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
                         finalKeyframeAction = "dispatch-recheck-nearest-next"
                     } else { finalKeyframeAction = "dispatch-recheck-nearest-previous-no-change" }
                 }
+                // In PiP MPV runs with vid=no, so a keyframes seek lands exactly on the audio target instead of the previous video keyframe; the PiP layer then has to decode a whole GOP before the target frame (Build315 log). Snap to the previous keyframe so both land on it.
+                if self.pictureInPictureVideoTrackSuspended, finalKeyframeAction.hasSuffix("previous-no-change"), let previous = finalPreviousKeyframe {
+                    finalDispatchTarget = previous
+                    finalKeyframeAction += "+pip-snap-previous"
+                }
                 pending.dispatchTarget = finalDispatchTarget
                 pending.keyframeLookupMs = keyframeLookupMs
                 pending.keyframeAction = finalKeyframeAction
