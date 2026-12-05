@@ -25,6 +25,11 @@
 - 已知限制：在关键帧间隔长的片源上（例如 4K HEVC，间隔可达约 9 秒），智能模式停手后会有 1–3 秒的可见回跳。这是“立即出画面 + 落点准确”的固有代价，换播放引擎也无法消除。`vd-lavc-framedrop=nonref` 在 VideoToolbox 硬解下对校准提速无可见效果，已撤回，不要重试。
 - 音量手势松手时上报最后写入的目标值，不读取尚未生效的 `outputVolume`。（Build307 真机通过）
 
+## 音轨 / 字幕 🔒（Build344）
+
+- MPV 轨道以 `track-list` + `aid`/`sid` 为准，切换后读回确认；内嵌轨道按 `ff-index` 对应 Emby `MediaStream`，主标题用 `DisplayTitle`，副标题用轨道名。Emby 外挂文字字幕（srt/ass/ssa/vtt）在 `file-loaded` 时 `sub-add auto` 挂载，不默认选中。
+- 交互：底栏右侧依次为音轨、字幕、倍速、更多；音轨/字幕是原生 UIMenu（打开时现取轨道，打开期间暂停控制栏自动隐藏），延迟与字幕设置在右侧悬浮面板。延迟只对本次播放生效，字幕大小/位置持久化。UIKit 按钮必须固定高度，否则会撑开底栏。
+
 ## PiP 🔒（Build320）
 
 - 保持 Build173 架构：SampleBuffer 视觉桥接，MPV 持有播放、音频和时钟；进 PiP 时设 `vid=no`；PiP 的 X 按钮等于 `pauseAndSuspend`。（D008）单解码器方案（libmpv render API）已否决：render API 只有 OpenGL/SW，且后台不能用 GPU。
@@ -59,13 +64,14 @@
 ## 详情页 🔒
 
 - 高频滚动偏移只放在 Hero 区域的状态里；详情页的持久缓存只保存展示用元数据，不缓存 PlaybackInfo、MediaSource 或临时 CDN URL。（D013）
+- 简介下方的“播放资源”横向列出当前条目的全部 MediaSource，点卡片直接选中，播放用选中的版本；默认选中项为第一个可直播的源。“更多”抽屉用 `[.medium, .fraction(0.92)]`，不得用系统 `.large`：`.large` 会把详情页缩到后面逐帧重排，拖动掉帧。抽屉只接收预先算好的文字，不持有详情页 model。（Build347 真机通过）
 
 ## 服务器与登录 🔒
 
 - `SessionStore` 持有服务器配置；同一服务器的多条线路必须解析到同一个 Server ID。（D014）
 - AccessToken 和密码分开存在 Keychain；密码不进 UserDefaults、明文配置或日志。开启 iCloud 同步时，密码另存一个可同步的 Keychain 项。（D014）
 - 自动启动先用缓存的首页内容渲染，线路选择和在线刷新随后进行。（D014A）
-- 没有“服务器列表”一级界面：启动直接进入上次使用的服务器（`SessionStore.session`，按设备记在 UserDefaults）；首页左上角菜单可直接切换，Dock 第 3 个页签“服务器”负责增删改与切换（Dock 顺序：首页、收藏、服务器、搜索、设置），切换时整个服务器根视图按 Server ID 重建。不再有“自动启动”开关。（single-server-launch，待真机）
+- 没有“服务器列表”一级界面：启动直接进入上次使用的服务器（`SessionStore.session`，按设备记在 UserDefaults）；首页左上角菜单可直接切换，Dock 第 3 个页签“服务器”负责增删改与切换（Dock 顺序：首页、收藏、服务器、搜索、设置），切换时整个服务器根视图按 Server ID 重建。不再有“自动启动”开关。服务器卡片显示电影/剧集数（`Items/Counts`，兼作连通检查，绿/红点）；添加/编辑服务器 sheet 用自绘标题栏 + iOS 16 `.fraction(0.92)` 高度（不用系统 .large，避免背后页面逐帧缩放掉帧）。（single-server-launch，Build353 真机通过）
 
 ## 首页轮播 / Dock / 搜索 🔒
 
