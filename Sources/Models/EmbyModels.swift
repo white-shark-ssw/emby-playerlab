@@ -246,6 +246,7 @@ struct MediaSource: Decodable, Identifiable, Hashable {
     let supportsDirectStream: Bool?
     let runTimeTicks: Int64?
     let size: Int64?
+    let bitrate: Int?
     let requiredHTTPHeaders: [String: String]?
     let mediaStreams: [MediaStream]?
 
@@ -259,6 +260,7 @@ struct MediaSource: Decodable, Identifiable, Hashable {
         case supportsDirectStream = "SupportsDirectStream"
         case runTimeTicks = "RunTimeTicks"
         case size = "Size"
+        case bitrate = "Bitrate"
         case requiredHTTPHeaders = "RequiredHttpHeaders"
         case mediaStreams = "MediaStreams"
     }
