@@ -52,6 +52,7 @@
 - 页面临时挂起（push 离开）时，保留已显示的海报图片和卡片绑定；只有真正的行或单元格复用才释放。（D011B）
 - 收藏页和库页面的磁盘快照只用于展示：在线刷新始终是权威数据，刷新失败时保留旧快照；快照不保存播放、进度或 CDN 等实时状态。缓存按 `baseURL + userId + scope (+ library.id)` 区分。排序方式 `sortBy` 与排序方向 `sortOrder` 属于用户偏好，不放在页面快照里。（D017）
 - 库内容排序使用复合键防分页重复/漏项：所有库（含混合库）的“加入日期”走 `DateCreated,SortName`，发行日期走 `ProductionYear,PremiereDate,SortName`，其余可并列键追加 `,SortName`；Emby 混合库中 `Movie`/`Video` 的 `DateLastContentAdded` 为空，不得隐式替换 `DateCreated`，仅纯剧集库（`tvshows`）额外提供“剧集更新日期”（`DateLastContentAdded,DateCreated,SortName`）。（Build313 真机通过）
+- 首页媒体管理页在用户未手动拖动排过序时完全跟随 Emby `/Views` 顺序（仅切开关不触发自定义排序，拖回与 Emby 一致时自动恢复跟随）；已手动排序时新增库按其在 Emby 中的相对位置插入；列表底部通过 `safeAreaInset` 按 `ServerDockMetrics.contentBottomPadding` 避让 Dock 与 Home 指示条，不动态翻转 `serverDockPage(isVisible:)`。（Build322 真机通过）
 
 ## 详情页 🔒
 
