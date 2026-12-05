@@ -60,3 +60,79 @@ extension View {
         if #available(iOS 16.0, *) { scrollContentBackground(.hidden).onePlayerBackdrop() } else { self }
     }
 }
+
+// One settings look for every settings page: same icon tile, type sizes, row height and divider inset.
+enum OnePlayerSettingsMetrics {
+    static let rowHeight: CGFloat = 52
+    static let iconSize: CGFloat = 30
+    static let horizontalPadding: CGFloat = 14
+    static let dividerInset: CGFloat = horizontalPadding + iconSize + 12
+}
+
+struct OnePlayerSettingsIcon: View {
+    let systemName: String
+    let tint: Color
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundColor(.white)
+            .frame(width: OnePlayerSettingsMetrics.iconSize, height: OnePlayerSettingsMetrics.iconSize)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(tint))
+    }
+}
+
+struct OnePlayerSettingsRow<Accessory: View>: View {
+    let title: String
+    let systemImage: String
+    let tint: Color
+    let accessory: Accessory
+
+    init(_ title: String, systemImage: String, tint: Color, @ViewBuilder accessory: () -> Accessory) {
+        self.title = title; self.systemImage = systemImage; self.tint = tint; self.accessory = accessory()
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            OnePlayerSettingsIcon(systemName: systemImage, tint: tint)
+            Text(title).font(.body).foregroundColor(.primary).lineLimit(1)
+            Spacer(minLength: 8)
+            accessory
+        }
+        .padding(.horizontal, OnePlayerSettingsMetrics.horizontalPadding)
+        .frame(minHeight: OnePlayerSettingsMetrics.rowHeight)
+        .contentShape(Rectangle())
+    }
+}
+
+extension OnePlayerSettingsRow where Accessory == OnePlayerSettingsValue {
+    init(_ title: String, systemImage: String, tint: Color, value: String? = nil, chevron: Bool = true) {
+        self.init(title, systemImage: systemImage, tint: tint) { OnePlayerSettingsValue(value: value, chevron: chevron) }
+    }
+}
+
+struct OnePlayerSettingsValue: View {
+    let value: String?
+    let chevron: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let value { Text(value).font(.subheadline).foregroundColor(.secondary).lineLimit(1) }
+            if chevron { Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundColor(Color(uiColor: .tertiaryLabel)) }
+        }
+    }
+}
+
+struct OnePlayerSettingsDivider: View {
+    var body: some View { Divider().padding(.leading, OnePlayerSettingsMetrics.dividerInset) }
+}
+
+struct OnePlayerSettingsSectionTitle: View {
+    let title: String
+    var body: some View { Text(title).font(.footnote.weight(.semibold)).foregroundColor(.secondary).padding(.horizontal, 6) }
+}
+
+extension View {
+    /// Translucent Form/List row surface, matching `onePlayerCard`.
+    func onePlayerRowBackground() -> some View { listRowBackground(Color(uiColor: OnePlayerSurface.cardFill)) }
+}

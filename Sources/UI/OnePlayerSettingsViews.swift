@@ -35,20 +35,15 @@ struct AppearanceSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                sectionTitle("通用")
+                OnePlayerSettingsSectionTitle(title: "通用")
                 appearanceCard {
-                    HStack(spacing: 14) {
-                        Image(systemName: "paintpalette.fill").foregroundColor(.blue).frame(width: 28)
-                        Text("界面风格")
-                        Spacer()
+                    OnePlayerSettingsRow("界面风格", systemImage: "circle.lefthalf.filled", tint: .pink) {
                         Picker("界面风格", selection: $interfaceStyleRaw) {
                             ForEach(AppInterfaceStyle.allCases) { style in Text(style.title).tag(style.rawValue) }
                         }
                         .labelsHidden()
                         .pickerStyle(.menu)
                     }
-                    .padding(.horizontal, 15)
-                    .frame(minHeight: 56)
                 }
             }
             .padding(.horizontal, 18)
@@ -61,14 +56,10 @@ struct AppearanceSettingsView: View {
         .systemNavigationBarVisible(true)
     }
 
-    private func sectionTitle(_ title: String) -> some View {
-        Text(title).font(.subheadline).foregroundColor(.secondary).padding(.horizontal, 4)
-    }
-
     @ViewBuilder
     private func appearanceCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 0) { content() }
-            .onePlayerCard(cornerRadius: 16)
+            .onePlayerCard(cornerRadius: 14)
     }
 }
 
@@ -82,20 +73,20 @@ struct OnePlayerServerSettingsView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     V3PageHeader(title: "设置", onClose: onClose).padding(.horizontal, -16)
                     settingsCard {
-                        settingsRow("服务器", value: session.serverName, systemImage: "externaldrive", showsChevron: false)
-                        Divider().padding(.leading, 46)
-                        settingsRow("用户", value: session.user.name, systemImage: "person", showsChevron: false)
-                        Divider().padding(.leading, 46)
-                        settingsRow("版本", value: session.serverVersion, systemImage: "info.circle", showsChevron: false)
+                        OnePlayerSettingsRow("服务器", systemImage: "server.rack", tint: .indigo, value: session.serverName, chevron: false)
+                        OnePlayerSettingsDivider()
+                        OnePlayerSettingsRow("用户", systemImage: "person.fill", tint: .blue, value: session.user.name, chevron: false)
+                        OnePlayerSettingsDivider()
+                        OnePlayerSettingsRow("版本", systemImage: "info", tint: .gray, value: session.serverVersion, chevron: false)
                     }
                     settingsCard {
-                        NavigationLink(destination: AppearanceSettingsView()) { settingsRow("外观设置", value: nil, systemImage: "paintpalette", showsChevron: true) }
-                        Divider().padding(.leading, 46)
-                        NavigationLink(destination: PlayerSettingsView()) { settingsRow("播放设置", value: nil, systemImage: "playpause", showsChevron: true) }
-                        Divider().padding(.leading, 46)
-                        NavigationLink(destination: CacheSettingsView()) { settingsRow("缓存管理", value: nil, systemImage: "externaldrive", showsChevron: true) }
-                        Divider().padding(.leading, 46)
-                        NavigationLink(destination: LogSettingsView()) { settingsRow("日志", value: nil, systemImage: "doc.text", showsChevron: true) }
+                        NavigationLink(destination: AppearanceSettingsView()) { OnePlayerSettingsRow("外观设置", systemImage: "paintbrush.fill", tint: .pink) }
+                        OnePlayerSettingsDivider()
+                        NavigationLink(destination: PlayerSettingsView()) { OnePlayerSettingsRow("播放设置", systemImage: "play.fill", tint: .orange) }
+                        OnePlayerSettingsDivider()
+                        NavigationLink(destination: CacheSettingsView()) { OnePlayerSettingsRow("缓存管理", systemImage: "internaldrive.fill", tint: .teal) }
+                        OnePlayerSettingsDivider()
+                        NavigationLink(destination: LogSettingsView()) { OnePlayerSettingsRow("日志", systemImage: "doc.text.fill", tint: .purple) }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -111,19 +102,6 @@ struct OnePlayerServerSettingsView: View {
     @ViewBuilder
     private func settingsCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 0) { content() }
-            .onePlayerCard(cornerRadius: 13)
-    }
-
-    private func settingsRow(_ title: String, value: String?, systemImage: String, showsChevron: Bool) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: systemImage).foregroundColor(.blue).frame(width: 26)
-            Text(title).foregroundColor(.primary)
-            Spacer()
-            if let value { Text(value).foregroundColor(.secondary).lineLimit(1) }
-            if showsChevron { Image(systemName: "chevron.right").font(.caption2).foregroundColor(Color(uiColor: .tertiaryLabel)) }
-        }
-        .padding(.horizontal, 13)
-        .frame(minHeight: 54)
-        .contentShape(Rectangle())
+            .onePlayerCard(cornerRadius: 14)
     }
 }
