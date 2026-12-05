@@ -137,6 +137,8 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         ("correct-downscaling", "no"), ("linear-downscaling", "no"), ("sigmoid-upscaling", "no"),
     ]
     private var renderBudgetBaseline: [String: String]?
+    private var renderBudgetDisplayFPS = Double(max(60, UIScreen.main.maximumFramesPerSecond))
+    private var renderBudgetEnhancementRequested = false
 
     private struct EnhancementBaseline {
         let scale: String
@@ -440,6 +442,8 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             )
 
             if self.lastPresentationTimingSignature == timingSignature {
+                self.renderBudgetEnhancementRequested = !plan.requestedEnhancementFeatures.isEmpty
+                self.refreshRenderBudget(handle: handle)
                 let enhancementStartedAt = CACurrentMediaTime()
                 let activeEnhancementFeatures = self.applyVideoEnhancement(handle: handle, requested: plan.requestedEnhancementFeatures)
                 let enhancementApplyMs = (CACurrentMediaTime() - enhancementStartedAt) * 1000
@@ -463,8 +467,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             let sourceFPS = self.resolvedSourceFPS(handle: handle, plannedSourceFPS: plan.sourceFPS)
             let demandedFPS = sourceFPS.map { $0 * plan.requestedRate }
             let exceedsDisplayBudget = demandedFPS.map { $0 > displayFPS * 1.05 } ?? (plan.requestedRate >= 3)
-            // 解码量超过屏幕能显示的帧数时（如 120 帧片源 2 倍速）允许按需跳过非参考帧，否则视频越落越远、音画逐渐错开。
-            let decoderPressure = plan.requestedRate > 1 && exceedsDisplayBudget
+            let decoderPressure = plan.requestedRate > 2 && exceedsDisplayBudget
 
             self.setProperty(handle: handle, name: "display-fps-override", value: String(format: "%.3f", displayFPS))
             self.setProperty(handle: handle, name: "audio-pitch-correction", value: "yes")
@@ -499,9 +502,9 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             self.setProperty(handle: handle, name: "speed", value: String(format: "%.3f", plan.requestedRate))
             self.lastPresentationTimingSignature = timingSignature
 
-            let sourcePixels = plan.sourcePixelCount ?? Int(self.integerProperty(handle: handle, name: "width") * self.integerProperty(handle: handle, name: "height"))
-            let renderedFPS = min(demandedFPS ?? displayFPS, displayFPS)
-            let renderBudgeted = self.applyRenderBudget(handle: handle, enabled: plan.requestedEnhancementFeatures.isEmpty && sourcePixels > 0 && Double(sourcePixels) * renderedFPS > Self.fullQualityPixelRate)
+            self.renderBudgetDisplayFPS = displayFPS
+            self.renderBudgetEnhancementRequested = !plan.requestedEnhancementFeatures.isEmpty
+            let renderBudgeted = self.refreshRenderBudget(handle: handle)
 
             let enhancementStartedAt = CACurrentMediaTime()
             let activeEnhancementFeatures = self.applyVideoEnhancement(handle: handle, requested: plan.requestedEnhancementFeatures)
@@ -536,6 +539,16 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             if let text = getStringProperty(handle: handle, name: name), let value = Double(text), value.isFinite, value > 0 { return value }
         }
         return nil
+    }
+
+    /// 按 MPV 实测的分辨率、容器帧率和当前倍速决定是否省算力渲染。文件加载和每次换倍速时都要重新判断：续播起步不一定会走倍速计划。
+    @discardableResult
+    private func refreshRenderBudget(handle: OpaquePointer) -> Bool {
+        let pixels = Double(integerProperty(handle: handle, name: "width") * integerProperty(handle: handle, name: "height"))
+        let sourceFPS = Double(getStringProperty(handle: handle, name: "container-fps") ?? "") ?? Double(getStringProperty(handle: handle, name: "estimated-vf-fps") ?? "") ?? 0
+        let speed = Double(getStringProperty(handle: handle, name: "speed") ?? "") ?? 1
+        let renderedFPS = min(sourceFPS * speed, renderBudgetDisplayFPS)
+        return applyRenderBudget(handle: handle, enabled: !renderBudgetEnhancementRequested && pixels * renderedFPS > Self.fullQualityPixelRate)
     }
 
     /// 返回是否处于省算力渲染。进入时记下原值，退出时恢复。
@@ -1188,6 +1201,8 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             if !externalSubtitles.isEmpty { DiagnosticsLogger.shared.log("MPVSubtitle", "external added count=\(externalSubtitles.count) titles=\(externalSubtitles.map(\.title).joined(separator: "|"))") }
             setProperty(handle: handle, name: MPVAdjustableProperty.subtitleScale.rawValue, value: MPVAdjustableProperty.subtitleScale.format(subtitleStyle.scale))
             setProperty(handle: handle, name: MPVAdjustableProperty.subtitlePosition.rawValue, value: MPVAdjustableProperty.subtitlePosition.format(subtitleStyle.mpvPosition))
+            let renderBudgeted = refreshRenderBudget(handle: handle)
+            DiagnosticsLogger.shared.log("MPVRenderBudget", "reason=file-loaded active=\(renderBudgeted) size=\(integerProperty(handle: handle, name: "width"))x\(integerProperty(handle: handle, name: "height")) containerFPS=\(getStringProperty(handle: handle, name: "container-fps") ?? "nil")")
             frameHealthChain &+= 1
             scheduleFrameHealthSample(handle: handle, chain: frameHealthChain, previous: nil)
             if let session = sharedTransportSession, let bridge = streamBridge { startKeyframeIndexSupport(session: session, contentLength: bridge.contentLength) }

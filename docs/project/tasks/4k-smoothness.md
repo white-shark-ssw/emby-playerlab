@@ -2,8 +2,8 @@
 
 - 目标：4K HEVC 片源 1x 播放流畅，长按 2x 不明显掉帧。
 - 分支 / PR：`fix/4k-smoothness`
-- Build / 版本：0.15.70 / 348（诊断包）；0.15.71 / 351（修复）
-- 证据等级：348 诊断已拿到日志；351 修复待真机
+- Build / 版本：0.15.70 / 348（诊断包）；0.15.71 / 351；0.15.72 / 354
+- 证据等级：351 真机日志已拿到；354 待真机
 - 负责人 / 工具：用户本人的 Claude
 
 ## 已知证据（2026-12-06 日志，泰坦尼克号 4K mkv，3840x2160 HEVC，约 18.7 Mbps）
@@ -26,5 +26,13 @@
 - 解码需求超过屏幕刷新率时（rate>1 即可，原来要求 >2），framedrop=decoder+vo + vd-lavc-framedrop=nonref，让解码按需跳过非参考帧，保住音画同步。
 - 保留 348 的 MPVFrameHealth 诊断，用来验证。
 
+## 351 真机结果
+- 省算力渲染生效时每帧 2.1–3.7 ms（原 9.2–14 ms），渲染瓶颈解决；但续播起步时倍速计划没下发，1x 仍是原渲染（render 9.2 ms）→ 平时仍掉帧。
+- 2x 时 `framedrop=decoder+vo` 下 decoderDrops 始终为 0，推进仍约 1.05x；且运行时改 `vd-lavc-framedrop` 会让解码器重启，切倍速瞬间出现上百条 HEVC "Could not find ref with POC"。已撤回（恢复 rate>2 才进 decoder-budgeted）。
+- 结论：这台机器 VideoToolbox 解 4K HEVC 10bit 上限约 126 帧/秒，4K120 片源的 2x 属硬件上限。
+
+## 354 改法
+- 文件加载时就按 MPV 实测的宽高、container-fps 和当前倍速判断省算力渲染；换倍速、开关画质增强时重新判断。不再依赖 Emby 的帧率。
+
 ## 下一步
-请用户用同一片源测 351：1x 是否流畅、长按 2x 是否同步；导出日志看 MPVFrameHealth 的 voDrops / avsync / render avgMs。
+请用户测 354 的 1x 是否流畅（日志看 MPVRenderBudget active=true、MPVFrameHealth voDrops）；2x 处理方式待用户选择。
