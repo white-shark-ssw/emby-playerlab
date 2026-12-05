@@ -78,6 +78,7 @@ struct ServerListView: View {
         .sheet(isPresented: $showingAddServer) {
             ServerEditorView()
                 .environmentObject(sessionStore)
+                .serverEditorSheetDetent()
         }
         .sheet(item: $editingSession) { stored in
             ServerEditorView(
@@ -88,6 +89,7 @@ struct ServerListView: View {
                 initialPassword: sessionStore.password(for: stored)
             )
             .environmentObject(sessionStore)
+            .serverEditorSheetDetent()
         }
     }
 
@@ -279,14 +281,14 @@ struct ServerEditorView: View {
                 TextField("留空使用服务器名称", text: $displayName)
                     .autocorrectionDisabled()
             }
-            OnePlayerSettingsDivider()
+            editorDivider
             editorInputRow(systemImage: "globe", title: "地址") {
                 TextField("https://example.com", text: $server)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             }
-            OnePlayerSettingsDivider()
+            editorDivider
             editorInputRow(systemImage: "person", title: "用户名") {
                 if editingSession == nil {
                     TextField("Emby 用户名", text: $username)
@@ -296,7 +298,7 @@ struct ServerEditorView: View {
                     Text(username).foregroundColor(.secondary)
                 }
             }
-            OnePlayerSettingsDivider()
+            editorDivider
             editorInputRow(systemImage: "lock", title: "密码") {
                 HStack(spacing: 10) {
                     Group {
@@ -307,22 +309,22 @@ struct ServerEditorView: View {
                     .autocorrectionDisabled()
                     Button { showsPassword.toggle() } label: {
                         Image(systemName: showsPassword ? "eye.slash" : "eye")
-                            .font(.system(size: 15))
+                            .font(.system(size: 14))
                             .foregroundColor(.secondary)
                     }
                     .buttonStyle(.plain)
                 }
             }
         }
-        .onePlayerCard(cornerRadius: OnePlayerSettingsMetrics.cardCornerRadius)
+        .onePlayerCard(cornerRadius: EditorMetrics.cornerRadius)
     }
 
     private var pasteButton: some View {
         Button(action: pasteClipboard) {
-            OnePlayerSettingsRow("从剪贴板粘贴", systemImage: "doc.on.clipboard", chevron: false)
+            editorActionRow("从剪贴板粘贴", systemImage: "doc.on.clipboard")
         }
         .buttonStyle(.plain)
-        .onePlayerCard(cornerRadius: OnePlayerSettingsMetrics.cardCornerRadius)
+        .onePlayerCard(cornerRadius: EditorMetrics.cornerRadius)
     }
 
     private var routeSectionTitle: some View {
@@ -344,48 +346,75 @@ struct ServerEditorView: View {
         VStack(spacing: 0) {
             routeEditorRow(text: $server, removable: false, remove: {})
             ForEach(Array(additionalRoutes.indices), id: \.self) { index in
-                OnePlayerSettingsDivider()
+                editorDivider
                 routeEditorRow(text: $additionalRoutes[index], removable: true) {
                     additionalRoutes.remove(at: index)
                 }
             }
-            OnePlayerSettingsDivider()
+            editorDivider
             Button { additionalRoutes.append("") } label: {
-                OnePlayerSettingsRow("添加线路", systemImage: "plus.circle", chevron: false)
+                editorActionRow("添加线路", systemImage: "plus.circle")
             }
             .buttonStyle(.plain)
         }
-        .onePlayerCard(cornerRadius: OnePlayerSettingsMetrics.cardCornerRadius)
+        .onePlayerCard(cornerRadius: EditorMetrics.cornerRadius)
     }
 
     private var settingsCard: some View {
-        OnePlayerSettingsRow("iCloud 同步", systemImage: "icloud") {
-            Toggle("", isOn: $iCloudSync).labelsHidden()
+        HStack(spacing: EditorMetrics.iconSpacing) {
+            editorIcon("icloud")
+            Text("iCloud 同步").font(.subheadline)
+            Spacer(minLength: 8)
+            Toggle("", isOn: $iCloudSync).labelsHidden().scaleEffect(0.85, anchor: .trailing)
         }
-        .onePlayerCard(cornerRadius: OnePlayerSettingsMetrics.cardCornerRadius)
+        .padding(.horizontal, EditorMetrics.horizontalPadding)
+        .frame(minHeight: EditorMetrics.rowHeight)
+        .onePlayerCard(cornerRadius: EditorMetrics.cornerRadius)
     }
 
     private func editorInputRow<Content: View>(systemImage: String, title: String, @ViewBuilder content: () -> Content) -> some View {
-        HStack(spacing: OnePlayerSettingsMetrics.iconSpacing) {
-            OnePlayerSettingsIcon(systemName: systemImage)
+        HStack(spacing: EditorMetrics.iconSpacing) {
+            editorIcon(systemImage)
             Text(title)
-                .font(.body)
+                .font(.subheadline)
                 .foregroundColor(.primary)
-                .frame(width: 56, alignment: .leading)
+                .frame(width: EditorMetrics.labelWidth, alignment: .leading)
             content()
-                .font(.body)
+                .font(.subheadline)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, OnePlayerSettingsMetrics.horizontalPadding)
-        .frame(minHeight: OnePlayerSettingsMetrics.rowHeight)
+        .padding(.horizontal, EditorMetrics.horizontalPadding)
+        .frame(minHeight: EditorMetrics.rowHeight)
+    }
+
+    private func editorIcon(_ systemName: String) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: 15, weight: .regular))
+            .foregroundColor(.primary)
+            .frame(width: EditorMetrics.iconSize)
+    }
+
+    private func editorActionRow(_ title: String, systemImage: String) -> some View {
+        HStack(spacing: EditorMetrics.iconSpacing) {
+            editorIcon(systemImage)
+            Text(title).font(.subheadline).foregroundColor(.primary)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, EditorMetrics.horizontalPadding)
+        .frame(minHeight: EditorMetrics.rowHeight)
+        .contentShape(Rectangle())
+    }
+
+    private var editorDivider: some View {
+        Divider().padding(.leading, EditorMetrics.horizontalPadding + EditorMetrics.iconSize + EditorMetrics.iconSpacing)
     }
 
     private func routeEditorRow(text: Binding<String>, removable: Bool, remove: @escaping () -> Void) -> some View {
-        HStack(spacing: OnePlayerSettingsMetrics.iconSpacing) {
+        HStack(spacing: EditorMetrics.iconSpacing) {
             Circle()
                 .fill(routeStatusColor(for: text.wrappedValue))
-                .frame(width: 8, height: 8)
-                .frame(width: OnePlayerSettingsMetrics.iconSize)
+                .frame(width: 7, height: 7)
+                .frame(width: EditorMetrics.iconSize)
             TextField("https://example.com", text: text)
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
@@ -395,14 +424,14 @@ struct ServerEditorView: View {
             if removable {
                 Button(action: remove) {
                     Image(systemName: "minus.circle")
-                        .font(.system(size: 17))
+                        .font(.system(size: 15))
                         .foregroundColor(.secondary)
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, OnePlayerSettingsMetrics.horizontalPadding)
-        .frame(minHeight: OnePlayerSettingsMetrics.rowHeight)
+        .padding(.horizontal, EditorMetrics.horizontalPadding)
+        .frame(minHeight: EditorMetrics.rowHeight)
     }
 
     @ViewBuilder
@@ -448,7 +477,7 @@ struct ServerEditorView: View {
         .foregroundColor(.red)
         .padding(14)
         .background(Color.red.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: OnePlayerSettingsMetrics.cardCornerRadius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: EditorMetrics.cornerRadius, style: .continuous))
     }
 
     private var allRouteTexts: [String] {
@@ -583,5 +612,23 @@ private struct ClipboardServerCredentials {
     private static func unique(_ values: [String]) -> [String] {
         var seen = Set<String>()
         return values.filter { seen.insert($0).inserted }
+    }
+}
+
+/// Add/edit server sheet: a denser variant of the settings look (smaller icons, type and label column).
+private enum EditorMetrics {
+    static let rowHeight: CGFloat = 46
+    static let iconSize: CGFloat = 20
+    static let iconSpacing: CGFloat = 10
+    static let labelWidth: CGFloat = 46
+    static let horizontalPadding: CGFloat = 14
+    static let cornerRadius: CGFloat = 16
+}
+
+private extension View {
+    /// Not the system .large detent: at .large iOS scales the presenting page every drag frame, which made dragging the sheet stutter.
+    @ViewBuilder
+    func serverEditorSheetDetent() -> some View {
+        if #available(iOS 16.0, *) { presentationDetents([.fraction(0.92)]).presentationDragIndicator(.visible) } else { self }
     }
 }
