@@ -1,27 +1,8 @@
 name: Build MDK Lab IPA
 
+# 实验引擎构建，只在需要时手动触发（不再随 PR / 推送自动运行）。
 on:
   workflow_dispatch:
-  push:
-    branches: [feat/mdk-engine-lab]
-    paths:
-      - "Sources/**"
-      - "MDKLab/**"
-      - "Config/**"
-      - "Resources/**"
-      - "project.mdklab.yml"
-      - "Podfile"
-      - ".github/workflows/build-mdk-lab.yml"
-  pull_request:
-    branches: [main]
-    paths:
-      - "Sources/**"
-      - "MDKLab/**"
-      - "Config/**"
-      - "Resources/**"
-      - "project.mdklab.yml"
-      - "Podfile"
-      - ".github/workflows/build-mdk-lab.yml"
 
 permissions:
   contents: read
