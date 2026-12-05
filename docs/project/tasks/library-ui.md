@@ -2,8 +2,8 @@
 
 - 目标：修复混合/剧集库排序（BACKLOG #1）、修复详情页/库页面顶部栏偶发异常（BACKLOG #2），并删除未引用的旧视图死代码；交付可测 IPA 与 PR，待真机验收。
 - 分支 / PR：`fix/library-ui` / PR #298
-- Build / 版本：0.15.42 / Build309（已在 STATUS.md 占号）
-- 证据等级：IPA 已出（待真机验收）
+- Build / 版本：0.15.42 / Build313（前序 Build309；已在 STATUS.md 占号）
+- 证据等级：代码已写（待 Build313 出包与真机验收）
 - 负责人 / 工具：Antigravity (Gemini)
 
 ## 方案
