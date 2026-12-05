@@ -3,13 +3,8 @@ import Foundation
 
 enum AppIdentity {
     static let clientName = "OnePlayer"
-<<<<<<< HEAD
-    static let sourceVersion = "0.15.60"
-    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.15.60"
-=======
     static let sourceVersion = "0.15.63"
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.15.63"
->>>>>>> origin/main
     static let ticksPerSecond: Double = 10_000_000
 
     static var deviceName: String {
