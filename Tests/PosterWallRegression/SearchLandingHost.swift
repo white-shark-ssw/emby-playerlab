@@ -20,7 +20,7 @@ import Combine
         client.automaticLibraryPages = true
         let session = EmbySession(serverURL: client.baseURL, serverId: "fixture", serverName: "Fixture Server", serverVersion: "test", user: EmbyUser(id: "test", name: "Test"), tokenAccount: "fixture")
         let store = SessionStore([session])
-        let root = V3EmbyGlobalSearchView(currentSession: session, currentClient: client, model: V3GlobalSearchViewModel(), onClose: {}).environmentObject(store).environment(\.serverDockBottomInset, 34).environment(\.serverDockConfiguration, ServerDockConfiguration(selectedTab: .search, usesMaterialBackground: true, onSelect: { _ in }))
+        let root = V3EmbyGlobalSearchView(currentSession: session, currentClient: client, model: V3GlobalSearchViewModel()).environmentObject(store).environment(\.serverDockBottomInset, 34).environment(\.serverDockConfiguration, ServerDockConfiguration(selectedTab: .search, usesMaterialBackground: true, onSelect: { _ in }))
         let host = UIHostingController(rootView: root)
         addChild(host); view.addSubview(host.view); host.view.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([host.view.topAnchor.constraint(equalTo: view.topAnchor), host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor), host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor), host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor)])

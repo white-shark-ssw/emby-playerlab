@@ -65,13 +65,12 @@ struct AppearanceSettingsView: View {
 
 struct OnePlayerServerSettingsView: View {
     let session: EmbySession
-    let onClose: () -> Void
 
     var body: some View {
         NavigationView {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 20) {
-                    V3PageHeader(title: "设置", onClose: onClose).padding(.horizontal, -16)
+                    V3PageHeader(title: "设置").padding(.horizontal, -16)
                     settingsCard {
                         OnePlayerSettingsRow("服务器", systemImage: "server.rack", value: session.serverName, chevron: false)
                         OnePlayerSettingsDivider()
@@ -82,11 +81,18 @@ struct OnePlayerServerSettingsView: View {
                     settingsCard {
                         NavigationLink(destination: AppearanceSettingsView()) { OnePlayerSettingsRow("外观设置", systemImage: "paintbrush") }
                         OnePlayerSettingsDivider()
+                        NavigationLink(destination: GeneralSettingsView()) { OnePlayerSettingsRow("通用", systemImage: "gearshape") }
+                        OnePlayerSettingsDivider()
                         NavigationLink(destination: PlayerSettingsView()) { OnePlayerSettingsRow("播放设置", systemImage: "play.rectangle") }
                         OnePlayerSettingsDivider()
                         NavigationLink(destination: CacheSettingsView()) { OnePlayerSettingsRow("缓存管理", systemImage: "internaldrive") }
                         OnePlayerSettingsDivider()
                         NavigationLink(destination: LogSettingsView()) { OnePlayerSettingsRow("日志", systemImage: "doc.text") }
+                    }
+                    settingsCard {
+                        NavigationLink(destination: LocalPlaybackView()) { OnePlayerSettingsRow("本地播放", systemImage: "folder") }
+                        OnePlayerSettingsDivider()
+                        NavigationLink(destination: AboutOnePlayerView()) { OnePlayerSettingsRow("关于 OnePlayer", systemImage: "info.circle") }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -103,5 +109,50 @@ struct OnePlayerServerSettingsView: View {
     private func settingsCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 0) { content() }
             .onePlayerCard(cornerRadius: OnePlayerSettingsMetrics.cardCornerRadius)
+    }
+}
+
+private struct GeneralSettingsView: View {
+    @AppStorage(DetailPresentationSettingsKey.fullyImmersive) private var fullyImmersiveDetail = true
+
+    var body: some View {
+        Form {
+            Section(header: Text("详情页")) {
+                Toggle("详情页完全沉浸", isOn: $fullyImmersiveDetail)
+            }
+            .onePlayerRowBackground()
+        }
+        .onePlayerFormBackdrop()
+        .navigationTitle("通用")
+        .systemNavigationBarVisible(true)
+    }
+}
+
+private struct AboutOnePlayerView: View {
+    private var buildNumber: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+    }
+
+    var body: some View {
+        List {
+            Section {
+                HStack {
+                    Text("版本")
+                    Spacer()
+                    Text("\(AppIdentity.version) (\(buildNumber))")
+                        .foregroundColor(.secondary)
+                }
+                HStack {
+                    Text("最低系统")
+                    Spacer()
+                    Text("iOS 15.0")
+                        .foregroundColor(.secondary)
+                }
+            }
+            .onePlayerRowBackground()
+        }
+        .onePlayerFormBackdrop()
+        .navigationTitle("关于 OnePlayer")
+        .systemNavigationBarVisible(true)
     }
 }

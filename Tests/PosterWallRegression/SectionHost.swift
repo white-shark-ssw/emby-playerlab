@@ -24,7 +24,7 @@ private struct SectionRoot: View {
     @State private var topToken = 0
     @State private var refreshFinish: (() -> Void)?
     var body: some View {
-        if favorites { V3EmbyFavoritesView(client: client, onClose: {}) }
+        if favorites { V3EmbyFavoritesView(client: client) }
         else {
             NavigationView {
                 EmbyPosterSections(sections: sections, queryIdentity: "section-fixture", topHeight: 220, topPadding: 2, sectionGap: 24, bottomPadding: 86, isActive: selection == nil, scrollToTopToken: topToken, onRefresh: { completion in refreshFinish = completion }, onHomeOffset: { _ in }, top: Color.green.opacity(0.1).overlay(Text("Hero fixture")))

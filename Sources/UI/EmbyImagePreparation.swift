@@ -137,8 +137,10 @@ final class EmbyImagePreparation {
             await EmbyImageDiskCache.shared.remove(url)
         }
         do {
-            let (data, _) = try await URLSession.shared.data(from: url)
+            let (data, response) = try await URLSession.shared.data(from: url)
             guard !Task.isCancelled else { return nil }
+            // 404 / 500 的错误正文不能写进图片磁盘缓存。
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { return nil }
             await EmbyImageDiskCache.shared.store(data, for: url)
             let image = await Task.detached(priority: .userInitiated) { EmbyImageDecoder.decode(data: data, url: url) }.value
             return Task.isCancelled ? nil : image

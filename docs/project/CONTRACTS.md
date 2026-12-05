@@ -12,6 +12,7 @@
 - MPV 是默认引擎；MDK、Aether 只能手动选择，不做自动回退。（D005）
 - UIKit 可以管宿主视图几何，但不接管 MoltenVK/MPV 的 `CAMetalLayer` delegate、drawable 或 swapchain。（D006）
 - 必须保持：Emby 进度 / Resume 同步，异常短片和提前 EOF 的容错，播放诊断日志。
+- 高负载渲染（Build356）：渲染量（MPV 实测宽 × 高 × min(container-fps × 倍速, 屏幕刷新率)）超过 4K60 时，scale/dscale/cscale 改 bilinear 并关 correct/linear-downscaling、sigmoid-upscaling，且优先于画质增强；在 file-loaded 和每次换倍速时判断，不依赖 Emby 帧率。iPhone 15 Pro Max 上 VideoToolbox 解 4K HEVC 10bit 约 126 帧/秒封顶，4K120 的 2x 跟不上：长按松手时画面落后声音 > 0.5 秒就按关键帧路径跳到 `audio-pts`。不要在运行时改 `vd-lavc-framedrop`（会重启解码器，切换瞬间出现大量 HEVC 缺参考帧错误）。
 
 ## 双击 Seek 与音量手势（Build307–314，用户确认后合并）
 
@@ -64,6 +65,7 @@
 ## 详情页 🔒
 
 - 高频滚动偏移只放在 Hero 区域的状态里；详情页的持久缓存只保存展示用元数据，不缓存 PlaybackInfo、MediaSource 或临时 CDN URL。（D013）
+- 顶部 Logo 取图失败（非 2xx 或解码失败）时退回文字片名，加载中不画占位框；没有 `PrimaryImageTag` 的人物不请求头像，显示首字。图片预取不把非 2xx 响应写入磁盘缓存。（Build352 真机通过）
 - 简介下方的“播放资源”横向列出当前条目的全部 MediaSource，点卡片直接选中，播放用选中的版本；默认选中项为第一个可直播的源。“更多”抽屉用 `[.medium, .fraction(0.92)]`，不得用系统 `.large`：`.large` 会把详情页缩到后面逐帧重排，拖动掉帧。抽屉只接收预先算好的文字，不持有详情页 model。（Build347 真机通过）
 
 ## 服务器与登录 🔒
@@ -71,6 +73,7 @@
 - `SessionStore` 持有服务器配置；同一服务器的多条线路必须解析到同一个 Server ID。（D014）
 - AccessToken 和密码分开存在 Keychain；密码不进 UserDefaults、明文配置或日志。开启 iCloud 同步时，密码另存一个可同步的 Keychain 项。（D014）
 - 自动启动先用缓存的首页内容渲染，线路选择和在线刷新随后进行。（D014A）
+- 没有“服务器列表”一级界面：启动直接进入上次使用的服务器（`SessionStore.session`，按设备记在 UserDefaults）；首页左上角菜单可直接切换，Dock 第 3 个页签“服务器”负责增删改与切换（Dock 顺序：首页、收藏、服务器、搜索、设置），切换时整个服务器根视图按 Server ID 重建。不再有“自动启动”开关。服务器卡片显示电影/剧集数（`Items/Counts`，兼作连通检查，绿/红点）；添加/编辑服务器 sheet 用自绘标题栏 + iOS 16 `.fraction(0.92)` 高度（不用系统 .large，避免背后页面逐帧缩放掉帧）。（single-server-launch，Build353 真机通过）
 
 ## 首页轮播 / Dock / 搜索 🔒
 

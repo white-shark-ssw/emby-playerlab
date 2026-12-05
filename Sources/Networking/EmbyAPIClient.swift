@@ -17,6 +17,12 @@ final class EmbyAPIClient {
         try await send(path: "System/Info/Public", method: "GET", authenticated: false)
     }
 
+    /// Per-user library totals; the server cards also use it as their reachability check.
+    func itemCounts() async throws -> EmbyItemCounts {
+        guard let userId else { throw EmbyAPIError.missingSession }
+        return try await send(path: "Items/Counts", method: "GET", query: [URLQueryItem(name: "UserId", value: userId)])
+    }
+
     func authenticate(username: String, password: String) async throws -> AuthenticationResult {
         struct Body: Encodable {
             let Username: String
