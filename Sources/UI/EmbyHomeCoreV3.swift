@@ -77,11 +77,14 @@ struct V3EmbyHomeView: View {
                             .zIndex(1)
                         header(immersive: true).zIndex(30)
                     } else {
-                        VStack(spacing: 0) {
-                            header(immersive: false)
-                            homeScroll(width: geometry.size.width, viewportHeight: viewportHeight, immersive: false)
-                        }
-                        .zIndex(1)
+                        // Carousel off: content still runs full-screen under the status bar; the header floats over a soft frosted fade.
+                        homeScroll(width: geometry.size.width, viewportHeight: viewportHeight, immersive: false, topInset: geometry.safeAreaInsets.top)
+                            .ignoresSafeArea(.container, edges: .top)
+                            .zIndex(1)
+                        headerScrim(height: geometry.safeAreaInsets.top + V3ServerHeaderMetrics.controlHeight + V3ServerHeaderMetrics.bottomPadding + 18)
+                            .ignoresSafeArea(.container, edges: .top)
+                            .zIndex(29)
+                        header(immersive: false).zIndex(30)
                     }
                 }
                 .onePlayerBackdrop()
@@ -123,15 +126,23 @@ struct V3EmbyHomeView: View {
                     }
                 }
             }
-            .serverDockPage()
+            .serverDockPage(isDockHidden: isMediaManagementPresented)
             .systemNavigationBarVisible(false)
         }
         .navigationViewStyle(StackNavigationViewStyle())
     }
 
-    private func homeScroll(width: CGFloat, viewportHeight: CGFloat, immersive: Bool) -> some View {
+    private func headerScrim(height: CGFloat) -> some View {
+        Rectangle().fill(.ultraThinMaterial)
+            .mask(LinearGradient(colors: [.black, .black.opacity(0.85), .clear], startPoint: .top, endPoint: .bottom))
+            .frame(height: height)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .allowsHitTesting(false)
+    }
+
+    private func homeScroll(width: CGFloat, viewportHeight: CGFloat, immersive: Bool, topInset: CGFloat = 0) -> some View {
         let heroTrackingLimit = AdaptiveHeroRevealMetrics.detailForegroundBaseHeight(width: width, viewportHeight: viewportHeight) + min(132, viewportHeight * 0.16) + 24
-        let heroHeight = immersive ? AdaptiveHeroRevealMetrics.detailForegroundBaseHeight(width: width, viewportHeight: viewportHeight) + V3HomeCarouselNativeLayout.displayHeightAdjustment(displayRange: carouselDisplayRange, viewportHeight: viewportHeight) : 1
+        let heroHeight = immersive ? AdaptiveHeroRevealMetrics.detailForegroundBaseHeight(width: width, viewportHeight: viewportHeight) + V3HomeCarouselNativeLayout.displayHeightAdjustment(displayRange: carouselDisplayRange, viewportHeight: viewportHeight) : topInset + V3ServerHeaderMetrics.controlHeight + V3ServerHeaderMetrics.bottomPadding
         return EmbyPosterSections(sections: homePosterSections, queryIdentity: "home|\(session.serverId)|\(session.user.id)", topHeight: heroHeight, topPadding: immersive ? 2 : 18, sectionGap: 24, bottomPadding: ServerDockMetrics.contentBottomPadding(bottomInset: dockBottomInset), isLoading: model.isLoading && model.libraries.isEmpty, error: model.errorMessage, isActive: isHomeActive && posterDetailItem == nil && posterLibrary == nil && !isCarouselDetailPresented, scrollToTopToken: scrollToTopToken, onRefresh: immersive ? nil : { completion in Task { await refreshHome(); completion() } }, onHomeOffset: { value in
             guard immersive, isHomeActive else { return }
             heroScrollState.update(max(-heroTrackingLimit, value))
@@ -198,24 +209,16 @@ struct V3EmbyHomeView: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(height: V3ServerHeaderMetrics.controlHeight)
-                .background(
-                    Group {
-                        if immersive { Capsule().fill(.ultraThinMaterial).overlay(Capsule().fill(Color.black.opacity(0.18))) }
-                        else { Capsule().fill(Color(uiColor: .secondarySystemBackground)) }
-                    }
-                )
+                .background(Capsule().fill(.ultraThinMaterial).overlay(Capsule().fill(Color.black.opacity(immersive ? 0.18 : 0))))
+                .overlay(Capsule().strokeBorder(Color(uiColor: OnePlayerSurface.hairline), lineWidth: 0.5))
                 .clipShape(Capsule())
             }
             Spacer()
             Button(action: onClose) {
                 Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).foregroundColor(immersive ? .white : .primary)
                     .frame(width: V3ServerHeaderMetrics.closeButtonSize, height: V3ServerHeaderMetrics.closeButtonSize)
-                    .background(
-                        Group {
-                            if immersive { Circle().fill(.ultraThinMaterial).overlay(Circle().fill(Color.black.opacity(0.18))) }
-                            else { Circle().fill(Color(uiColor: .secondarySystemBackground)) }
-                        }
-                    )
+                    .background(Circle().fill(.ultraThinMaterial).overlay(Circle().fill(Color.black.opacity(immersive ? 0.18 : 0))))
+                    .overlay(Circle().strokeBorder(Color(uiColor: OnePlayerSurface.hairline), lineWidth: 0.5))
                     .clipShape(Circle())
             }
         }

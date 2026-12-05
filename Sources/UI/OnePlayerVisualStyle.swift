@@ -44,9 +44,11 @@ struct OnePlayerBackdrop: View {
 
 enum OnePlayerSurface {
     /// Translucent card fill so the page backdrop shows through settings / list cards.
-    static let cardFill = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.07) : UIColor(white: 1, alpha: 0.62) }
+    static let cardFill = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.06) : UIColor(white: 1, alpha: 0.55) }
     /// Hairline around posters and cards; gives artwork an edge against the tinted backdrop.
     static let hairline = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.18) : UIColor(white: 0, alpha: 0.08) }
+    /// Softer edge for cards so they read as part of the backdrop rather than boxes on top of it.
+    static let cardStroke = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.10) : UIColor(white: 1, alpha: 0.70) }
     static let posterCornerRadius: CGFloat = 12
 }
 
@@ -57,7 +59,7 @@ extension View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         return background(Color(uiColor: OnePlayerSurface.cardFill))
             .clipShape(shape)
-            .overlay(shape.strokeBorder(Color(uiColor: OnePlayerSurface.hairline), lineWidth: 0.5))
+            .overlay(shape.strokeBorder(Color(uiColor: OnePlayerSurface.cardStroke), lineWidth: 0.75))
     }
 }
 
@@ -77,40 +79,39 @@ extension View {
     }
 }
 
-// One settings look for every settings page: same icon tile, type sizes, row height and divider inset.
+// One settings look for every settings page: line icons in the text color, same type sizes, row height and divider inset.
 enum OnePlayerSettingsMetrics {
-    static let rowHeight: CGFloat = 52
-    static let iconSize: CGFloat = 30
-    static let horizontalPadding: CGFloat = 14
-    static let dividerInset: CGFloat = horizontalPadding + iconSize + 12
+    static let rowHeight: CGFloat = 56
+    static let iconSize: CGFloat = 26
+    static let horizontalPadding: CGFloat = 18
+    static let iconSpacing: CGFloat = 14
+    static let cardCornerRadius: CGFloat = 20
+    static let dividerInset: CGFloat = horizontalPadding + iconSize + iconSpacing
 }
 
 struct OnePlayerSettingsIcon: View {
     let systemName: String
-    let tint: Color
 
     var body: some View {
         Image(systemName: systemName)
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundColor(.white)
+            .font(.system(size: 19, weight: .regular))
+            .foregroundColor(.primary)
             .frame(width: OnePlayerSettingsMetrics.iconSize, height: OnePlayerSettingsMetrics.iconSize)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(tint))
     }
 }
 
 struct OnePlayerSettingsRow<Accessory: View>: View {
     let title: String
     let systemImage: String
-    let tint: Color
     let accessory: Accessory
 
-    init(_ title: String, systemImage: String, tint: Color, @ViewBuilder accessory: () -> Accessory) {
-        self.title = title; self.systemImage = systemImage; self.tint = tint; self.accessory = accessory()
+    init(_ title: String, systemImage: String, @ViewBuilder accessory: () -> Accessory) {
+        self.title = title; self.systemImage = systemImage; self.accessory = accessory()
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            OnePlayerSettingsIcon(systemName: systemImage, tint: tint)
+        HStack(spacing: OnePlayerSettingsMetrics.iconSpacing) {
+            OnePlayerSettingsIcon(systemName: systemImage)
             Text(title).font(.body).foregroundColor(.primary).lineLimit(1)
             Spacer(minLength: 8)
             accessory
@@ -122,8 +123,8 @@ struct OnePlayerSettingsRow<Accessory: View>: View {
 }
 
 extension OnePlayerSettingsRow where Accessory == OnePlayerSettingsValue {
-    init(_ title: String, systemImage: String, tint: Color, value: String? = nil, chevron: Bool = true) {
-        self.init(title, systemImage: systemImage, tint: tint) { OnePlayerSettingsValue(value: value, chevron: chevron) }
+    init(_ title: String, systemImage: String, value: String? = nil, chevron: Bool = true) {
+        self.init(title, systemImage: systemImage) { OnePlayerSettingsValue(value: value, chevron: chevron) }
     }
 }
 
@@ -145,7 +146,7 @@ struct OnePlayerSettingsDivider: View {
 
 struct OnePlayerSettingsSectionTitle: View {
     let title: String
-    var body: some View { Text(title).font(.footnote.weight(.semibold)).foregroundColor(.secondary).padding(.horizontal, 6) }
+    var body: some View { Text(title).font(.subheadline).foregroundColor(.secondary).padding(.horizontal, 6) }
 }
 
 extension View {

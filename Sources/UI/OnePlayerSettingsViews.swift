@@ -37,7 +37,7 @@ struct AppearanceSettingsView: View {
             VStack(alignment: .leading, spacing: 18) {
                 OnePlayerSettingsSectionTitle(title: "通用")
                 appearanceCard {
-                    OnePlayerSettingsRow("界面风格", systemImage: "circle.lefthalf.filled", tint: .pink) {
+                    OnePlayerSettingsRow("界面风格", systemImage: "circle.lefthalf.filled") {
                         Picker("界面风格", selection: $interfaceStyleRaw) {
                             ForEach(AppInterfaceStyle.allCases) { style in Text(style.title).tag(style.rawValue) }
                         }
@@ -59,7 +59,7 @@ struct AppearanceSettingsView: View {
     @ViewBuilder
     private func appearanceCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 0) { content() }
-            .onePlayerCard(cornerRadius: 14)
+            .onePlayerCard(cornerRadius: OnePlayerSettingsMetrics.cardCornerRadius)
     }
 }
 
@@ -73,20 +73,20 @@ struct OnePlayerServerSettingsView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     V3PageHeader(title: "设置", onClose: onClose).padding(.horizontal, -16)
                     settingsCard {
-                        OnePlayerSettingsRow("服务器", systemImage: "server.rack", tint: .indigo, value: session.serverName, chevron: false)
+                        OnePlayerSettingsRow("服务器", systemImage: "server.rack", value: session.serverName, chevron: false)
                         OnePlayerSettingsDivider()
-                        OnePlayerSettingsRow("用户", systemImage: "person.fill", tint: .blue, value: session.user.name, chevron: false)
+                        OnePlayerSettingsRow("用户", systemImage: "person.crop.circle", value: session.user.name, chevron: false)
                         OnePlayerSettingsDivider()
-                        OnePlayerSettingsRow("版本", systemImage: "info", tint: .gray, value: session.serverVersion, chevron: false)
+                        OnePlayerSettingsRow("版本", systemImage: "info.circle", value: session.serverVersion, chevron: false)
                     }
                     settingsCard {
-                        NavigationLink(destination: AppearanceSettingsView()) { OnePlayerSettingsRow("外观设置", systemImage: "paintbrush.fill", tint: .pink) }
+                        NavigationLink(destination: AppearanceSettingsView()) { OnePlayerSettingsRow("外观设置", systemImage: "paintbrush") }
                         OnePlayerSettingsDivider()
-                        NavigationLink(destination: PlayerSettingsView()) { OnePlayerSettingsRow("播放设置", systemImage: "play.fill", tint: .orange) }
+                        NavigationLink(destination: PlayerSettingsView()) { OnePlayerSettingsRow("播放设置", systemImage: "play.rectangle") }
                         OnePlayerSettingsDivider()
-                        NavigationLink(destination: CacheSettingsView()) { OnePlayerSettingsRow("缓存管理", systemImage: "internaldrive.fill", tint: .teal) }
+                        NavigationLink(destination: CacheSettingsView()) { OnePlayerSettingsRow("缓存管理", systemImage: "internaldrive") }
                         OnePlayerSettingsDivider()
-                        NavigationLink(destination: LogSettingsView()) { OnePlayerSettingsRow("日志", systemImage: "doc.text.fill", tint: .purple) }
+                        NavigationLink(destination: LogSettingsView()) { OnePlayerSettingsRow("日志", systemImage: "doc.text") }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -102,6 +102,6 @@ struct OnePlayerServerSettingsView: View {
     @ViewBuilder
     private func settingsCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 0) { content() }
-            .onePlayerCard(cornerRadius: 14)
+            .onePlayerCard(cornerRadius: OnePlayerSettingsMetrics.cardCornerRadius)
     }
 }

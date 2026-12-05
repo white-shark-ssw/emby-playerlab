@@ -56,30 +56,30 @@ struct GlobalSettingsView: View {
                         .padding(.top, 14)
 
                     settingsGroup {
-                        NavigationLink(destination: AppearanceSettingsView()) { OnePlayerSettingsRow("外观", systemImage: "paintbrush.fill", tint: .pink) }
+                        NavigationLink(destination: AppearanceSettingsView()) { OnePlayerSettingsRow("外观", systemImage: "paintbrush") }
                         OnePlayerSettingsDivider()
-                        NavigationLink(destination: GeneralSettingsView()) { OnePlayerSettingsRow("通用", systemImage: "gearshape.fill", tint: .gray) }
+                        NavigationLink(destination: GeneralSettingsView()) { OnePlayerSettingsRow("通用", systemImage: "gearshape") }
                         OnePlayerSettingsDivider()
-                        NavigationLink(destination: PlayerSettingsView()) { OnePlayerSettingsRow("播放", systemImage: "play.fill", tint: .orange) }
+                        NavigationLink(destination: PlayerSettingsView()) { OnePlayerSettingsRow("播放", systemImage: "play.rectangle") }
                         OnePlayerSettingsDivider()
-                        NavigationLink(destination: PlaceholderSettingsView(title: "音频")) { OnePlayerSettingsRow("音频", systemImage: "waveform", tint: .red) }
+                        NavigationLink(destination: PlaceholderSettingsView(title: "音频")) { OnePlayerSettingsRow("音频", systemImage: "waveform") }
                         OnePlayerSettingsDivider()
-                        NavigationLink(destination: PlaceholderSettingsView(title: "字幕")) { OnePlayerSettingsRow("字幕", systemImage: "captions.bubble.fill", tint: .green) }
+                        NavigationLink(destination: PlaceholderSettingsView(title: "字幕")) { OnePlayerSettingsRow("字幕", systemImage: "captions.bubble") }
                         OnePlayerSettingsDivider()
-                        NavigationLink(destination: CacheSettingsView()) { OnePlayerSettingsRow("缓存", systemImage: "internaldrive.fill", tint: .teal) }
+                        NavigationLink(destination: CacheSettingsView()) { OnePlayerSettingsRow("缓存", systemImage: "internaldrive") }
                     }
 
                     settingsGroup {
-                        NavigationLink(destination: LocalPlaybackView()) { OnePlayerSettingsRow("本地播放", systemImage: "folder.fill", tint: .blue) }
+                        NavigationLink(destination: LocalPlaybackView()) { OnePlayerSettingsRow("本地播放", systemImage: "folder") }
                         OnePlayerSettingsDivider()
                         Button {
                             do { shareURL = try DiagnosticsLogger.shared.export() } catch {}
                         } label: {
-                            OnePlayerSettingsRow("导出播放日志", systemImage: "square.and.arrow.up", tint: .purple, chevron: false)
+                            OnePlayerSettingsRow("导出播放日志", systemImage: "square.and.arrow.up", chevron: false)
                         }
                         .buttonStyle(.plain)
                         OnePlayerSettingsDivider()
-                        NavigationLink(destination: AboutOnePlayerView()) { OnePlayerSettingsRow("关于 OnePlayer", systemImage: "info", tint: .gray) }
+                        NavigationLink(destination: AboutOnePlayerView()) { OnePlayerSettingsRow("关于 OnePlayer", systemImage: "info.circle") }
                     }
                 }
                 .padding(.horizontal, 18)
@@ -97,7 +97,7 @@ struct GlobalSettingsView: View {
     @ViewBuilder
     private func settingsGroup<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 0) { content() }
-            .onePlayerCard(cornerRadius: 14)
+            .onePlayerCard(cornerRadius: OnePlayerSettingsMetrics.cardCornerRadius)
     }
 }
 

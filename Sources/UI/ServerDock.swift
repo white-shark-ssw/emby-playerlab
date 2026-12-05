@@ -56,10 +56,17 @@ extension EnvironmentValues {
     }
 }
 
+/// Each page hosts its own Dock instance; remembering the last highlighted tab lets a newly shown Dock slide its pill from there.
+private enum ServerDockHighlightMemory { static var lastTab: V3ServerTab? }
+
 struct ServerDockBar: View {
     let configuration: ServerDockConfiguration
+    @Namespace private var pillSpace
+    @State private var highlightedTab: V3ServerTab?
+    private static let pillAnimation = Animation.spring(response: 0.38, dampingFraction: 0.78)
 
     var body: some View {
+        let shown = highlightedTab ?? ServerDockHighlightMemory.lastTab ?? configuration.selectedTab
         HStack(spacing: 0) {
             ForEach(V3ServerTab.allCases, id: \.self) { tab in
                 let selected = configuration.selectedTab == tab
@@ -70,7 +77,13 @@ struct ServerDockBar: View {
                     }
                     .foregroundColor(selected ? .primary : .secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Capsule().fill(Color.primary.opacity(selected ? 0.12 : 0)).padding(.vertical, 5).padding(.horizontal, 3))
+                    .background {
+                        if shown == tab {
+                            Capsule().fill(Color.primary.opacity(0.12))
+                                .matchedGeometryEffect(id: "pill", in: pillSpace)
+                                .padding(.vertical, 5).padding(.horizontal, 3)
+                        }
+                    }
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -82,6 +95,19 @@ struct ServerDockBar: View {
         .overlay(Capsule().strokeBorder(Color(uiColor: OnePlayerSurface.hairline), lineWidth: 0.5))
         .shadow(color: Color.black.opacity(0.22), radius: 14, x: 0, y: 6)
         .padding(.horizontal, ServerDockMetrics.horizontalMargin)
+        .onAppear { slide(to: configuration.selectedTab) }
+        .onChange(of: configuration.selectedTab) { slide(to: $0) }
+    }
+
+    private func slide(to tab: V3ServerTab) {
+        let from = highlightedTab ?? ServerDockHighlightMemory.lastTab ?? tab
+        highlightedTab = from
+        // Write the memory after this update pass, so a Dock appearing in the same pass still starts from the old tab.
+        DispatchQueue.main.async {
+            ServerDockHighlightMemory.lastTab = tab
+            guard from != tab else { return }
+            withAnimation(Self.pillAnimation) { highlightedTab = tab }
+        }
     }
 }
 
@@ -112,10 +138,12 @@ private struct ServerDockPageModifier: ViewModifier {
     @Environment(\.serverDockConfiguration) private var configuration
     @Environment(\.serverDockBottomInset) private var bottomInset
     let isVisible: Bool
+    let isDockHidden: Bool
 
     @ViewBuilder func body(content: Content) -> some View {
         if isVisible, let configuration {
-            ServerDockHost(bottomInset: bottomInset, dock: ServerDockBar(configuration: configuration)) { content }
+            // Hide by opacity, not by removing the host, so the page subtree keeps its identity.
+            ServerDockHost(bottomInset: bottomInset, dock: ServerDockBar(configuration: configuration).opacity(isDockHidden ? 0 : 1).allowsHitTesting(!isDockHidden)) { content }
         } else {
             content
         }
@@ -129,6 +157,6 @@ private struct ServerDockContentPaddingModifier: ViewModifier {
 }
 
 extension View {
-    func serverDockPage(isVisible: Bool = true) -> some View { modifier(ServerDockPageModifier(isVisible: isVisible)) }
+    func serverDockPage(isVisible: Bool = true, isDockHidden: Bool = false) -> some View { modifier(ServerDockPageModifier(isVisible: isVisible, isDockHidden: isDockHidden)) }
     func serverDockContentPadding() -> some View { modifier(ServerDockContentPaddingModifier()) }
 }
