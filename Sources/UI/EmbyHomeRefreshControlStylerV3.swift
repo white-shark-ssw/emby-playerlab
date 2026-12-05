@@ -143,9 +143,9 @@ struct V3HomeOwnedRefreshControl: UIViewRepresentable {
                 self.scrollView = scrollView
             }
             if scrollView.refreshControl !== refreshControl { scrollView.refreshControl = refreshControl }
-            refreshControl.tintColor = refreshingIndicator.isAnimating ? .clear : UIColor.white.withAlphaComponent(0.96)
+            refreshControl.tintColor = UIColor.white.withAlphaComponent(0.96)
             refreshControl.backgroundColor = .clear
-            refreshControl.alpha = 1
+            refreshControl.alpha = refreshingIndicator.isAnimating ? 0 : 1
             refreshControl.isHidden = false
             refreshControl.layer.zPosition = 1000
             scrollView.bringSubviewToFront(refreshControl)
@@ -191,7 +191,8 @@ struct V3HomeOwnedRefreshControl: UIViewRepresentable {
 
         private func showRefreshingIndicator() {
             if let scrollView { placeRefreshingIndicator(over: scrollView) }
-            refreshControl.tintColor = .clear
+            // 转圈正在转动时修改 tintColor 不生效（Build323 录屏），所以直接隐藏整个系统控件。
+            refreshControl.alpha = 0
             refreshingIndicator.startAnimating()
             DiagnosticsLogger.shared.log("HomeRefresh", "spinner show center=\(refreshingIndicator.center) host=\(refreshingIndicator.superview.map { String(describing: type(of: $0)) } ?? "none")")
         }
@@ -199,7 +200,11 @@ struct V3HomeOwnedRefreshControl: UIViewRepresentable {
         private func hideRefreshingIndicator() {
             guard refreshingIndicator.isAnimating else { return }
             refreshingIndicator.stopAnimating()
-            refreshControl.tintColor = UIColor.white.withAlphaComponent(0.96)
+            // 系统控件收起的动画（约 0.3 秒）结束后再恢复显示，免得收起途中的系统转圈又出现在灵动岛附近。
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                guard let self, !self.refreshingIndicator.isAnimating else { return }
+                self.refreshControl.alpha = 1
+            }
             DiagnosticsLogger.shared.log("HomeRefresh", "spinner hide")
         }
 
