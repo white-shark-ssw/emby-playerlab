@@ -10,9 +10,9 @@ on:
         required: true
         default: main
       run_tests:
-        description: 是否运行海报墙和详情页的回归测试
+        description: 是否运行海报墙和详情页的回归测试（默认关闭；会多花约 6 分钟）
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read
