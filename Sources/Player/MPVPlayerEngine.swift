@@ -59,7 +59,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
     private static let keyframeIndexRetryDelays: [TimeInterval] = [1, 2, 4, 8, 16]
     private static let keyframeLookupBudgetMs: Double = 20
     /// 智能模式下关键帧落点允许的偏差；在此范围内不再精确校准。
-    private static let smartSeekTolerance: Double = 0.5
+    private static let smartSeekTolerance: Double = 1.0
     private let sharedTransportSession: TransportDataSession?
     private var streamBridge: MPVUnifiedStreamBridge?
     private var streamPrepareTask: Task<Void, Never>?
@@ -466,7 +466,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
                 self.setProperty(handle: handle, name: "video-sync", value: "audio")
                 self.setProperty(handle: handle, name: "interpolation", value: "no")
                 self.setProperty(handle: handle, name: "framedrop", value: "vo")
-                self.setProperty(handle: handle, name: "vd-lavc-framedrop", value: "none")
+                self.setProperty(handle: handle, name: "vd-lavc-framedrop", value: "nonref")
                 highRateMode = "normal"
             }
             self.setProperty(handle: handle, name: "speed", value: String(format: "%.3f", plan.requestedRate))
@@ -929,7 +929,8 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         check(mpv_set_option_string(handle, "hwdec-software-fallback", "yes"), operation: "set hw fallback")
         check(mpv_set_option_string(handle, "video-sync", "audio"), operation: "set audio-master video sync")
         check(mpv_set_option_string(handle, "framedrop", "vo"), operation: "set normal frame drop")
-        check(mpv_set_option_string(handle, "vd-lavc-framedrop", "none"), operation: "disable decoder frame drop")
+        // framedrop=vo 时解码器不会因为播放落后而丢帧，nonref 只在精确 seek（hr-seek-framedrop）解码目标之前的画面时生效，用来加快校准。
+        check(mpv_set_option_string(handle, "vd-lavc-framedrop", "nonref"), operation: "skip non-reference frames before precise seek target")
         check(mpv_set_option_string(handle, "audio-pitch-correction", "yes"), operation: "enable pitch correction")
         check(mpv_set_option_string(handle, "cache", "yes"), operation: "enable cache")
         check(mpv_set_option_string(handle, "demuxer-seekable-cache", "yes"), operation: "seekable cache")
