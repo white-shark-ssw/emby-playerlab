@@ -161,6 +161,7 @@ struct AVIOBenchmarkView: View {
                     }
                 }
             }
+            .onePlayerFormBackdrop()
             .navigationTitle("115AVIO Lab")
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {

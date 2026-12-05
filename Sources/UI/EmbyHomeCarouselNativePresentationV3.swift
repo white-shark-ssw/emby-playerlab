@@ -648,7 +648,13 @@ final class V3HomeCarouselNativeView: UIView {
     }
 
     private func updateBaseColor(progress: CGFloat) {
-        guard let fromID = visualState.fromID, let toID = visualState.toID else { baseColorView.backgroundColor = resolvedBaseColor(itemID: visualState.currentID); return }
+        guard let fromID = visualState.fromID, let toID = visualState.toID else {
+            let color = resolvedBaseColor(itemID: visualState.currentID)
+            baseColorView.backgroundColor = color
+            // Only a settled, analysed page feeds the app-wide backdrop; in-flight blends stay local to the carousel.
+            if let id = visualState.currentID, resources[id]?.analysis != nil { OnePlayerBackdropTint.shared.update(color) }
+            return
+        }
         let blend = V3HomeCarouselNativeLayout.transitionBlendProgress(progress)
         let blendTarget = progress < 0 ? visualState.trailingID : toID
         baseColorView.backgroundColor = mix(resolvedBaseColor(itemID: fromID), resolvedBaseColor(itemID: blendTarget), amount: blend)

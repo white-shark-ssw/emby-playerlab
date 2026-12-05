@@ -1125,7 +1125,7 @@ private struct EmbyDetailFilterResultsView: View {
         .systemNavigationBarVisible(true)
         .navigationTitle(filter.name)
         .navigationBarTitleDisplayMode(.inline)
-        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .onePlayerBackdrop()
         .onAppear { if !model.hasLoaded { Task { await model.reload() } } }
     }
 }

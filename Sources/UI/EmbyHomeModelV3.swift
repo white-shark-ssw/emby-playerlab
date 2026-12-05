@@ -467,7 +467,7 @@ struct V3MediaManagementView: View {
                 .environment(\.editMode, .constant(.active))
             }
             .systemNavigationBarVisible(false)
-            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+            .onePlayerFormBackdrop()
         }
         .navigationViewStyle(StackNavigationViewStyle())
     }

@@ -18,8 +18,13 @@ settings:
     IPHONEOS_DEPLOYMENT_TARGET: "15.0"
     ENABLE_USER_SCRIPT_SANDBOXING: "YES"
     CLANG_ENABLE_MODULES: "YES"
+<<<<<<< HEAD
     MARKETING_VERSION: "0.15.60"
     CURRENT_PROJECT_VERSION: "347"
+=======
+    MARKETING_VERSION: "0.15.63"
+    CURRENT_PROJECT_VERSION: "342"
+>>>>>>> origin/main
 
 
 targets:
@@ -37,8 +42,13 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.embyplayerlab.app
+<<<<<<< HEAD
         MARKETING_VERSION: "0.15.60"
         CURRENT_PROJECT_VERSION: "347"
+=======
+        MARKETING_VERSION: "0.15.63"
+        CURRENT_PROJECT_VERSION: "342"
+>>>>>>> origin/main
         PRODUCT_NAME: "OnePlayer"
         PRODUCT_MODULE_NAME: EmbyPlayerLab
         TARGETED_DEVICE_FAMILY: "1,2"
