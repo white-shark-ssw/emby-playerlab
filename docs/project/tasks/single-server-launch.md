@@ -2,8 +2,8 @@
 
 - 目标：像 EplayerX 一样，启动直接进入上次使用的 Emby 服务器首页，不再有“服务器列表 → 点卡片进入”的一级界面；切换/管理服务器从首页左上角入口进行。只有一个活动服务器，不做聚合（聚合已被用户否决）。验收以真机为准。
 - 分支 / PR：`feat/single-server-launch`（PR #308，草稿）
-- Build / 版本：0.15.59 / Build328 → 0.15.60 / Build329 → 0.15.61 / Build336 → 0.15.62 / Build339 → 0.15.63 / Build343 → 0.15.64 / Build345 → 0.15.65 / Build346 → 0.15.66 / Build349
-- 证据等级：Build349 出包中
+- Build / 版本：0.15.59 / Build328 → 0.15.60 / Build329 → 0.15.61 / Build336 → 0.15.62 / Build339 → 0.15.63 / Build343 → 0.15.64 / Build345 → 0.15.65 / Build346 → 0.15.66 / Build349 → 0.15.67 / Build353
+- 证据等级：Build353 出包中
 - 负责人 / 工具：Claude（项目线程）
 
 ## 现状（main）
@@ -41,7 +41,8 @@
 - 2026-12-05 合入 main 上的 visual-polish（PR #307）：设置页用 `OnePlayerSettingsRow`，通用/关于套 `onePlayerFormBackdrop`，服务器页用 `onePlayerBackdrop`，悬浮 Dock 自动带上 5 个页签；首页顶部保持无 ✕。Build345。
 - 添加/编辑服务器页改用设置页样式（单行输入行 + 线条图标 + `onePlayerCard` + 卡片外分组标题），Build346。
 - Build346 反馈：编辑页图标/文字/标签列太大，抽屉拖动掉帧。Build349 改用更紧凑的 `EditorMetrics`（行高 46、图标 15pt、标签 subheadline）；sheet 用 iOS 16+ `.fraction(0.92)` 代替系统 .large，避免背后页面逐帧缩放（与 detail-multi-source 同一做法）。
+- Build349 反馈：抽屉内容上滑时系统导航栏变成不透明白条；深色模式卡片是灰块 + 实心绿图标很丑。Build353：编辑页去掉 NavigationView，自绘标题栏（取消/标题/连接）；iOS 16.4+ 内容不足一屏时不回弹；深色卡片改 7% 白 + 细描边、无阴影，播放图标改淡绿底绿色图标。
 
 ## 下一步
 
-Build349 真机验收：冷启动直进、左上角切换、服务器管理增删改、删除当前服务器、删光后的添加页。
+Build353 真机验收：冷启动直进、左上角切换、服务器管理增删改、删除当前服务器、删光后的添加页。

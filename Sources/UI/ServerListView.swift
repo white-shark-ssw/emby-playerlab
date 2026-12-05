@@ -121,10 +121,11 @@ struct ServerListView: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top) {
                 ZStack {
-                    Circle().fill(Color.green.opacity(0.85))
+                    Circle().fill(Color.green.opacity(colorScheme == .dark ? 0.22 : 0.16))
                     Image(systemName: "play.fill")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(.white)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(.green)
+                        .offset(x: 1)
                 }
                 .frame(width: 30, height: 30)
                 Spacer()
@@ -158,9 +159,10 @@ struct ServerListView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.ultraThinMaterial, in: shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.12 : 0.55), lineWidth: 0.5))
-        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.25 : 0.06), radius: 10, x: 0, y: 4)
+        // Dark mode: a faint white wash over the page gradient instead of the gray material block.
+        .background(colorScheme == .dark ? AnyShapeStyle(Color.white.opacity(0.07)) : AnyShapeStyle(.ultraThinMaterial), in: shape)
+        .overlay(shape.strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.10 : 0.55), lineWidth: 0.5))
+        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0 : 0.06), radius: 10, x: 0, y: 4)
     }
 
     private func refreshStatuses() async {
@@ -234,8 +236,10 @@ struct ServerEditorView: View {
         _iCloudSync = State(initialValue: editingSession == nil ? true : initialICloudSync)
     }
 
+    // Own header instead of a NavigationView bar: the system bar turned into an opaque white strip once the form scrolled under it.
     var body: some View {
-        NavigationView {
+        VStack(spacing: 0) {
+            editorHeader
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     OnePlayerSettingsSectionTitle(title: "服务器")
@@ -247,32 +251,37 @@ struct ServerEditorView: View {
                     if let error = sessionStore.errorMessage { errorCard(error).padding(.top, 14) }
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 14)
+                .padding(.top, 6)
                 .padding(.bottom, 34)
             }
-            .onePlayerBackdrop()
-            .navigationTitle(editingSession == nil ? "添加服务器" : "编辑服务器")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    if allowsCancel { Button("取消") { presentationMode.wrappedValue.dismiss() } }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        Task { await submit() }
-                    } label: {
-                        if sessionStore.isWorking { ProgressView() }
-                        else { Text(editingSession == nil ? "连接" : "保存") }
-                    }
-                    .disabled(sessionStore.isWorking || server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (editingSession == nil && username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
-                }
-            }
+            .editorScrollBounceBasedOnSize()
         }
-        .navigationViewStyle(StackNavigationViewStyle())
+        .onePlayerBackdrop()
         .onAppear { sessionStore.errorMessage = nil }
         .task {
             if editingSession != nil { await measureRoutes() }
         }
+    }
+
+    private var editorHeader: some View {
+        ZStack {
+            Text(editingSession == nil ? "添加服务器" : "编辑服务器")
+                .font(.headline)
+            HStack {
+                if allowsCancel { Button("取消") { presentationMode.wrappedValue.dismiss() } }
+                Spacer()
+                Button {
+                    Task { await submit() }
+                } label: {
+                    if sessionStore.isWorking { ProgressView() }
+                    else { Text(editingSession == nil ? "连接" : "保存").fontWeight(.semibold) }
+                }
+                .disabled(sessionStore.isWorking || server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (editingSession == nil && username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 52)
+        .padding(.top, 8)
     }
 
     private var serverInformationCard: some View {
@@ -626,6 +635,11 @@ private enum EditorMetrics {
 }
 
 private extension View {
+    @ViewBuilder
+    func editorScrollBounceBasedOnSize() -> some View {
+        if #available(iOS 16.4, *) { scrollBounceBehavior(.basedOnSize) } else { self }
+    }
+
     /// Not the system .large detent: at .large iOS scales the presenting page every drag frame, which made dragging the sheet stutter.
     @ViewBuilder
     func serverEditorSheetDetent() -> some View {
