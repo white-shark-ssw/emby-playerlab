@@ -23,7 +23,7 @@ struct PlayerTrackMenuButton: UIViewRepresentable {
     func makeUIView(context: Context) -> PlayerMenuUIButton {
         let button = PlayerMenuUIButton(type: .system)
         button.tintColor = .white
-        button.setImage(UIImage(systemName: systemImage, withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .medium)), for: .normal)
+        button.setImage(UIImage(systemName: systemImage, withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)), for: .normal)
         button.showsMenuAsPrimaryAction = true
         if #available(iOS 16.0, *) { button.preferredMenuElementOrder = .fixed }
         button.accessibilityLabel = kind.title
