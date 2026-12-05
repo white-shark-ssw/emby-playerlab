@@ -71,10 +71,9 @@
 ## 仓库清理
 
 - 删除没有被引用的旧视图：`Sources/UI/EmbyServerRootView.swift`、`EmbyServerRootViewV2.swift`，以及 `EmbyServerBrowseV3.swift` 中的 `V3EmbySearchView`。
-- 删除 `.github/workflows/temp-*.yml`、`.github/scripts/temp-*.py`、`DELETE_THESE_FILES.txt` 和根目录的 `*-trigger.txt`。
 - README 改为只写现状，历史版本记录移到 `docs/changelog/`。
-- 统一版本号：`project.yml`、`project.mdklab.yml`、`project.kslab.yml` 和 `AppIdentity.swift` 目前不一致。
-- 新建一个通用的出包 workflow：`workflow_dispatch` 可指定分支，版本号从 `project.yml` 读取。现在的 `build-unsigned-ipa.yml` 写死了 `CFBundleVersion == 69`，实际出包依赖每个 Build 单独建的 `ci/buildNNN` 分支，已有约 500 个远端分支。
+- `project.mdklab.yml`、`project.kslab.yml` 的版本号仍是旧值，实验版本出包前要对齐。
+- 约 500 个历史 `ci/buildNNN` 远端分支可以清理（只删 CI 控制分支，产品分支保留）。
 - `docs/history/chat-exports`（12 MB）建议移出仓库；如果仓库是公开的，先检查其中有没有敏感信息。
 
 ## 产品方向（之后再做）

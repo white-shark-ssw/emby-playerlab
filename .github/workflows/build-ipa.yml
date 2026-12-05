@@ -1,0 +1,172 @@
+name: Build IPA
+
+# 通用出包：可对任意分支或 commit 手动触发。
+# 版本号和 Build 号只从 project.yml 读取，并要求与 Sources/Core/AppIdentity.swift 一致。
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 要打包的分支、tag 或 commit
+        required: true
+        default: main
+      run_tests:
+        description: 是否运行海报墙和详情页的回归测试
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-ipa-${{ inputs.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          # 回归测试的 prepare.py 需要从历史 commit 读取基线文件
+          fetch-depth: 0
+
+      - name: Read identity
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, subprocess
+          from pathlib import Path
+          project = Path('project.yml').read_text()
+          versions = set(re.findall(r'MARKETING_VERSION: "([^"]+)"', project))
+          builds = set(re.findall(r'CURRENT_PROJECT_VERSION: "([^"]+)"', project))
+          if len(versions) != 1 or len(builds) != 1:
+              raise SystemExit(f"project.yml has inconsistent versions {versions} / builds {builds}")
+          version, build = versions.pop(), builds.pop()
+          source = re.search(r'static let sourceVersion = "([^"]+)"', Path('Sources/Core/AppIdentity.swift').read_text()).group(1)
+          if source != version:
+              raise SystemExit(f"AppIdentity.sourceVersion {source} != project.yml {version}")
+          ref = os.environ['REF']
+          slug = re.sub(r'[^A-Za-z0-9._-]+', '-', ref.split('/')[-1]).strip('-') or 'build'
+          sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+          name = f"OnePlayer-{version}-build{build}-{slug}"
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              env.write(f"VERSION={version}\nBUILD_NUMBER={build}\nSOURCE_SHA={sha}\nPACKAGE_NAME={name}\n")
+          print(f"{name} @ {sha}")
+          PY
+        env:
+          REF: ${{ inputs.ref }}
+
+      - name: Select Xcode 16.4 and install tools
+        run: |
+          set -euo pipefail
+          sudo xcode-select -switch /Applications/Xcode_16.4.app
+          brew install xcodegen
+          sudo gem install cocoapods -v 1.16.2 --no-document
+          xcodebuild -version
+
+      - name: Boot test simulator
+        if: inputs.run_tests
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          DEVICE_ID="$(xcrun simctl list devices available -j | python3 -c 'import sys,json; d=json.load(sys.stdin); print(next(x["udid"] for runtime,devices in d["devices"].items() if runtime.endswith("iOS-18-5") for x in devices if x["name"] == "iPhone 16 Pro Max"))')"
+          xcrun simctl boot "$DEVICE_ID" || true
+          xcrun simctl bootstatus "$DEVICE_ID" -b
+          echo "DEVICE_ID=$DEVICE_ID" >> "$GITHUB_ENV"
+
+      - name: Regression tests
+        if: inputs.run_tests
+        timeout-minutes: 40
+        run: |
+          set -euo pipefail
+          for suite in PosterWallRegression DetailLoadingRegression; do
+            dir="$RUNNER_TEMP/$suite"
+            python3 "Tests/$suite/prepare.py" "$PWD" "$dir"
+            xcodegen generate --spec "$dir/project.yml"
+            set +e
+            (cd "$dir" && xcodebuild test -project "$suite.xcodeproj" -scheme "$suite" -only-testing:"$suite" -destination "platform=iOS Simulator,id=$DEVICE_ID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO) 2>&1 | tee "$suite-tests.log"
+            status=${PIPESTATUS[0]}
+            set -e
+            test "$status" = 0
+            grep -E 'Executed [0-9]+ tests?, with 0 failures' "$suite-tests.log" | tail -n 1
+          done
+
+      - name: Prepare project and dependencies
+        run: |
+          set -euo pipefail
+          python3 scripts/generate_oneplayer_icons.py
+          xcodegen generate
+          pod install --repo-update
+          xcodebuild -resolvePackageDependencies -workspace EmbyPlayerLab.xcworkspace -scheme EmbyPlayerLab -clonedSourcePackagesDirPath .spm-cache
+
+      - name: Build unsigned app
+        run: |
+          set -uo pipefail
+          set +e
+          xcodebuild -workspace EmbyPlayerLab.xcworkspace -scheme EmbyPlayerLab -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData -clonedSourcePackagesDirPath .spm-cache IPHONEOS_DEPLOYMENT_TARGET=15.0 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' DEVELOPMENT_TEAM='' clean build 2>&1 | tee build.log
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -ne 0 ]; then
+            grep -n -E '(^|[[:space:]])error:' build.log | tail -n 240 > compiler-errors.txt || true
+            cat compiler-errors.txt
+            exit "$status"
+          fi
+
+      - name: Validate identity and minimum OS
+        run: |
+          set -euo pipefail
+          APP_PATH="$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -print -quit)"
+          test -n "$APP_PATH"
+          echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"
+          python3 scripts/validate_built_app.py "$APP_PATH" --bundle-id com.embyplayerlab.app --version "$VERSION" --build "$BUILD_NUMBER" --display-name OnePlayer --minimum-os 15.0 --primary-icon OnePlayerIcon --alternate-icon OnePlayerAltIcon
+          chmod +x scripts/check_min_os.sh
+          scripts/check_min_os.sh "$APP_PATH" 15.0 17.0 min-os-report.log build.log
+
+      - name: Package IPA
+        run: |
+          set -euo pipefail
+          mkdir Payload
+          cp -R "$APP_PATH" Payload/
+          IPA_NAME="$PACKAGE_NAME-unsigned.ipa"
+          /usr/bin/zip -qry "$IPA_NAME" Payload
+          /usr/bin/unzip -tq "$IPA_NAME"
+          shasum -a 256 "$IPA_NAME" | tee "$IPA_NAME.sha256"
+          echo "IPA_NAME=$IPA_NAME" >> "$GITHUB_ENV"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PACKAGE_NAME }}
+          path: |
+            ${{ env.IPA_NAME }}
+            ${{ env.IPA_NAME }}.sha256
+            *-tests.log
+            min-os-report.log
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Summary
+        run: |
+          {
+            echo "### $PACKAGE_NAME"
+            echo "- 源码：\`${{ inputs.ref }}\` @ \`$SOURCE_SHA\`"
+            echo "- 版本 / Build：$VERSION / $BUILD_NUMBER，MinOS 15.0"
+            echo "- IPA SHA-256：\`$(cut -d' ' -f1 "$IPA_NAME.sha256")\`"
+            echo "- 下载：本页底部 Artifacts 中的 \`$PACKAGE_NAME\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload diagnostics
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PACKAGE_NAME || 'OnePlayer' }}-diagnostics
+          path: |
+            compiler-errors.txt
+            build.log
+            *-tests.log
+            min-os-report.log
+          if-no-files-found: warn
+          retention-days: 7
