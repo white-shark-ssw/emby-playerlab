@@ -16,7 +16,7 @@
 | 任务文件 | 分支 / PR | 负责人 / 工具 | 已占 Build | 状态 |
 |---|---|---|---|---|
 | BACKLOG #8 首页下拉刷新时大图错位 / 花屏 / 转圈被灵动岛挡住 | `fix/home-refresh-scroll`（PR #299） | 用户本人的 Claude | 316、318、319、321、323、324 | 323 固定转圈真机可见，但系统转圈未隐藏；324 刷新期间隐藏系统转圈 |
-| `tasks/multi-server-home.md` 多服务器聚合首页 | `feat/multi-server-home`（PR #303，草稿） | Claude（项目线程） | — | 方案阶段，待用户确认，未写代码 |
+| `tasks/detail-multi-source.md` 详情页多来源（跨服务器 / 多版本） | `feat/detail-multi-source`（PR #305，草稿） | Claude（项目线程） | — | 方案阶段，待用户确认，未写代码 |
 | `tasks/repo-cleanup.md`（BACKLOG 仓库清理） | `chore/repo-cleanup` | Antigravity (Gemini) | — | 开工中 |
 | `tasks/aether-multi-engine-comparison.md` | 见任务文件 | — | Build235（未出包） | 暂停中，自 2026-08 起未推进 |
 
