@@ -466,7 +466,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
                 self.setProperty(handle: handle, name: "video-sync", value: "audio")
                 self.setProperty(handle: handle, name: "interpolation", value: "no")
                 self.setProperty(handle: handle, name: "framedrop", value: "vo")
-                self.setProperty(handle: handle, name: "vd-lavc-framedrop", value: "nonref")
+                self.setProperty(handle: handle, name: "vd-lavc-framedrop", value: "none")
                 highRateMode = "normal"
             }
             self.setProperty(handle: handle, name: "speed", value: String(format: "%.3f", plan.requestedRate))
@@ -608,8 +608,8 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         case .forward, .backward: intent = "doubleTapFastSeek"
         case .absolute: intent = "scrubReleaseFastSeek"
         }
-        // 拖动进度条（.absolute）保持原有关键帧路径；双击按用户选择的精度模式走。
-        let precision: SeekPrecisionMode = direction == .absolute ? .fast : SeekPrecisionMode.current
+        // 拖动进度条（.absolute）和 PiP 中的 seek 保持原有关键帧路径（PiP 的 seek 由 PiP 任务单独处理）；其余双击按用户选择的精度模式走。
+        let precision: SeekPrecisionMode = direction == .absolute || pictureInPictureVideoTrackSuspended ? .fast : SeekPrecisionMode.current
         let mode = precision == .exact ? "absolute+exact" : "absolute+keyframes"
         seekGeneration &+= 1
         let seekID = seekGeneration
@@ -929,8 +929,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         check(mpv_set_option_string(handle, "hwdec-software-fallback", "yes"), operation: "set hw fallback")
         check(mpv_set_option_string(handle, "video-sync", "audio"), operation: "set audio-master video sync")
         check(mpv_set_option_string(handle, "framedrop", "vo"), operation: "set normal frame drop")
-        // framedrop=vo 时解码器不会因为播放落后而丢帧，nonref 只在精确 seek（hr-seek-framedrop）解码目标之前的画面时生效，用来加快校准。
-        check(mpv_set_option_string(handle, "vd-lavc-framedrop", "nonref"), operation: "skip non-reference frames before precise seek target")
+        check(mpv_set_option_string(handle, "vd-lavc-framedrop", "none"), operation: "disable decoder frame drop")
         check(mpv_set_option_string(handle, "audio-pitch-correction", "yes"), operation: "enable pitch correction")
         check(mpv_set_option_string(handle, "cache", "yes"), operation: "enable cache")
         check(mpv_set_option_string(handle, "demuxer-seekable-cache", "yes"), operation: "seekable cache")
