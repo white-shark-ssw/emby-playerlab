@@ -7,6 +7,7 @@ struct ServerListView: View {
     @State private var showingAddServer = false
     @State private var editingSession: EmbySession?
     let onOpenServer: (EmbySession) -> Void
+    let onDone: () -> Void
 
     private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
@@ -19,11 +20,10 @@ struct ServerListView: View {
                         Image(systemName: "plus")
                             .font(.system(size: 24, weight: .light))
                     }
-                    Button {} label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 20, weight: .medium))
-                            .frame(width: 40, height: 40)
-                    }
+                    Button("完成", action: onDone)
+                        .font(.body.weight(.semibold))
+                        .frame(height: 40)
+                        .padding(.leading, 12)
                 }
 
                 Text("服务器")
@@ -83,7 +83,6 @@ struct ServerListView: View {
             ServerEditorView(
                 editingSession: stored,
                 initialRoutes: sessionStore.routes(for: stored),
-                initialAutoStart: sessionStore.isAutoStart(stored),
                 initialICloudSync: sessionStore.iCloudSyncEnabled(for: stored),
                 initialPassword: sessionStore.password(for: stored)
             )
@@ -133,7 +132,11 @@ struct ServerListView: View {
                 Text(stored.serverName)
                     .font(.headline)
                     .lineLimit(1)
-                Circle().fill(Color.green).frame(width: 6, height: 6)
+                if sessionStore.session?.id == stored.id {
+                    Text("当前")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(.green)
+                }
             }
 
             Spacer(minLength: 2)
@@ -153,30 +156,30 @@ struct ServerListView: View {
     }
 }
 
-private struct ServerEditorView: View {
+struct ServerEditorView: View {
     @EnvironmentObject private var sessionStore: SessionStore
     @Environment(\.presentationMode) private var presentationMode
     let editingSession: EmbySession?
     let initialPassword: String?
+    let allowsCancel: Bool
     @State private var server: String
     @State private var username: String
     @State private var password: String
     @State private var showsPassword = false
     @State private var additionalRoutes: [String]
-    @State private var autoStart: Bool
     @State private var iCloudSync: Bool
     @State private var routeProbes: [EmbyRouteProbe] = []
     @State private var isProbing = false
 
-    init(editingSession: EmbySession? = nil, initialRoutes: [URL] = [], initialAutoStart: Bool = false, initialICloudSync: Bool = true, initialPassword: String? = nil) {
+    init(editingSession: EmbySession? = nil, initialRoutes: [URL] = [], initialICloudSync: Bool = true, initialPassword: String? = nil, allowsCancel: Bool = true) {
         self.editingSession = editingSession
         self.initialPassword = initialPassword
+        self.allowsCancel = allowsCancel
         let routes = initialRoutes.isEmpty ? editingSession.map { [$0.serverURL] } ?? [] : initialRoutes
         _server = State(initialValue: routes.first?.absoluteString ?? "")
         _username = State(initialValue: editingSession?.user.name ?? "")
         _password = State(initialValue: initialPassword ?? "")
         _additionalRoutes = State(initialValue: routes.dropFirst().map(\.absoluteString))
-        _autoStart = State(initialValue: initialAutoStart)
         _iCloudSync = State(initialValue: editingSession == nil ? true : initialICloudSync)
     }
 
@@ -199,7 +202,7 @@ private struct ServerEditorView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { presentationMode.wrappedValue.dismiss() }
+                    if allowsCancel { Button("取消") { presentationMode.wrappedValue.dismiss() } }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
@@ -324,8 +327,6 @@ private struct ServerEditorView: View {
 
     private var settingsCard: some View {
         VStack(spacing: 0) {
-            settingRow(systemImage: "bolt.fill", title: "自动启动", isOn: $autoStart)
-            Divider().padding(.leading, 54)
             settingRow(systemImage: "icloud.fill", title: "iCloud 同步", isOn: $iCloudSync)
         }
         .background(Color(uiColor: .secondarySystemGroupedBackground))
@@ -483,10 +484,10 @@ private struct ServerEditorView: View {
             let passwordUpdate: String?
             if let initialPassword { passwordUpdate = password == initialPassword ? nil : password }
             else { passwordUpdate = password.isEmpty ? nil : password }
-            if await sessionStore.updateServer(editingSession, serverTexts: allRouteTexts, password: passwordUpdate, autoStart: autoStart, iCloudSync: iCloudSync) != nil {
+            if await sessionStore.updateServer(editingSession, serverTexts: allRouteTexts, password: passwordUpdate, iCloudSync: iCloudSync) != nil {
                 presentationMode.wrappedValue.dismiss()
             }
-        } else if await sessionStore.addServer(serverText: server, username: username, password: password, additionalServerTexts: additionalRoutes, autoStart: autoStart, iCloudSync: iCloudSync) != nil {
+        } else if await sessionStore.addServer(serverText: server, username: username, password: password, additionalServerTexts: additionalRoutes, iCloudSync: iCloudSync) != nil {
             presentationMode.wrappedValue.dismiss()
         }
     }

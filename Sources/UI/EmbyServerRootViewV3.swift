@@ -4,10 +4,7 @@ import UIKit
 
 struct EmbyServerRootViewV3: View {
     @EnvironmentObject private var sessionStore: SessionStore
-    @Environment(\.presentationMode) private var presentationMode
     let session: EmbySession
-    let onClose: (() -> Void)?
-    private let keepsCachedHomeOnRouteFailure: Bool
 
     @State private var client: EmbyAPIClient?
     @State private var homeClientGeneration = 0
@@ -18,10 +15,8 @@ struct EmbyServerRootViewV3: View {
     @State private var homeCarouselActive = false
     @State private var lastHomeTap = Date.distantPast
 
-    init(session: EmbySession, initialClient: EmbyAPIClient? = nil, onClose: (() -> Void)? = nil) {
+    init(session: EmbySession, initialClient: EmbyAPIClient?) {
         self.session = session
-        self.onClose = onClose
-        keepsCachedHomeOnRouteFailure = initialClient != nil
         _client = State(initialValue: initialClient)
     }
 
@@ -31,15 +26,15 @@ struct EmbyServerRootViewV3: View {
                 GeometryReader { geometry in
                     let fullHeight = geometry.size.height + geometry.safeAreaInsets.bottom
                     ZStack {
-                        V3EmbyHomeView(session: session, client: client, refreshToken: homeRefreshToken, scrollToTopToken: homeScrollToTopToken, onClose: close, onCarouselActiveChanged: { active in homeCarouselActive = active })
+                        V3EmbyHomeView(session: session, client: client, refreshToken: homeRefreshToken, scrollToTopToken: homeScrollToTopToken, onCarouselActiveChanged: { active in homeCarouselActive = active })
                             .id(homeClientGeneration)
                             .opacity(selectedTab == .home ? 1 : 0)
                             .allowsHitTesting(selectedTab == .home)
                             .accessibilityHidden(selectedTab != .home)
 
-                        if selectedTab == .favorites { V3EmbyFavoritesView(client: client, onClose: close) }
-                        if selectedTab == .search, let searchModel { V3EmbyGlobalSearchView(currentSession: session, currentClient: client, model: searchModel, onClose: close) }
-                        if selectedTab == .settings { OnePlayerServerSettingsView(session: session, onClose: close) }
+                        if selectedTab == .favorites { V3EmbyFavoritesView(client: client) }
+                        if selectedTab == .search, let searchModel { V3EmbyGlobalSearchView(currentSession: session, currentClient: client, model: searchModel) }
+                        if selectedTab == .settings { OnePlayerServerSettingsView(session: session) }
                     }
                     .environment(\.serverDockConfiguration, ServerDockConfiguration(selectedTab: selectedTab, usesMaterialBackground: selectedTab == .home && homeCarouselActive, onSelect: selectTab))
                     .environment(\.serverDockBottomInset, geometry.safeAreaInsets.bottom)
@@ -63,8 +58,8 @@ struct EmbyServerRootViewV3: View {
             client = resolved
             if routeChanged { homeClientGeneration += 1 }
         } catch {
+            // The stored-route client stays in place; the home shows its own load error and the server can be switched from the menu.
             DiagnosticsLogger.shared.log("Session", "Route selection failed server=\(session.serverName): \(error.localizedDescription)")
-            if !keepsCachedHomeOnRouteFailure { close() }
         }
     }
 
@@ -86,11 +81,5 @@ struct EmbyServerRootViewV3: View {
             selectedTab = tab
             if tab == .home { lastHomeTap = Date() }
         }
-    }
-
-    private func close() {
-        sessionStore.leaveServer()
-        if let onClose { onClose() }
-        else { presentationMode.wrappedValue.dismiss() }
     }
 }

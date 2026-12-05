@@ -2,8 +2,8 @@
 
 - 目标：像 EplayerX 一样，启动直接进入上次使用的 Emby 服务器首页，不再有“服务器列表 → 点卡片进入”的一级界面；切换/管理服务器从首页左上角入口进行。只有一个活动服务器，不做聚合（聚合已被用户否决）。验收以真机为准。
 - 分支 / PR：`feat/single-server-launch`（PR 待开）
-- Build / 版本：未占号
-- 证据等级：方案阶段，未写代码
+- Build / 版本：0.15.59 / Build328
+- 证据等级：代码已写，出包中
 - 负责人 / 工具：Claude（项目线程）
 
 ## 现状（main）
@@ -12,7 +12,7 @@
 - `AppShellView`：系统 TabView，两个页签“服务器”（`ServerListView` 卡片网格）和“设置”（`GlobalSettingsView`）。点卡片以 `fullScreenCover` 打开 `EmbyServerRootViewV3`。
 - 服务器内：首页左上角菜单（刷新首页 / 媒体管理 / 当前服务器名），右上角 ✕ 关闭回到列表；收藏、搜索、设置页的 ✕ 也是同一个 `close()`。
 
-## 方案（待用户确认）
+## 方案（2026-12-05 用户已确认）
 
 1. `SessionStore` 新增“上次使用的服务器”（`activate` 时写入 UserDefaults）。启动选择顺序：上次使用 → 原自动启动 → 第一个服务器。旧的 `autoStartSessionID` 只做一次迁移读取。
 2. `RootView` 去掉 `AppShellView` 分支：有服务器就直接显示 `EmbyServerRootViewV3`（以 session.id 作 identity，切换服务器时整体重建）；一个服务器都没有时显示首次添加页（复用 `ServerEditorView`）。D014A 的“先缓存后线路”保持不变。
@@ -29,11 +29,12 @@
 - 导航 D007、Dock Build294：不改 push/pop 和 Dock 宿主，只是根视图换了。
 - 与 `visual-polish` 的重叠：它计划给“服务器列表”页换背景；本任务把该页改为 sheet，仍保留 `ServerListView`，冲突小，后合并者处理。与 `detail-multi-source`（详情页）无文件重叠。
 
-## 待用户决定
+## 进展与结论
 
-- 第 8 条：自动启动开关直接去掉，还是保留成“固定启动某个服务器”的选项。
-- 第 3 条：切换服务器直接列在左上角菜单里，还是只给“服务器管理…”一个入口。
+- 用户决定：去掉自动启动开关，总是打开上次切换的服务器；切换服务器直接列在首页左上角菜单。
+- 实现要点：`RootView` 持有服务器管理 sheet（经 `\.openServerManagement` 环境动作打开），切换时 sheet 不随服务器根视图销毁；每次进入服务器都带存储线路的 client（D014A），线路选择失败不再退出。第 7 条因此不需要单独的错误页。
+- 菜单里的服务器列表放在独立子视图里观察 `SessionStore`，避免首页本身因服务器列表变化重绘。
 
 ## 下一步
 
-用户确认方案后，在 STATUS 占 Build 号，按 1→8 实现并出 IPA。
+Build328 真机验收：冷启动直进、左上角切换、服务器管理增删改、删除当前服务器、删光后的添加页。

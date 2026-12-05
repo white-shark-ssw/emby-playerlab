@@ -74,29 +74,39 @@ struct AppearanceSettingsView: View {
 }
 
 struct OnePlayerServerSettingsView: View {
+    @Environment(\.openServerManagement) private var openServerManagement
     let session: EmbySession
-    let onClose: () -> Void
 
     var body: some View {
         NavigationView {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 20) {
-                    V3PageHeader(title: "设置", onClose: onClose).padding(.horizontal, -16)
+                    V3PageHeader(title: "设置").padding(.horizontal, -16)
                     settingsCard {
                         settingsRow("服务器", value: session.serverName, systemImage: "externaldrive", showsChevron: false)
                         Divider().padding(.leading, 46)
                         settingsRow("用户", value: session.user.name, systemImage: "person", showsChevron: false)
                         Divider().padding(.leading, 46)
                         settingsRow("版本", value: session.serverVersion, systemImage: "info.circle", showsChevron: false)
+                        Divider().padding(.leading, 46)
+                        Button { openServerManagement() } label: { settingsRow("服务器管理", value: nil, systemImage: "server.rack", showsChevron: true) }
+                            .buttonStyle(.plain)
                     }
                     settingsCard {
                         NavigationLink(destination: AppearanceSettingsView()) { settingsRow("外观设置", value: nil, systemImage: "paintpalette", showsChevron: true) }
+                        Divider().padding(.leading, 46)
+                        NavigationLink(destination: GeneralSettingsView()) { settingsRow("通用", value: nil, systemImage: "slider.horizontal.3", showsChevron: true) }
                         Divider().padding(.leading, 46)
                         NavigationLink(destination: PlayerSettingsView()) { settingsRow("播放设置", value: nil, systemImage: "playpause", showsChevron: true) }
                         Divider().padding(.leading, 46)
                         NavigationLink(destination: CacheSettingsView()) { settingsRow("缓存管理", value: nil, systemImage: "externaldrive", showsChevron: true) }
                         Divider().padding(.leading, 46)
                         NavigationLink(destination: LogSettingsView()) { settingsRow("日志", value: nil, systemImage: "doc.text", showsChevron: true) }
+                    }
+                    settingsCard {
+                        NavigationLink(destination: LocalPlaybackView()) { settingsRow("本地播放", value: nil, systemImage: "folder.fill.badge.play", showsChevron: true) }
+                        Divider().padding(.leading, 46)
+                        NavigationLink(destination: AboutOnePlayerView()) { settingsRow("关于 OnePlayer", value: nil, systemImage: "info.circle", showsChevron: true) }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -127,5 +137,49 @@ struct OnePlayerServerSettingsView: View {
         .padding(.horizontal, 13)
         .frame(minHeight: 54)
         .contentShape(Rectangle())
+    }
+}
+
+private struct GeneralSettingsView: View {
+    @AppStorage(DetailPresentationSettingsKey.fullyImmersive) private var fullyImmersiveDetail = true
+
+    var body: some View {
+        Form {
+            Section(header: Text("详情页")) {
+                Toggle("详情页完全沉浸", isOn: $fullyImmersiveDetail)
+                Text(fullyImmersiveDetail ? "开启后，详情页和完整选集页使用整屏可视、滚动和操作区域，并隐藏服务器 Dock。" : "关闭后，详情页和完整选集页保留服务器 Dock，方便直接切换首页、收藏、搜索和设置。")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+        }
+        .navigationTitle("通用")
+        .systemNavigationBarVisible(true)
+    }
+}
+
+private struct AboutOnePlayerView: View {
+    private var buildNumber: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+    }
+
+    var body: some View {
+        List {
+            Section {
+                HStack {
+                    Text("版本")
+                    Spacer()
+                    Text("\(AppIdentity.version) (\(buildNumber))")
+                        .foregroundColor(.secondary)
+                }
+                HStack {
+                    Text("最低系统")
+                    Spacer()
+                    Text("iOS 15.0")
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+        .navigationTitle("关于 OnePlayer")
+        .systemNavigationBarVisible(true)
     }
 }

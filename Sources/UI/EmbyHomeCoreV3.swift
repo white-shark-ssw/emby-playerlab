@@ -9,7 +9,6 @@ struct V3EmbyHomeView: View {
     let client: EmbyAPIClient
     let refreshToken: Int
     let scrollToTopToken: Int
-    let onClose: () -> Void
     let onCarouselActiveChanged: (Bool) -> Void
     let carouselDisplayRangeKey: String
     @StateObject var model: V3EmbyHomeViewModel
@@ -29,12 +28,11 @@ struct V3EmbyHomeView: View {
     @State var posterLibrary: LibraryItem?
     private let carouselTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
-    init(session: EmbySession, client: EmbyAPIClient, refreshToken: Int, scrollToTopToken: Int, onClose: @escaping () -> Void, onCarouselActiveChanged: @escaping (Bool) -> Void) {
+    init(session: EmbySession, client: EmbyAPIClient, refreshToken: Int, scrollToTopToken: Int, onCarouselActiveChanged: @escaping (Bool) -> Void) {
         self.session = session
         self.client = client
         self.refreshToken = refreshToken
         self.scrollToTopToken = scrollToTopToken
-        self.onClose = onClose
         self.onCarouselActiveChanged = onCarouselActiveChanged
         let rangeKey = "osplayer.home.carousel-display-range.\(session.serverId).\(session.user.id)"
         carouselDisplayRangeKey = rangeKey
@@ -189,7 +187,7 @@ struct V3EmbyHomeView: View {
                 Button { Task { await refreshHome() } } label: { Label("刷新首页", systemImage: "arrow.clockwise") }
                 Button { withAnimation(.easeOut(duration: 0.16)) { isMediaManagementPresented = true } } label: { Label("媒体管理", systemImage: "slider.horizontal.3") }
                 Divider()
-                Text("当前服务器：\(session.serverName)")
+                V3ServerSwitchMenuItems(currentSessionID: session.id)
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "play.fill").font(.system(size: 14, weight: .bold)).foregroundColor(.green)
@@ -207,21 +205,38 @@ struct V3EmbyHomeView: View {
                 .clipShape(Capsule())
             }
             Spacer()
-            Button(action: onClose) {
-                Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).foregroundColor(immersive ? .white : .primary)
-                    .frame(width: V3ServerHeaderMetrics.closeButtonSize, height: V3ServerHeaderMetrics.closeButtonSize)
-                    .background(
-                        Group {
-                            if immersive { Circle().fill(.ultraThinMaterial).overlay(Circle().fill(Color.black.opacity(0.18))) }
-                            else { Circle().fill(Color(uiColor: .secondarySystemBackground)) }
-                        }
-                    )
-                    .clipShape(Circle())
-            }
         }
         .frame(height: V3ServerHeaderMetrics.controlHeight)
         .padding(.horizontal, V3ServerHeaderMetrics.horizontalPadding)
         .padding(.bottom, V3ServerHeaderMetrics.bottomPadding)
+    }
+}
+
+// Owns the SessionStore observation so server-list changes do not re-render the home itself.
+private struct V3ServerSwitchMenuItems: View {
+    @EnvironmentObject private var sessionStore: SessionStore
+    @Environment(\.openServerManagement) private var openServerManagement
+    let currentSessionID: String
+
+    var body: some View {
+        ForEach(sessionStore.sessions) { stored in
+            Button { switchServer(to: stored) } label: {
+                if stored.id == currentSessionID { Label(title(for: stored), systemImage: "checkmark") }
+                else { Text(title(for: stored)) }
+            }
+        }
+        Button { openServerManagement() } label: { Label("服务器管理", systemImage: "server.rack") }
+    }
+
+    private func switchServer(to stored: EmbySession) {
+        guard stored.id != currentSessionID else { return }
+        DiagnosticsLogger.shared.log("NavigationRace", "event=switch-server server=\(stored.serverName)")
+        sessionStore.activate(stored)
+    }
+
+    private func title(for stored: EmbySession) -> String {
+        let sameName = sessionStore.sessions.filter { $0.serverName == stored.serverName }.count > 1
+        return sameName ? "\(stored.serverName)（\(stored.user.name)）" : stored.serverName
     }
 }
 
