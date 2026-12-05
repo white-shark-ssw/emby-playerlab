@@ -1,7 +1,7 @@
 # 仓库清理（BACKLOG 仓库清理）
 
 - 目标：将 `README.md` 重写为当前现状并把旧版本记录移入 `docs/changelog/`；对齐 `project.mdklab.yml`、`project.kslab.yml` 版本号到当前 `main`；对 `docs/history/chat-exports` 做只读敏感信息排查并向用户报告。
-- 分支 / PR：`chore/repo-cleanup` / 待建
+- 分支 / PR：`chore/repo-cleanup` / PR #304
 - Build / 版本：不涉及正式包构建（对齐实验 spec 至当前 `main` 的 `0.15.55 / Build322`）
 - 证据等级：代码已写（文档与工程 spec 整理，未改动 App 运行源码）
 - 负责人 / 工具：Antigravity
