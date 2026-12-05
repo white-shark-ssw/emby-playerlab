@@ -12,7 +12,7 @@
 
 | 任务文件 | 分支 / PR | 负责人 / 工具 | 已占 Build | 状态 |
 |---|---|---|---|---|
-| `tasks/pip-rotation.md`（BACKLOG #6 #5） | `feat/pip-rotation` | 用户本人的 Claude | 308、312、315 | 开工中：Build312 返回掉帧已解决（真机）；Build315 合入 main(#297) + 修 PiP 快进被当成暂停 |
+| `tasks/pip-rotation.md`（BACKLOG #6 #5） | `feat/pip-rotation` | 用户本人的 Claude | 308、312、315（0.15.48） | 开工中：Build312 返回掉帧已解决（真机）；Build315 合入 main(#297) + 修 PiP 快进被当成暂停 |
 | `tasks/library-ui.md`（BACKLOG #1 #2 + 删除死代码） | `fix/library-ui` | Antigravity (Gemini) | 309、313（0.15.42） | 开工中：Build313 修混合库排序退化为 SortName |
 | `tasks/aether-multi-engine-comparison.md` | 见任务文件 | — | Build235（未出包） | 暂停中，自 2026-08 起未推进 |
 
