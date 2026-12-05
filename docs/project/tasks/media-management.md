@@ -1,7 +1,7 @@
 # 媒体管理页：顺序跟随 Emby 与底部避让（BACKLOG #7）
 
 - 目标：在 Emby 新增或调整媒体库顺序后，媒体管理页按用户是否手动排过序分别跟随 Emby `/Views` 顺序或按相对位置插入新库；同时列表底部避开 Dock 与 Home 指示条，最后一行无需拉过边界即可看到和操作。
-- 分支 / PR：`fix/media-management` / 待建
+- 分支 / PR：`fix/media-management` / PR #300
 - Build / 版本：Build322 / 0.15.55
 - 证据等级：代码已写
 - 负责人 / 工具：Antigravity
