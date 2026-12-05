@@ -1,7 +1,8 @@
-# Build workflow notes
+# 出包说明
 
-- `Build Unsigned IPA` is triggered by a normal push to `main`/`master` or by `workflow_dispatch`.
-- Do not rely on a commit pushed by a workflow using the repository `GITHUB_TOKEN` to trigger another workflow. GitHub suppresses that recursive workflow trigger by design.
-- Temporary CI repair workflows must not be used to publish product-source fixes to `main`; apply the verified fix with a normal repository write instead.
-- A Release iPhoneOS build must pass `.app` validation and IPA ZIP verification before compatibility certification.
-- The project deployment target remains iOS 15.0 and the required physical-device compatibility ceiling is iOS 17.0.
+- 唯一的出包 workflow 是 `.github/workflows/build-ipa.yml`（名称 **Build IPA**），只能手动触发。
+- 触发方法：GitHub 网页或手机 App → Actions → Build IPA → Run workflow，`ref` 填要打包的分支；也可以用 `AGENTS.md` 里给出的 `gh api` 命令。
+- 版本号和 Build 号从 `project.yml` 读取，并且必须与 `Sources/Core/AppIdentity.swift` 的 `sourceVersion` 一致，否则构建直接失败。出包前先在 `docs/project/STATUS.md` 占 Build 号。
+- `run_tests` 默认开启，会运行 PosterWallRegression 和 DetailLoadingRegression 两组回归测试。
+- 构建环境：macOS 15 + Xcode 16.4。构建完成后会校验 bundle id、版本、Build 号和 MinOS（15.0，上限 17.0），然后打包未签名 IPA。
+- MDK 和 KSPlayer 实验版本仍然使用各自的 `build-mdk-lab.yml`、`build-ksplayer-lab.yml`。
