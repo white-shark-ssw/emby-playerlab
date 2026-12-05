@@ -2,7 +2,7 @@
 
 - 目标：首页/库页海报墙质感接近 EplayerX；库页去掉系统顶部栏但保留页签；所有页面从纯黑/纯白换成多彩渐变背景。验收以真机观感为准。
 - 分支 / PR：`feat/visual-polish`（PR #307，草稿）
-- Build / 版本：0.15.59 / Build327
+- Build / 版本：0.15.59 / Build327；0.15.60 / Build330
 - 证据等级：代码已写
 - 负责人 / 工具：Claude（项目线程）
 
@@ -36,6 +36,8 @@
 - 背景：`OnePlayerBackdrop`（三层静态径向渐变 + drawingGroup）替换各页根部 systemBackground；设置/服务器卡片改半透明 `onePlayerCard`；非首页 Dock 改 `.regularMaterial`。
 - 首页沉浸模式的底色仍由轮播按海报取色（🔒 Build293），未改。
 
+- Build330：用户确认除首页外所有页面都要渐变，首页关闭轮播时也用渐变（Build327 的非沉浸分支已覆盖）。补上 Form/List 设置类页面（`onePlayerFormBackdrop`，iOS 16+ 隐藏表格底色）和媒体管理页。详情页、选集页保留按海报取色的背景（PR #305 也在改详情页）。
+
 ## 下一步
 
-等 Build327 真机反馈。
+等 Build330 真机反馈。

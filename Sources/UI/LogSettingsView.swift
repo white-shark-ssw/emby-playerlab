@@ -12,6 +12,7 @@ struct LogSettingsView: View {
             logSection(channel: .app, enabled: $appLogEnabled, description: "记录页面、导航、Emby API、图片缓存和 App 生命周期等问题。")
             logSection(channel: .playback, enabled: $playbackLogEnabled, description: "记录播放器引擎、视频轨、解码、302 / Range、缓冲、Seek、EOF 和播放异常。出现有声无画等问题时可临时开启后复现并导出。")
         }
+        .onePlayerFormBackdrop()
         .navigationTitle("日志")
         .navigationBarTitleDisplayMode(.inline)
         .systemNavigationBarVisible(true)

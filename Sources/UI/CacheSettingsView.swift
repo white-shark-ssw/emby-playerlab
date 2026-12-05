@@ -33,6 +33,7 @@ struct CacheSettingsView: View {
                     .foregroundColor(.secondary)
             }
         }
+        .onePlayerFormBackdrop()
         .navigationTitle("缓存管理")
         .systemNavigationBarVisible(true)
         .task {

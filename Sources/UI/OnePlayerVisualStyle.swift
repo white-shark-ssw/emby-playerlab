@@ -52,3 +52,11 @@ extension UIView {
         layer.borderColor = OnePlayerSurface.hairline.resolvedColor(with: traitCollection).cgColor
     }
 }
+
+extension View {
+    /// Form / List pages: hide the grouped table background so the page backdrop shows (iOS 16+; iOS 15 keeps the system background).
+    @ViewBuilder
+    func onePlayerFormBackdrop() -> some View {
+        if #available(iOS 16.0, *) { scrollContentBackground(.hidden).onePlayerBackdrop() } else { self }
+    }
+}

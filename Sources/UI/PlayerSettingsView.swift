@@ -74,6 +74,7 @@ struct PlayerSettingsView: View {
                     }
                 }
             }
+            .onePlayerFormBackdrop()
             .navigationTitle("播放设置")
             .onAppear {
                 let available = PlayerEnginePreference.persisted(rawValue: enginePreference)

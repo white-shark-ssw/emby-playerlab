@@ -132,6 +132,7 @@ private struct GeneralSettingsView: View {
                     .foregroundColor(.secondary)
             }
         }
+        .onePlayerFormBackdrop()
         .navigationTitle("通用")
         .systemNavigationBarVisible(true)
     }
@@ -147,6 +148,7 @@ private struct PlaceholderSettingsView: View {
                     .foregroundColor(.secondary)
             }
         }
+        .onePlayerFormBackdrop()
         .navigationTitle(title)
         .systemNavigationBarVisible(true)
     }
@@ -174,6 +176,7 @@ private struct AboutOnePlayerView: View {
                 }
             }
         }
+        .onePlayerFormBackdrop()
         .navigationTitle("关于 OnePlayer")
         .systemNavigationBarVisible(true)
     }
