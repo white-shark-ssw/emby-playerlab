@@ -1103,6 +1103,7 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
         let now = CACurrentMediaTime()
         if behavior.seek.suppressesSystemPause(at: now) {
             DiagnosticsLogger.shared.playback("PiPState", "system-pause ignored reason=seek-transaction seek=\(String(describing: behavior.seek))")
+            controller?.invalidatePlaybackState()
             return
         }
         guard behavior.presentation == .active, behavior.exitIntent == .none else {

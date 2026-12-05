@@ -2,7 +2,7 @@
 
 - 目标：#5 横竖屏切换时画面不再短暂出屏；#6 从 PiP 回到 App 不黑屏，PiP 中快进时画面与声音同步。以真机验收为准。
 - 分支 / PR：`feat/pip-rotation`
-- Build / 版本：Build308（#5）、Build312（#6 第一轮）/ 0.15.41
+- Build / 版本：Build308（#5）、Build312（#6 第一轮，0.15.41）、Build315（合入 main #297 + 快进误暂停第二轮，0.15.48）
 - 证据等级：IPA 已出（#5 Build308 run 47538377032；#6 Build312 run 47541421734）
 - 负责人 / 工具：用户本人的 Claude
 
@@ -18,6 +18,8 @@
   - 返回 App：`vid` 恢复后约 2.5 秒才出首帧，接着 MPV 报 A/V desync 并丢帧追赶（用户看到的“掉帧 2 秒”），而且偏差会留到下一次 PiP，PiP 起点取的是视频位置，所以 PiP 声画差 1–2.7 秒（用户的“声画不同步”）。修法：恢复 `vid` 后对当前音频位置做一次 `absolute+exact` seek，等 playback-restart 后再交接。
   - PiP 快进偶发超高延迟：快速连点时，AVKit 的 setPlaying(false) 比 skip 回调早约 100 ms 到达，被当成真暂停。修法：系统暂停延后 150 ms 执行，skip 到达时取消。
   - 待观察：resync seek 期间桥接画面仍在走（无声），交接时会回跳一次，幅度见日志 `visual bridge final one-shot align driftMs`。
+
+- Build312 真机：切回 App 掉帧已消失（resync seek 后 0.4–0.6 秒交接）。快进仍常被当成暂停：日志显示 AVKit 在我们交付 skip completion 的同一时刻发 setPlaying(false)，此时 MPV 还没落地。Build315 改为 waitingForLanding 期间一律忽略系统暂停，并 invalidatePlaybackState 让 AVKit 按钮状态回正。
 
 ## 否决过的方案
 - BACKLOG 原方向“单解码器：libmpv render API → AVSampleBufferDisplayLayer”：render API 只有 OpenGL / SW，现为 gpu-next + Vulkan，等于重做播放核心；且 PiP 时 App 在后台，GPU 渲染大概率不被允许。
