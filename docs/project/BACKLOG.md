@@ -16,7 +16,7 @@
 
 - README 改为只写现状，历史版本记录移到 `docs/changelog/`。
 - `project.mdklab.yml`、`project.kslab.yml` 的版本号仍是旧值，实验版本出包前要对齐。
-- 约 500 个历史 `ci/buildNNN` 远端分支可以清理（只删 CI 控制分支，产品分支保留）。
+- 清理 121 个历史 `ci/` 远端分支，用户已同意。清单和命令见 `docs/project/ci-branch-cleanup.md`，需要由有 GitHub 写权限的工具在本地执行。
 - `docs/history/chat-exports`（12 MB）建议移出仓库；如果仓库是公开的，先检查其中有没有敏感信息。
 
 ## 产品方向（之后再做）
