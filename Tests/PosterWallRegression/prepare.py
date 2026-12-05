@@ -81,6 +81,10 @@ for name in ['struct V3FavoriteCategoryGridView', 'final class V3FavoriteCategor
 (target / 'ResultLeaves.swift').write_text('import SwiftUI\nimport UIKit\n' + results)
 (target / 'EmbyPosterResultsPage.swift').write_text((repo / 'Sources/UI/EmbyPosterResultsPage.swift').read_text())
 (target / 'ServerDock.swift').write_text((repo / 'Sources/UI/ServerDock.swift').read_text())
+home_model = (repo / 'Sources/UI/EmbyHomeModelV3.swift').read_text()
+pref = home_model[home_model.index('struct V3HomeLibraryPreference:'):home_model.index('@MainActor\nfinal class V3EmbyHomeViewModel:')]
+(target / 'HomePreferences.swift').write_text('import Foundation\n' + pref)
+(target / 'EmbyHomeMediaManagementOverlayV3.swift').write_text((repo / 'Sources/UI/EmbyHomeMediaManagementOverlayV3.swift').read_text())
 immersive = (repo / 'Sources/UI/ImmersiveUIComponents.swift').read_text()
 nav = immersive[immersive.index('private final class ImmersiveNavigationAppearanceViewController:'):immersive.index('extension View {\n    func detailPagePresentation()')]
 nav = nav.replace('private final class ImmersiveNavigationAppearanceViewController', 'final class ImmersiveNavigationAppearanceViewController', 1)

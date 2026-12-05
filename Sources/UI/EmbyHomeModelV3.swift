@@ -10,6 +10,50 @@ struct V3HomeLibraryPreference: Codable, Identifiable, Equatable {
     var showOnHome: Bool
     var includeInCarousel: Bool
     var id: String { libraryID }
+
+    static func reconcile(
+        views: [LibraryItem],
+        saved: [V3HomeLibraryPreference],
+        hasCustomOrder: Bool,
+        defaultCarousel: (LibraryItem) -> Bool
+    ) -> [V3HomeLibraryPreference] {
+        let savedByID = Dictionary(saved.map { ($0.libraryID, $0) }, uniquingKeysWith: { first, _ in first })
+
+        func entry(for library: LibraryItem) -> V3HomeLibraryPreference {
+            if var existing = savedByID[library.id] {
+                existing.name = library.name
+                existing.collectionType = library.collectionType
+                existing.primaryImageTag = library.primaryImageTag
+                return existing
+            }
+            return V3HomeLibraryPreference(libraryID: library.id, name: library.name, collectionType: library.collectionType, primaryImageTag: library.primaryImageTag, showOnHome: true, includeInCarousel: defaultCarousel(library))
+        }
+
+        guard hasCustomOrder else { return views.map(entry(for:)) }
+
+        let viewByID = Dictionary(views.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var placedIDs = Set<String>()
+        var next: [V3HomeLibraryPreference] = []
+        for preference in saved {
+            guard let library = viewByID[preference.libraryID], placedIDs.insert(library.id).inserted else { continue }
+            next.append(entry(for: library))
+        }
+
+        for (viewIndex, library) in views.enumerated() where !placedIDs.contains(library.id) {
+            let item = entry(for: library)
+            if let precedingID = views[..<viewIndex].reversed().first(where: { placedIDs.contains($0.id) })?.id,
+               let insertAfter = next.firstIndex(where: { $0.libraryID == precedingID }) {
+                next.insert(item, at: insertAfter + 1)
+            } else if let followingID = views[(viewIndex + 1)...].first(where: { placedIDs.contains($0.id) })?.id,
+                      let insertBefore = next.firstIndex(where: { $0.libraryID == followingID }) {
+                next.insert(item, at: insertBefore)
+            } else {
+                next.append(item)
+            }
+            placedIDs.insert(library.id)
+        }
+        return next
+    }
 }
 
 @MainActor
@@ -23,11 +67,13 @@ final class V3EmbyHomeViewModel: ObservableObject {
     @Published var errorMessage: String?
     private let client: EmbyAPIClient
     private let preferenceKey: String
+    private let customOrderKey: String
     private let carouselEnabledKey: String
     private let carouselSnapshotKey: String
     private let latestSnapshotKey: String
     private let librariesSnapshotKey: String
     private let resumeSnapshotKey: String
+    private var hasCustomOrder: Bool
     private var cachedCarouselItems: [LibraryItem]
     private var hasResolvedLiveCarouselMetadata = false
     private(set) var hasLoaded = false
@@ -37,6 +83,9 @@ final class V3EmbyHomeViewModel: ObservableObject {
     init(session: EmbySession, client: EmbyAPIClient) {
         self.client = client
         preferenceKey = "osplayer.home.library-preferences.\(session.serverId).\(session.user.id)"
+        let orderKey = "osplayer.home.library-custom-order.\(session.serverId).\(session.user.id)"
+        customOrderKey = orderKey
+        hasCustomOrder = UserDefaults.standard.bool(forKey: orderKey)
         let carouselKey = "osplayer.home.carousel-enabled.\(session.serverId).\(session.user.id)"
         carouselEnabledKey = carouselKey
         let snapshotKey = "osplayer.home.carousel-snapshot.v1.\(session.serverId).\(session.user.id)"
@@ -196,7 +245,13 @@ final class V3EmbyHomeViewModel: ObservableObject {
 
     func savePreferences(_ next: [V3HomeLibraryPreference], carouselEnabled: Bool) {
         let validIDs = Set(libraries.map(\.id))
-        preferences = next.filter { validIDs.contains($0.libraryID) }
+        let filtered = next.filter { validIDs.contains($0.libraryID) }
+        if filtered.map(\.libraryID) != preferences.map(\.libraryID) {
+            let matchesServerOrder = !libraries.isEmpty && filtered.map(\.libraryID) == libraries.map(\.id)
+            hasCustomOrder = !matchesServerOrder
+            UserDefaults.standard.set(hasCustomOrder, forKey: customOrderKey)
+        }
+        preferences = filtered
         self.carouselEnabled = carouselEnabled
         persistPreferences(preferences)
         UserDefaults.standard.set(carouselEnabled, forKey: carouselEnabledKey)
@@ -207,21 +262,7 @@ final class V3EmbyHomeViewModel: ObservableObject {
     }
 
     private func reconcilePreferences(_ views: [LibraryItem]) -> [V3HomeLibraryPreference] {
-        let saved = loadPreferences()
-        let byID = Dictionary(uniqueKeysWithValues: views.map { ($0.id, $0) })
-        var next = saved.compactMap { preference -> V3HomeLibraryPreference? in
-            guard let library = byID[preference.libraryID] else { return nil }
-            var updated = preference
-            updated.name = library.name
-            updated.collectionType = library.collectionType
-            updated.primaryImageTag = library.primaryImageTag
-            return updated
-        }
-        let known = Set(next.map(\.libraryID))
-        for library in views where !known.contains(library.id) {
-            next.append(V3HomeLibraryPreference(libraryID: library.id, name: library.name, collectionType: library.collectionType, primaryImageTag: library.primaryImageTag, showOnHome: true, includeInCarousel: defaultCarouselEnabled(library)))
-        }
-        return next
+        V3HomeLibraryPreference.reconcile(views: views, saved: loadPreferences(), hasCustomOrder: hasCustomOrder, defaultCarousel: defaultCarouselEnabled)
     }
 
     private func defaultCarouselEnabled(_ library: LibraryItem) -> Bool {
