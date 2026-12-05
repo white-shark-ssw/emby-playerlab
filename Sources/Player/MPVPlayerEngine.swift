@@ -871,6 +871,19 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         return queue.sync(execute: apply)
     }
 
+    /// 画面（time-pos）落后声音（audio-pts）超过 minimum 秒时返回两者位置。在 MPV 队列上读，排在之前下发的倍速切换之后。
+    func videoLagBehindAudio(minimum: Double) -> (videoPosition: Double, audioPosition: Double)? {
+        let read = { () -> (videoPosition: Double, audioPosition: Double)? in
+            guard let handle = self.mpv,
+                  let audio = self.getStringProperty(handle: handle, name: "audio-pts").flatMap(Double.init),
+                  let video = self.getStringProperty(handle: handle, name: "time-pos").flatMap(Double.init),
+                  audio - video > minimum else { return nil }
+            return (video, audio)
+        }
+        if DispatchQueue.getSpecific(key: queueKey) != nil { return read() }
+        return queue.sync(execute: read)
+    }
+
     func adjustableValue(_ property: MPVAdjustableProperty) -> Double? {
         let read = { () -> Double? in
             guard let handle = self.mpv else { return nil }
@@ -1697,6 +1710,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
     func selectTrack(kind: PlayerSelectableTrackKind, id: Int?) -> Bool { false }
     var subtitleStyle = PlayerSubtitleStyle.stored
     func adjustableValue(_ property: MPVAdjustableProperty) -> Double? { nil }
+    func videoLagBehindAudio(minimum: Double) -> (videoPosition: Double, audioPosition: Double)? { nil }
     func setAdjustableValue(_ property: MPVAdjustableProperty, _ value: Double) {}
     let kind: PlayerEngineKind = .mpv
     var onSnapshot: ((PlayerSnapshot) -> Void)?

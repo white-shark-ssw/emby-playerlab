@@ -861,6 +861,7 @@ private struct PlayerSessionScreen: View {
         sessionOverrides.temporaryPlaybackRate = nil
         temporaryRateHUD = nil
         applyPresentationPreferences(rate: sessionOverrides.basePlaybackRate)
+        controller.resyncVideoToAudioIfLagging()
         if scenePhase == .active { scheduleControlsHide() }
     }
 
