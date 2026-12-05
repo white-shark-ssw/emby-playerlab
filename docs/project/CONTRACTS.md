@@ -35,7 +35,7 @@
 ## 导航 🔒
 
 - push/pop 和侧滑返回归系统所有。沉浸式外观只能适配导航，不能取代它。（D007）
-- 详情页 / 选集页在挂载到所属 destination controller 时一次性静态配置透明 `UINavigationBarAppearance`，不做上一页截图覆盖、外观 restore 或 `topViewController` 回退；根页与 push 子页统一通过 `systemNavigationBarVisible(_:)` 声明显隐。（Build313 真机通过）
+- 详情页 / 选集页 / 库页面在挂载到所属 destination controller 时一次性静态配置透明 `UINavigationBarAppearance`，不做上一页截图覆盖、外观 restore 或 `topViewController` 回退；根页与 push 子页统一通过 `systemNavigationBarVisible(_:)` 声明显隐。（Build313 真机通过）
 - 详情页保持 Build286/288 的静帧查看器顺序；不做“先 dismiss 再清绑定”的顺序。（D007 补充）
 
 ## 剧集与选集 🔒
@@ -69,4 +69,6 @@
 - 首页轮播：常驻页面，只有一个手势和运行时所有者。（D012、D019–D034，Build293）
 - 首页下拉刷新（Build325，用户真机通过）：`EmbyHomeScrollOffsetObserverV3` 始终按实际滚动位置计算位移（扣除刷新控件加的顶部留白），不在刷新期间钉住拉伸，这样大图和下方内容不会错位。首页自有的 `UIRefreshControl` 只负责触发刷新、始终不可见；转圈是一个固定在顶部安全区下方的 `UIActivityIndicatorView`，下拉时逐渐显现，刷新时旋转，结束后淡出。不要再尝试移动或改色系统转圈：沉浸式布局下它会被灵动岛挡住，也会被系统重新排版覆盖（Build319/321/323 已验证无效）。
 - Dock：统一的视口宿主负责安全区、键盘和内容避让；页面根视图只声明是否可见。（Build294）
+- Dock 外观（visual-polish）：悬浮胶囊，左右留 16pt，底边距 `max(12, 安全区 - 12)`；内容避让一律走 `ServerDockMetrics.contentBottomPadding`。
+- 页面背景（visual-polish）：轮播开启时所有页面沿用轮播当前已停稳页的底色（`OnePlayerBackdropTint`，只由轮播停稳时写入、轮播无条目时清空）；关闭轮播时用深/浅两套固定渐变 `OnePlayerBackdrop`。详情页、选集页保留按海报取色。
 - 搜索：首次加载 9 条 + 每次增量 6 条随机推荐（用 `ExcludeItemIds` 排除已有项）；搜索状态的生命周期跟随 Dock 页签。（Build256）

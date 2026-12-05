@@ -2,7 +2,7 @@
 
 - 目标：首页/库页海报墙质感接近 EplayerX；库页去掉系统顶部栏但保留页签；所有页面从纯黑/纯白换成多彩渐变背景。验收以真机观感为准。
 - 分支 / PR：`feat/visual-polish`（PR #307，草稿）
-- Build / 版本：0.15.59 / Build327；0.15.60 / Build330；0.15.61 / Build333
+- Build / 版本：0.15.59 / Build327；0.15.60 / Build330；0.15.61 / Build333；0.15.62 / Build338
 - 证据等级：代码已写
 - 负责人 / 工具：Claude（项目线程）
 
@@ -43,6 +43,8 @@
 - Build333：设置页共用 `OnePlayerSettingsRow`（30pt 彩色圆角图标、body 字号、52pt 行高、统一分隔线）；Form 子页删掉全部 footer 说明，行背景半透明；播放设置去掉嵌套 NavigationView（原来 push 后会出现双导航栏）和“完成”按钮。
 - 冲突提示：PR #308 删除 AppShellView 并把通用/关于页移进 OnePlayerSettingsViews，后合并的一方要把样式迁过去。
 
+- Build338：用户要求 Dock 改成 EX 式悬浮胶囊；背景规则改为“轮播开启 → 全页沿用轮播停稳页底色，关闭 → 两套固定渐变”（见 CONTRACTS Dock/页面背景两条）。轮播只多了一处只读的颜色发布，不改其手势/运行时所有者。
+
 ## 下一步
 
-等 Build333 真机反馈。
+等 Build338 真机反馈。

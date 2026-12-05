@@ -1,13 +1,31 @@
 import SwiftUI
 import UIKit
 
+/// Settled home-carousel base color. While the carousel is on, every page backdrop reuses it so tabs don't jump between palettes.
+/// Written only by the carousel presentation (settle) and cleared when the carousel has no items.
+final class OnePlayerBackdropTint: ObservableObject {
+    static let shared = OnePlayerBackdropTint()
+    @Published private(set) var color: UIColor?
+    func update(_ value: UIColor?) { if color != value { color = value } }
+}
+
 // Shared page backdrop and card surfaces. Static, so it costs one composite per page and nothing while scrolling.
 struct OnePlayerBackdrop: View {
     @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var tint = OnePlayerBackdropTint.shared
 
     var body: some View {
+        ZStack {
+            if let color = tint.color { Color(uiColor: color) } else { fixedGradient }
+        }
+        .animation(.easeInOut(duration: 0.6), value: tint.color)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private var fixedGradient: some View {
         let dark = colorScheme == .dark
-        GeometryReader { geometry in
+        return GeometryReader { geometry in
             let span = max(geometry.size.width, geometry.size.height)
             ZStack {
                 dark ? Color(red: 0.09, green: 0.08, blue: 0.11) : Color(red: 0.96, green: 0.95, blue: 0.98)
@@ -17,8 +35,6 @@ struct OnePlayerBackdrop: View {
             }
         }
         .drawingGroup()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 
     private func glow(_ color: Color, opacity: Double, at center: UnitPoint, radius: CGFloat) -> some View {

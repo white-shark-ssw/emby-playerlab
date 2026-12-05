@@ -23,14 +23,16 @@ enum V3ServerTab: CaseIterable, Hashable {
 }
 
 enum ServerDockMetrics {
-    static let height: CGFloat = 40
+    static let height: CGFloat = 56
     static let contentGap: CGFloat = 12
-    static func contentBottomPadding(bottomInset: CGFloat) -> CGFloat { height + bottomInset + contentGap }
+    static let horizontalMargin: CGFloat = 16
+    /// Floating capsule: sits just above the home indicator instead of filling the safe area.
+    static func bottomOffset(bottomInset: CGFloat) -> CGFloat { max(12, bottomInset - 12) }
+    static func contentBottomPadding(bottomInset: CGFloat) -> CGFloat { height + bottomOffset(bottomInset: bottomInset) + contentGap }
 }
 
 struct ServerDockConfiguration {
     let selectedTab: V3ServerTab
-    let usesMaterialBackground: Bool
     let onSelect: (V3ServerTab) -> Void
 }
 
@@ -60,39 +62,26 @@ struct ServerDockBar: View {
     var body: some View {
         HStack(spacing: 0) {
             ForEach(V3ServerTab.allCases, id: \.self) { tab in
+                let selected = configuration.selectedTab == tab
                 Button { configuration.onSelect(tab) } label: {
-                    ZStack {
-                        Color.clear
-                        VStack(spacing: 0) {
-                            Image(systemName: configuration.selectedTab == tab && tab != .search ? tab.systemImage + ".fill" : tab.systemImage).font(.system(size: 19))
-                            Text(tab.title).font(.system(size: 10))
-                        }
-                        .foregroundColor(configuration.selectedTab == tab ? .blue : .secondary)
-                        .offset(y: 8)
+                    VStack(spacing: 3) {
+                        Image(systemName: selected && tab != .search ? tab.systemImage + ".fill" : tab.systemImage).font(.system(size: 19, weight: .medium))
+                        Text(tab.title).font(.system(size: 10, weight: .medium))
                     }
+                    .foregroundColor(selected ? .primary : .secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
+                    .background(Capsule().fill(Color.primary.opacity(selected ? 0.12 : 0)).padding(.vertical, 5).padding(.horizontal, 3))
+                    .contentShape(Capsule())
                 }
-                .frame(maxWidth: .infinity, minHeight: ServerDockMetrics.height, maxHeight: ServerDockMetrics.height)
-                .contentShape(Rectangle())
                 .buttonStyle(.plain)
             }
         }
+        .padding(.horizontal, 5)
         .frame(height: ServerDockMetrics.height)
-        .background(
-            Group {
-                if configuration.usesMaterialBackground {
-                    Rectangle().fill(.ultraThinMaterial)
-                        .overlay(Color(uiColor: .systemBackground).opacity(0.10))
-                        .overlay(alignment: .top) { Color.primary.opacity(0.08).frame(height: 0.5) }
-                } else {
-                    // Tinted page backdrops sit behind every tab, so the Dock frosts them instead of covering them.
-                    Rectangle().fill(.regularMaterial)
-                        .overlay(alignment: .top) { Color.primary.opacity(0.08).frame(height: 0.5) }
-                }
-            }
-            .ignoresSafeArea(edges: .bottom)
-        )
+        .background(Capsule().fill(.ultraThinMaterial))
+        .overlay(Capsule().strokeBorder(Color(uiColor: OnePlayerSurface.hairline), lineWidth: 0.5))
+        .shadow(color: Color.black.opacity(0.22), radius: 14, x: 0, y: 6)
+        .padding(.horizontal, ServerDockMetrics.horizontalMargin)
     }
 }
 
@@ -112,7 +101,7 @@ struct ServerDockHost<Content: View, Dock: View>: View {
         GeometryReader { geometry in
             content
                 .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
-                .overlay(alignment: .bottom) { dock.padding(.bottom, bottomInset) }
+                .overlay(alignment: .bottom) { dock.padding(.bottom, ServerDockMetrics.bottomOffset(bottomInset: bottomInset)) }
         }
         .ignoresSafeArea(.container, edges: .bottom)
         .ignoresSafeArea(.keyboard, edges: .bottom)
