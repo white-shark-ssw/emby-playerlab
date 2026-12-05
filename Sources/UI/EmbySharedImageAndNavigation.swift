@@ -30,6 +30,7 @@ final class EmbyDecodedImageRenderPool: @unchecked Sendable {
 private final class EmbyCachedImageLoader: ObservableObject {
     @Published var image: UIImage?
     @Published var isLoading = false
+    @Published private(set) var failedURL: URL?
     private var currentURL: URL?
     private var subscription: UUID?
 
@@ -44,6 +45,7 @@ private final class EmbyCachedImageLoader: ObservableObject {
             guard let self, self.currentURL == url else { return }
             self.image = image
             self.isLoading = false
+            if image == nil { self.failedURL = url }
         }
     }
 
@@ -249,22 +251,26 @@ struct EmbyCachedRemoteImage: View {
     let placeholderSystemImage: String
     let showsLoadingIndicator: Bool
     let onImageLoaded: ((UIImage) -> Void)?
+    let showsPlaceholder: Bool
+    let onLoadFailed: (() -> Void)?
     @StateObject private var loader = EmbyCachedImageLoader()
     @State private var reportedImageIdentifier: ObjectIdentifier?
 
-    init(url: URL?, contentMode: ContentMode, placeholderSystemImage: String = "photo", showsLoadingIndicator: Bool = true, onImageLoaded: ((UIImage) -> Void)? = nil) {
+    init(url: URL?, contentMode: ContentMode, placeholderSystemImage: String = "photo", showsLoadingIndicator: Bool = true, showsPlaceholder: Bool = true, onImageLoaded: ((UIImage) -> Void)? = nil, onLoadFailed: (() -> Void)? = nil) {
         self.url = url
         self.contentMode = contentMode
         self.placeholderSystemImage = placeholderSystemImage
         self.showsLoadingIndicator = showsLoadingIndicator
+        self.showsPlaceholder = showsPlaceholder
         self.onImageLoaded = onImageLoaded
+        self.onLoadFailed = onLoadFailed
     }
 
     var body: some View {
         ZStack {
             if let image = loader.image {
                 Image(uiImage: image).resizable().aspectRatio(contentMode: contentMode)
-            } else {
+            } else if showsPlaceholder {
                 Color(uiColor: .secondarySystemBackground)
                 Image(systemName: placeholderSystemImage).font(.system(size: 24, weight: .medium)).foregroundColor(.secondary.opacity(0.62))
                 if showsLoadingIndicator && loader.isLoading { ProgressView() }
@@ -275,6 +281,9 @@ struct EmbyCachedRemoteImage: View {
         .onChange(of: url) {
             reportedImageIdentifier = nil
             loader.load($0)
+        }
+        .onReceive(loader.$failedURL.compactMap { $0 }) { failed in
+            if failed == url { onLoadFailed?() }
         }
         .onReceive(loader.$image.compactMap { $0 }) { image in
             let identifier = ObjectIdentifier(image)
