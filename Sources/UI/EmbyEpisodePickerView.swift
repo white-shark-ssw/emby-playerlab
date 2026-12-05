@@ -114,7 +114,7 @@ struct EmbyEpisodePickerView: View {
                 .onAppear { DiagnosticsLogger.shared.log("ImmersiveViewport", "page=episode-picker geometry=\(geometry.size) safe=\(geometry.safeAreaInsets) viewportHeight=\(viewportHeight)") }
             }
         }
-        .navigationBarHidden(false)
+        .systemNavigationBarVisible(true)
         .navigationBarTitleDisplayMode(.inline)
         .navigationTitle("")
         .toolbar {

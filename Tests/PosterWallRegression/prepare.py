@@ -62,7 +62,7 @@ for name in ['enum V3LibraryPosterDestination', 'struct V3LibraryPosterPage', 's
     adapters = adapters.replace('private ' + name, name)
 (target / 'LibraryAdapters.swift').write_text('import SwiftUI\nimport UIKit\n' + adapters)
 favorites_root = browse[browse.index('struct V3EmbyFavoritesView:'):browse.index('private struct V3FavoriteCategoryGridView:')]
-favorites_model = browse[browse.index('private struct V3FavoriteSections'):browse.index('private enum V3SearchDefaults')]
+favorites_model = browse[browse.index('private struct V3FavoriteSections'):browse.index('struct V3EmbyServerSettingsView:')]
 (target / 'FavoritesRoot.swift').write_text('import SwiftUI\n' + favorites_root + favorites_model)
 header = shared_cards[shared_cards.index('enum V3ServerHeaderMetrics'):shared_cards.index('struct V3LibraryTile:')]
 (target / 'PageHeader.swift').write_text('import SwiftUI\n' + header)
@@ -81,6 +81,10 @@ for name in ['struct V3FavoriteCategoryGridView', 'final class V3FavoriteCategor
 (target / 'ResultLeaves.swift').write_text('import SwiftUI\nimport UIKit\n' + results)
 (target / 'EmbyPosterResultsPage.swift').write_text((repo / 'Sources/UI/EmbyPosterResultsPage.swift').read_text())
 (target / 'ServerDock.swift').write_text((repo / 'Sources/UI/ServerDock.swift').read_text())
+immersive = (repo / 'Sources/UI/ImmersiveUIComponents.swift').read_text()
+nav = immersive[immersive.index('private final class ImmersiveNavigationAppearanceViewController:'):immersive.index('extension View {\n    func detailPagePresentation()')]
+nav = nav.replace('private final class ImmersiveNavigationAppearanceViewController', 'final class ImmersiveNavigationAppearanceViewController', 1)
+(target / 'NavigationAppearance.swift').write_text('import SwiftUI\nimport UIKit\n' + nav)
 detail = (repo / 'Sources/UI/EmbyDetailPerformanceState.swift').read_text()
 trace = detail[detail.index('// One bounded timeline'):detail.index('final class EmbyDetailHeroScrollState')]
 (target / 'DetailTrace.swift').write_text('import Foundation\n' + trace)

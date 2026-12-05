@@ -19,6 +19,7 @@ struct EmbyPersonMediaView: View {
         })
         .navigationTitle(person.name)
         .navigationBarTitleDisplayMode(.inline)
+        .systemNavigationBarVisible(true)
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .nativeInteractivePop()
         .onAppear { if !model.hasLoaded { Task { await model.reload() } } }

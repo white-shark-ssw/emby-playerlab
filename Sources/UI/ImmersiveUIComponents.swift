@@ -246,62 +246,7 @@ struct DetailPressButtonStyle: ButtonStyle {
 }
 
 private final class ImmersiveNavigationAppearanceViewController: UIViewController {
-    private weak var appearanceOwner: UIViewController?
-    private var originalStandardAppearance: UINavigationBarAppearance?
-    private var originalScrollEdgeAppearance: UINavigationBarAppearance?
-    private var originalCompactAppearance: UINavigationBarAppearance?
-    private var originalCompactScrollEdgeAppearance: UINavigationBarAppearance?
-    private var sourceSnapshot: UIView?
-    private var sourceControllerIdentifier: ObjectIdentifier?
-
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        refreshVisualOwnership()
-    }
-
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        refreshVisualOwnership()
-    }
-
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        restoreNavigationItemAppearance()
-        removeSourceSnapshot(reason: "destination-disappeared")
-    }
-
-    func refreshVisualOwnership() {
-        guard viewIfLoaded?.window != nil else { return }
-        applyNavigationItemAppearance()
-        installSourceSnapshotIfNeeded()
-    }
-
-    func tearDown() {
-        restoreNavigationItemAppearance()
-        removeSourceSnapshot(reason: "bridge-dismantled")
-    }
-
-    private func owningNavigationController() -> UINavigationController? { navigationController }
-
-    private func owningDestinationController() -> UIViewController? {
-        guard let navigationController = owningNavigationController() else { return parent }
-        var current: UIViewController = self
-        while let next = current.parent, next !== navigationController { current = next }
-        if current.parent === navigationController { return current }
-        return navigationController.topViewController
-    }
-
-    private func applyNavigationItemAppearance() {
-        guard let owner = owningDestinationController() else { return }
-        if appearanceOwner !== owner {
-            restoreNavigationItemAppearance()
-            appearanceOwner = owner
-            originalStandardAppearance = owner.navigationItem.standardAppearance
-            originalScrollEdgeAppearance = owner.navigationItem.scrollEdgeAppearance
-            originalCompactAppearance = owner.navigationItem.compactAppearance
-            originalCompactScrollEdgeAppearance = owner.navigationItem.compactScrollEdgeAppearance
-        }
-
+    private static let transparentAppearance: UINavigationBarAppearance = {
         let appearance = UINavigationBarAppearance()
         appearance.configureWithTransparentBackground()
         appearance.backgroundColor = .clear
@@ -310,72 +255,38 @@ private final class ImmersiveNavigationAppearanceViewController: UIViewControlle
         backButton.normal.titlePositionAdjustment = UIOffset(horizontal: -1000, vertical: 0)
         backButton.highlighted.titlePositionAdjustment = UIOffset(horizontal: -1000, vertical: 0)
         appearance.backButtonAppearance = backButton
+        return appearance
+    }()
+
+    private weak var configuredOwner: UIViewController?
+
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        applyOnceIfNeeded()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        applyOnceIfNeeded()
+    }
+
+    private func owningDestinationController() -> UIViewController? {
+        guard let navigationController else { return nil }
+        var current: UIViewController = self
+        while let next = current.parent, next !== navigationController { current = next }
+        return current.parent === navigationController ? current : nil
+    }
+
+    private func applyOnceIfNeeded() {
+        // Each destination owns its own navigationItem; configure once without mutating or restoring other stack entries.
+        guard let owner = owningDestinationController(), configuredOwner !== owner else { return }
+        configuredOwner = owner
+        let appearance = Self.transparentAppearance
         owner.navigationItem.standardAppearance = appearance
         owner.navigationItem.scrollEdgeAppearance = appearance
         owner.navigationItem.compactAppearance = appearance
         owner.navigationItem.compactScrollEdgeAppearance = appearance
-        DiagnosticsLogger.shared.log("NavigationVisual", "event=destination-nav-appearance stack=\(owningNavigationController()?.viewControllers.count ?? 0)")
-    }
-
-    private func restoreNavigationItemAppearance() {
-        guard let owner = appearanceOwner else { return }
-        owner.navigationItem.standardAppearance = originalStandardAppearance
-        owner.navigationItem.scrollEdgeAppearance = originalScrollEdgeAppearance
-        owner.navigationItem.compactAppearance = originalCompactAppearance
-        owner.navigationItem.compactScrollEdgeAppearance = originalCompactScrollEdgeAppearance
-        DiagnosticsLogger.shared.log("NavigationVisual", "event=destination-nav-restore stack=\(owner.navigationController?.viewControllers.count ?? 0)")
-        appearanceOwner = nil
-        originalStandardAppearance = nil
-        originalScrollEdgeAppearance = nil
-        originalCompactAppearance = nil
-        originalCompactScrollEdgeAppearance = nil
-    }
-
-    private func installSourceSnapshotIfNeeded() {
-        guard let navigationController = owningNavigationController(), let destination = owningDestinationController(),
-              let index = navigationController.viewControllers.firstIndex(where: { $0 === destination }), index > 0 else { return }
-        let source = navigationController.viewControllers[index - 1]
-        let identifier = ObjectIdentifier(source)
-        if sourceControllerIdentifier == identifier, sourceSnapshot != nil { return }
-        removeSourceSnapshot(reason: "source-changed")
-
-        source.loadViewIfNeeded()
-        guard let sourceView = source.viewIfLoaded else {
-            DiagnosticsLogger.shared.log("NavigationVisual", "event=source-snapshot-skip reason=view-not-loaded stack=\(navigationController.viewControllers.count)")
-            return
-        }
-        sourceView.setNeedsLayout()
-        sourceView.layoutIfNeeded()
-        guard sourceView.bounds.width > 1, sourceView.bounds.height > 1 else {
-            DiagnosticsLogger.shared.log("NavigationVisual", "event=source-snapshot-skip reason=empty-bounds stack=\(navigationController.viewControllers.count)")
-            return
-        }
-
-        let snapshot: UIView
-        if let hierarchySnapshot = sourceView.snapshotView(afterScreenUpdates: false) {
-            snapshot = hierarchySnapshot
-        } else {
-            let renderer = UIGraphicsImageRenderer(bounds: sourceView.bounds)
-            let image = renderer.image { _ in sourceView.drawHierarchy(in: sourceView.bounds, afterScreenUpdates: false) }
-            snapshot = UIImageView(image: image)
-        }
-        snapshot.frame = sourceView.bounds
-        snapshot.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        snapshot.isUserInteractionEnabled = false
-        snapshot.accessibilityElementsHidden = true
-        sourceView.addSubview(snapshot)
-        sourceView.bringSubviewToFront(snapshot)
-        sourceSnapshot = snapshot
-        sourceControllerIdentifier = identifier
-        DiagnosticsLogger.shared.log("NavigationVisual", "event=source-snapshot-install stack=\(navigationController.viewControllers.count) source=\(type(of: source)) destination=\(type(of: destination))")
-    }
-
-    private func removeSourceSnapshot(reason: String) {
-        guard let snapshot = sourceSnapshot else { return }
-        snapshot.removeFromSuperview()
-        sourceSnapshot = nil
-        sourceControllerIdentifier = nil
-        DiagnosticsLogger.shared.log("NavigationVisual", "event=source-snapshot-remove reason=\(reason)")
+        DiagnosticsLogger.shared.log("NavigationVisual", "event=destination-nav-appearance stack=\(navigationController?.viewControllers.count ?? 0)")
     }
 }
 
@@ -387,16 +298,20 @@ private struct ImmersiveNavigationAppearanceBridge: UIViewControllerRepresentabl
         return controller
     }
 
-    func updateUIViewController(_ uiViewController: ImmersiveNavigationAppearanceViewController, context: Context) {
-        DispatchQueue.main.async { uiViewController.refreshVisualOwnership() }
-    }
-
-    static func dismantleUIViewController(_ uiViewController: ImmersiveNavigationAppearanceViewController, coordinator: ()) { uiViewController.tearDown() }
+    func updateUIViewController(_ uiViewController: ImmersiveNavigationAppearanceViewController, context: Context) {}
 }
 
 extension View {
     func nativeInteractivePop() -> some View { self }
     func immersiveSystemNavigationAppearance() -> some View { background(ImmersiveNavigationAppearanceBridge().frame(width: 0, height: 0)) }
+    @ViewBuilder
+    func systemNavigationBarVisible(_ isVisible: Bool) -> some View {
+        if #available(iOS 16.0, *) { toolbar(isVisible ? .visible : .hidden, for: .navigationBar) }
+        else { navigationBarHidden(!isVisible) }
+    }
+}
+
+extension View {
     func detailPagePresentation() -> some View { modifier(DetailPagePresentationModifier()) }
     func hidesServerDockWhileVisible() -> some View { detailPagePresentation() }
 }

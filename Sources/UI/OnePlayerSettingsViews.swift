@@ -58,7 +58,7 @@ struct AppearanceSettingsView: View {
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("外观设置")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationBarHidden(false)
+        .systemNavigationBarVisible(true)
     }
 
     private func sectionTitle(_ title: String) -> some View {
@@ -104,7 +104,7 @@ struct OnePlayerServerSettingsView: View {
             }
             .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
             .serverDockPage()
-            .navigationBarHidden(true)
+            .systemNavigationBarVisible(false)
         }
         .navigationViewStyle(StackNavigationViewStyle())
     }
