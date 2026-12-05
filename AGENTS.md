@@ -10,7 +10,7 @@ OnePlayer（仓库名 emby-playerlab）是 TrollStore 自用的原生 iOS Emby �
 2. `docs/project/STATUS.md`：当前基线、进行中任务、已占用的 Build 号。
 3. 与任务相关时再读：`docs/project/CONTRACTS.md` 里对应模块那一段、`docs/project/BACKLOG.md` 里对应条目、自己的任务文件 `docs/project/tasks/<slug>.md`。
 
-除非要追溯旧实验，不要读 `docs/archive/` 和 `docs/history/`，它们很大，只会浪费额度。
+除非要追溯旧实验，不要读 `docs/archive/`，它很大，只会浪费额度。
 
 ## 2. 硬约束（任何任务都不能破坏）
 
