@@ -55,7 +55,17 @@
 - 修法方向：
   - 新出现的库按它在 Emby 顺序里的相对位置插入。如果用户从没在 App 里手动排过序，就完全跟随 Emby 的顺序。
   - 打开覆盖层时隐藏 Dock，或者给 `List` 加上底部避让（Dock 契约见 `CONTRACTS.md`）。
-- 注意：`fix/library-ui`（Antigravity）正在改 `EmbyHomeModelV3.swift` 和 `EmbyHomeCoreV3.swift`，要等它合并之后再做，避免冲突。
+- 负责人：Antigravity。等 `fix/library-ui` 合并之后，再从最新的 `main` 新建分支 `fix/media-management` 开工（两者都改了首页文件，同时做会冲突）。
+
+## #8 首页下拉刷新过程中往上滑，页面底部背景花屏
+
+- 现象（用户反馈，Build314）：首页按住往下拉、触发刷新后，在刷新还没结束时往上滑，整个页面底部的背景出现花屏，看起来像是别的画面“串”了进来；刷新结束后自动恢复。
+- 可能相关的代码（尚未定位，下面只是排查起点）：
+  - `Sources/UI/EmbyHomeRefreshControlStylerV3.swift`：给首页的 `UIRefreshControl` 设样式，并设了 `zPosition`。
+  - `AdaptiveHeroNativeScrollObserver`（`Sources/UI/ImmersiveUIComponents.swift`）：用 `contentOffset.y + adjustedContentInset.top` 计算位移，但只监听 `contentOffset`。刷新时 `UIRefreshControl` 会改变 `adjustedContentInset.top`，这时计算出的位移可能是错的。
+  - 首页轮播的底部纯色底和 Hero 拉伸（契约里的首页轮播一节，D030 / Build293）。
+- 排查方法：在刷新进行中往上滑，对比位移日志与底部纯色底、Hero 遮罩的位置。
+- 首页轮播是 🔒 冻结模块，修改前要在任务文件里说明原因。
 
 ## 仓库清理
 
