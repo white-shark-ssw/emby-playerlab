@@ -55,7 +55,6 @@ struct V3HomeScrollOffsetObserver: UIViewRepresentable {
         private weak var scrollView: UIScrollView?
         private var contentOffsetObservation: NSKeyValueObservation?
         private var restingAdjustedTopInset: CGFloat?
-        private var lastUserPullDisplacement: CGFloat?
 
         init(onChange: @escaping (CGFloat) -> Void) { self.onChange = onChange }
 
@@ -65,7 +64,6 @@ struct V3HomeScrollOffsetObserver: UIViewRepresentable {
                 contentOffsetObservation?.invalidate()
                 self.scrollView = scrollView
                 restingAdjustedTopInset = nil
-                lastUserPullDisplacement = nil
                 scrollView.alwaysBounceVertical = true
                 contentOffsetObservation = scrollView.observe(\.contentOffset, options: [.initial, .new]) { [weak self] scrollView, _ in self?.emit(scrollView) }
             }
@@ -78,7 +76,6 @@ struct V3HomeScrollOffsetObserver: UIViewRepresentable {
             contentOffsetObservation = nil
             scrollView = nil
             restingAdjustedTopInset = nil
-            lastUserPullDisplacement = nil
         }
 
         private func rebaseRestingInsetIfIdle(_ scrollView: UIScrollView) {
@@ -99,20 +96,8 @@ struct V3HomeScrollOffsetObserver: UIViewRepresentable {
             let refreshing = scrollView.refreshControl?.isRefreshing == true
             if !scrollView.isDragging, !scrollView.isDecelerating, !refreshing { restingAdjustedTopInset = scrollView.adjustedContentInset.top }
             let topInset = restingAdjustedTopInset ?? scrollView.adjustedContentInset.top
-            let rawDisplacement = -(scrollView.contentOffset.y + topInset)
-            var output = rawDisplacement
-
-            if scrollView.isDragging {
-                // 手指还在拖动时一律跟手：刷新中往上推，大图要跟着收起，不能停在下拉的最大拉伸上（BACKLOG #8）。
-                lastUserPullDisplacement = rawDisplacement > 0 ? rawDisplacement : nil
-            } else if refreshing, let pinned = lastUserPullDisplacement {
-                // 松手后只在内容仍处于刷新转圈的静止位置及以下时保持拉伸；被甩到更上面就改为跟随实际位移。
-                let refreshRestDisplacement = max(0, scrollView.adjustedContentInset.top - topInset)
-                if rawDisplacement >= refreshRestDisplacement - 1 { output = max(rawDisplacement, pinned) }
-                else { lastUserPullDisplacement = nil }
-            } else if !refreshing, !scrollView.isDragging {
-                lastUserPullDisplacement = nil
-            }
+            // 刷新时系统加上的顶部留白不计入位移；大图与下方内容必须始终按同一个实际滚动位置排版（BACKLOG #8）。
+            let output = -(scrollView.contentOffset.y + topInset)
 
             if Thread.isMainThread { onChange(output) }
             else { DispatchQueue.main.async { [weak self] in self?.onChange(output) } }
