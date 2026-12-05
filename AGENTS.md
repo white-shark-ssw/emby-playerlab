@@ -48,7 +48,3 @@ OnePlayer（仓库名 emby-playerlab）是 TrollStore 自用的原生 iOS Emby �
 
 - 任务文件保持简短：目标、分支/PR、当前状态、下一步、关键结论和否决过的方案。长日志、校验和细节放在 PR 或 CI 里，不要堆进文档。
 - 任务完成合并后，把需要长期保留的结论压缩成 1–3 行写进 `CONTRACTS.md`，在 `STATUS.md` 更新基线，然后删除任务文件。
-
-## 7. 完成通知（可选）
-
-能写 `white-shark-ssw/ChatGPT-Notify` PR #1 的会话，在到达交付节点时按 `docs/automation/CHATGPT_NOTIFY_RULES.md` 发一条通知。交付节点指：IPA 已出、需要用户操作或真机测试、任务完成。普通问答不发。没有该权限的工具直接跳过，不得声称已发送。
