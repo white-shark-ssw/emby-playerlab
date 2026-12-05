@@ -6,6 +6,7 @@ struct ServerListView: View {
     @State private var searchText = ""
     @State private var showingAddServer = false
     @State private var editingSession: EmbySession?
+    @State private var statuses: [String: ServerCardStatus] = [:]
     let onOpenServer: (EmbySession) -> Void
 
     private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
@@ -75,6 +76,7 @@ struct ServerListView: View {
         }
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .serverDockPage()
+        .task(id: sessionStore.sessions.map(\.id)) { await refreshStatuses() }
         .sheet(isPresented: $showingAddServer) {
             ServerEditorView()
                 .environmentObject(sessionStore)
@@ -114,20 +116,24 @@ struct ServerListView: View {
     }
 
     private func serverCard(_ stored: EmbySession) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let status = statuses[stored.id] ?? .checking
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top) {
                 ZStack {
-                    Circle().fill(Color.green.opacity(0.8))
+                    Circle().fill(Color.green.opacity(0.85))
                     Image(systemName: "play.fill")
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.system(size: 13, weight: .bold))
                         .foregroundColor(.white)
                 }
-                .frame(width: 32, height: 32)
+                .frame(width: 30, height: 30)
                 Spacer()
-                Text(stored.serverVersion)
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
+                Circle()
+                    .fill(status.dotColor)
+                    .frame(width: 8, height: 8)
+                    .padding(.top, 4)
             }
+            .padding(.bottom, 4)
 
             HStack(spacing: 6) {
                 Text(stored.serverName)
@@ -140,20 +146,62 @@ struct ServerListView: View {
                 }
             }
 
-            Spacer(minLength: 2)
+            Text(stored.user.name)
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+                .lineLimit(1)
 
-            HStack(spacing: 7) {
-                Image(systemName: "person")
-                Text(stored.user.name)
-                    .lineLimit(1)
-            }
-            .font(.subheadline)
-            .foregroundColor(.secondary)
+            Text(status.detail)
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .lineLimit(1)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 108, alignment: .leading)
-        .background(Color.green.opacity(colorScheme == .dark ? 0.28 : 0.16))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.ultraThinMaterial, in: shape)
+        .overlay(shape.strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.12 : 0.55), lineWidth: 0.5))
+        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.25 : 0.06), radius: 10, x: 0, y: 4)
+    }
+
+    private func refreshStatuses() async {
+        let sessions = sessionStore.sessions
+        await withTaskGroup(of: (String, ServerCardStatus).self) { group in
+            for stored in sessions {
+                group.addTask { @MainActor in
+                    do {
+                        let client = try await sessionStore.clientForBestRoute(for: stored)
+                        let counts = try await client.itemCounts()
+                        return (stored.id, .online(movies: counts.movieCount ?? 0, series: counts.seriesCount ?? 0))
+                    } catch {
+                        DiagnosticsLogger.shared.log("Session", "Server card check failed server=\(stored.serverName): \(error.localizedDescription)")
+                        return (stored.id, .offline)
+                    }
+                }
+            }
+            for await (id, status) in group { statuses[id] = status }
+        }
+    }
+}
+
+private enum ServerCardStatus {
+    case checking
+    case online(movies: Int, series: Int)
+    case offline
+
+    var dotColor: Color {
+        switch self {
+        case .checking: return Color(uiColor: .tertiaryLabel)
+        case .online: return .green
+        case .offline: return .red
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .checking: return "正在连接…"
+        case .online(let movies, let series): return "电影:\(movies)   剧集:\(series)"
+        case .offline: return "无法连接"
+        }
     }
 }
 
