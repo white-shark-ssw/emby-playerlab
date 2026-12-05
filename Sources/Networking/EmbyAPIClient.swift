@@ -234,7 +234,7 @@ final class EmbyAPIClient {
         }
         components.queryItems = items
         guard let finalURL = components.url else { throw EmbyAPIError.invalidPlaybackURL }
-        return ResolvedPlaybackSource(itemId: itemId, itemName: itemName, mediaSource: mediaSource, playSessionId: playSessionId, initialPlaybackPositionTicks: initialPlaybackPositionTicks, url: finalURL, headers: safeMediaHeaders(mediaSource.requiredHTTPHeaders ?? [:]))
+        return ResolvedPlaybackSource(itemId: itemId, itemName: itemName, mediaSource: mediaSource, playSessionId: playSessionId, initialPlaybackPositionTicks: initialPlaybackPositionTicks, url: finalURL, headers: safeMediaHeaders(mediaSource.requiredHTTPHeaders ?? [:]), externalSubtitles: externalSubtitles(itemId: itemId, mediaSource: mediaSource))
     }
 
     func reportStart(source: ResolvedPlaybackSource, position: Double, paused: Bool) async { _ = await report(path: "Sessions/Playing", eventName: nil, source: source, position: position, paused: paused) }

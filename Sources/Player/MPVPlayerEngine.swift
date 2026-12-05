@@ -68,6 +68,8 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
     private var lastPresentationTimingSignature: PresentationTimingSignature?
     private var pictureInPictureVideoTrackSuspended = false
     private var pictureInPictureSuspendedVideoID: String?
+    /// Emby 外挂字幕；在 prepare 之前设置，文件加载完成后挂到 MPV。
+    var externalSubtitles: [EmbyExternalSubtitle] = []
     var pictureInPictureSeekDispatchHandler: ((PlayerPiPSeekDispatchInfo) -> Void)?
     var pictureInPictureSeekLandingHandler: ((SeekResult) -> Void)?
     private var pictureInPictureResumeCompletion: ((Bool, Double?) -> Void)?
@@ -806,6 +808,58 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         }
     }
 
+    /// 读取 MPV 当前的音轨和字幕轨。选中状态以 `aid` / `sid` 为准，切换后立即读取也是最新值。
+    func currentTracks() -> [MPVTrackInfo] {
+        if DispatchQueue.getSpecific(key: queueKey) != nil { return readTracks() }
+        return queue.sync { readTracks() }
+    }
+
+    /// `id == nil` 表示关闭（只对字幕有意义）。设置后读回确认，避免界面显示和实际状态不一致。
+    func selectTrack(kind: PlayerSelectableTrackKind, id: Int?) -> Bool {
+        let apply = { () -> Bool in
+            guard let handle = self.mpv else { return false }
+            let name = kind == .audio ? "aid" : "sid"
+            let value = id.map(String.init) ?? "no"
+            guard self.setPropertyChecked(handle: handle, name: name, value: value) else { return false }
+            return self.getStringProperty(handle: handle, name: name) == value
+        }
+        if DispatchQueue.getSpecific(key: queueKey) != nil { return apply() }
+        return queue.sync(execute: apply)
+    }
+
+    private func readTracks() -> [MPVTrackInfo] {
+        guard let handle = mpv else { return [] }
+        let count = Int(integerProperty(handle: handle, name: "track-list/count"))
+        guard count > 0 else { return [] }
+        let selectedAudio = getStringProperty(handle: handle, name: "aid")
+        let selectedSubtitle = getStringProperty(handle: handle, name: "sid")
+        var tracks: [MPVTrackInfo] = []
+        for index in 0..<count {
+            let prefix = "track-list/\(index)/"
+            let kind: PlayerSelectableTrackKind
+            switch getStringProperty(handle: handle, name: prefix + "type") {
+            case "audio": kind = .audio
+            case "sub": kind = .subtitle
+            default: continue
+            }
+            guard let idText = getStringProperty(handle: handle, name: prefix + "id"), let id = Int(idText) else { continue }
+            let flag = { (name: String) in self.getStringProperty(handle: handle, name: prefix + name) == "yes" }
+            tracks.append(MPVTrackInfo(
+                kind: kind,
+                id: id,
+                title: getStringProperty(handle: handle, name: prefix + "title"),
+                language: getStringProperty(handle: handle, name: prefix + "lang"),
+                codec: getStringProperty(handle: handle, name: prefix + "codec"),
+                ffIndex: getStringProperty(handle: handle, name: prefix + "ff-index").flatMap { Int($0) },
+                isExternal: flag("external"),
+                isDefault: flag("default"),
+                isForced: flag("forced"),
+                isSelected: (kind == .audio ? selectedAudio : selectedSubtitle) == idText
+            ))
+        }
+        return tracks
+    }
+
     private func claimKeyframeLookupIndex() -> OnePlayerKeyframeIndex? {
         let claim = { () -> OnePlayerKeyframeIndex? in
             guard !self.keyframeLookupBusy, self.keyframeBackfillTask == nil, let index = self.keyframeIndex else { return nil }
@@ -1081,6 +1135,8 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             snapshot.waitingReason = nil
             logAudioState(handle: handle, reason: "file-loaded")
             logVideoState(handle: handle, reason: "file-loaded")
+            for subtitle in externalSubtitles { command(handle, ["sub-add", subtitle.url.absoluteString, "auto", subtitle.title, subtitle.language ?? ""]) }
+            if !externalSubtitles.isEmpty { DiagnosticsLogger.shared.log("MPVSubtitle", "external added count=\(externalSubtitles.count) titles=\(externalSubtitles.map(\.title).joined(separator: "|"))") }
             if let session = sharedTransportSession, let bridge = streamBridge { startKeyframeIndexSupport(session: session, contentLength: bridge.contentLength) }
             emitOnMain()
         case MPV_EVENT_VIDEO_RECONFIG:
@@ -1528,6 +1584,9 @@ enum MPVEngineError: LocalizedError {
 
 #else
 final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, PlayerPiPInlineRendererControlling, PlayerPiPSeekLandingProviding {
+    var externalSubtitles: [EmbyExternalSubtitle] = []
+    func currentTracks() -> [MPVTrackInfo] { [] }
+    func selectTrack(kind: PlayerSelectableTrackKind, id: Int?) -> Bool { false }
     let kind: PlayerEngineKind = .mpv
     var onSnapshot: ((PlayerSnapshot) -> Void)?
     var onSeekCompleted: ((SeekResult) -> Void)?
