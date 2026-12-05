@@ -72,6 +72,7 @@
 - `SessionStore` 持有服务器配置；同一服务器的多条线路必须解析到同一个 Server ID。（D014）
 - AccessToken 和密码分开存在 Keychain；密码不进 UserDefaults、明文配置或日志。开启 iCloud 同步时，密码另存一个可同步的 Keychain 项。（D014）
 - 自动启动先用缓存的首页内容渲染，线路选择和在线刷新随后进行。（D014A）
+- 没有“服务器列表”一级界面：启动直接进入上次使用的服务器（`SessionStore.session`，按设备记在 UserDefaults）；首页左上角菜单可直接切换，Dock 第 3 个页签“服务器”负责增删改与切换（Dock 顺序：首页、收藏、服务器、搜索、设置），切换时整个服务器根视图按 Server ID 重建。不再有“自动启动”开关。服务器卡片显示电影/剧集数（`Items/Counts`，兼作连通检查，绿/红点）；添加/编辑服务器 sheet 用自绘标题栏 + iOS 16 `.fraction(0.92)` 高度（不用系统 .large，避免背后页面逐帧缩放掉帧）。（single-server-launch，Build353 真机通过）
 
 ## 首页轮播 / Dock / 搜索 🔒
 

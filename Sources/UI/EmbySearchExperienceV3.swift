@@ -205,7 +205,6 @@ struct V3EmbyGlobalSearchView: View {
     @EnvironmentObject private var sessionStore: SessionStore
     let currentSession: EmbySession
     let currentClient: EmbyAPIClient
-    let onClose: () -> Void
     @ObservedObject private var model: V3GlobalSearchViewModel
     @State private var searchText = ""
     @State private var showClearHistoryAlert = false
@@ -215,11 +214,10 @@ struct V3EmbyGlobalSearchView: View {
     @State private var previewMore: V3GlobalSearchServerResult?
     @FocusState private var searchFieldFocused: Bool
 
-    init(currentSession: EmbySession, currentClient: EmbyAPIClient, model: V3GlobalSearchViewModel, onClose: @escaping () -> Void) {
+    init(currentSession: EmbySession, currentClient: EmbyAPIClient, model: V3GlobalSearchViewModel) {
         self.currentSession = currentSession
         self.currentClient = currentClient
         self.model = model
-        self.onClose = onClose
     }
 
     private var horizontalPosterWidth: CGFloat {
@@ -268,13 +266,8 @@ struct V3EmbyGlobalSearchView: View {
             HStack {
                 searchSettingsMenu
                 Spacer()
-                Button(action: onClose) {
-                    Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).foregroundColor(.primary)
-                        .frame(width: 32, height: 32)
-                        .background(Color(uiColor: .secondarySystemBackground)).clipShape(Circle())
-                }
-                .buttonStyle(.plain)
             }
+            .frame(height: 32)
             Text("搜索").font(.system(size: 32, weight: .bold)).foregroundColor(.primary)
         }
         .padding(.horizontal, 20)

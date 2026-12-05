@@ -2,9 +2,8 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject private var sessionStore: SessionStore
+    @Environment(\.scenePhase) private var scenePhase
     @State private var startupResolved = false
-    @State private var autoStartedSession: EmbySession?
-    @State private var autoStartedClient: EmbyAPIClient?
 
     var body: some View {
         Group {
@@ -13,25 +12,30 @@ struct RootView: View {
                     Color(uiColor: .systemBackground).ignoresSafeArea()
                     ProgressView()
                 }
-            } else if let autoStartedSession {
-                EmbyServerRootViewV3(session: autoStartedSession, initialClient: autoStartedClient, onClose: {
-                    self.autoStartedSession = nil
-                    self.autoStartedClient = nil
-                })
-                .environmentObject(sessionStore)
+            } else if let active = sessionStore.session {
+                // D014A: start from the stored route so the cached home renders before route selection.
+                EmbyServerRootViewV3(session: active, initialClient: try? sessionStore.client(for: active))
+                    .id(active.id)
             } else {
-                AppShellView()
+                ServerEditorView(allowsCancel: false)
             }
         }
         .onAppear {
             guard !startupResolved else { return }
             sessionStore.restore()
-            if let stored = sessionStore.autoStartSession {
-                sessionStore.activate(stored)
-                autoStartedClient = try? sessionStore.client(for: stored)
-                autoStartedSession = stored
-            }
             startupResolved = true
+        }
+        .onChange(of: scenePhase) { phase in
+            DiagnosticsLogger.shared.log("SceneLifecycle", "phase=\(scenePhaseName(phase)) server=\(sessionStore.session?.serverName ?? "none")")
+        }
+    }
+
+    private func scenePhaseName(_ phase: ScenePhase) -> String {
+        switch phase {
+        case .active: return "active"
+        case .inactive: return "inactive"
+        case .background: return "background"
+        @unknown default: return "unknown"
         }
     }
 }

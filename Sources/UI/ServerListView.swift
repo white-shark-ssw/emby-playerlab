@@ -6,41 +6,40 @@ struct ServerListView: View {
     @State private var searchText = ""
     @State private var showingAddServer = false
     @State private var editingSession: EmbySession?
+    @State private var statuses: [String: ServerCardStatus] = [:]
     let onOpenServer: (EmbySession) -> Void
 
     private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .center) {
+                    Text("服务器")
+                        .font(.system(size: 28, weight: .bold))
                     Spacer()
                     Button { showingAddServer = true } label: {
                         Image(systemName: "plus")
-                            .font(.system(size: 24, weight: .light))
-                    }
-                    Button {} label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 20, weight: .medium))
-                            .frame(width: 40, height: 40)
+                            .font(.system(size: 17, weight: .semibold))
+                            .frame(width: 34, height: 34)
+                            .onePlayerCard(cornerRadius: 17)
                     }
                 }
+                .padding(.top, 26)
+                .padding(.bottom, 4)
 
-                Text("服务器")
-                    .font(.largeTitle.weight(.bold))
-
-                HStack(spacing: 9) {
+                HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 17))
+                        .font(.system(size: 15))
                         .foregroundColor(.secondary)
                     TextField("搜索服务器", text: $searchText)
-                        .font(.body)
+                        .font(.subheadline)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }
-                .padding(.horizontal, 13)
-                .frame(height: 44)
-                .onePlayerCard(cornerRadius: 11)
+                .padding(.horizontal, 12)
+                .frame(height: 36)
+                .onePlayerCard(cornerRadius: 10)
 
                 if filteredSessions.isEmpty {
                     emptyState
@@ -71,22 +70,26 @@ struct ServerListView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 0)
-            .padding(.bottom, 32)
+            .serverDockContentPadding()
         }
         .onePlayerBackdrop()
+        .serverDockPage()
+        .task(id: sessionStore.sessions.map(\.id)) { await refreshStatuses() }
         .sheet(isPresented: $showingAddServer) {
             ServerEditorView()
                 .environmentObject(sessionStore)
+                .serverEditorSheetDetent()
         }
         .sheet(item: $editingSession) { stored in
             ServerEditorView(
                 editingSession: stored,
                 initialRoutes: sessionStore.routes(for: stored),
-                initialAutoStart: sessionStore.isAutoStart(stored),
                 initialICloudSync: sessionStore.iCloudSyncEnabled(for: stored),
+                initialDisplayName: sessionStore.displayName(for: stored),
                 initialPassword: sessionStore.password(for: stored)
             )
             .environmentObject(sessionStore)
+            .serverEditorSheetDetent()
         }
     }
 
@@ -113,254 +116,314 @@ struct ServerListView: View {
     }
 
     private func serverCard(_ stored: EmbySession) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let status = statuses[stored.id] ?? .checking
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top) {
                 ZStack {
-                    Circle().fill(Color.green.opacity(0.8))
+                    Circle().fill(Color.green.opacity(colorScheme == .dark ? 0.22 : 0.16))
                     Image(systemName: "play.fill")
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundColor(.white)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(.green)
+                        .offset(x: 1)
                 }
-                .frame(width: 40, height: 40)
+                .frame(width: 30, height: 30)
                 Spacer()
-                Text(stored.serverVersion)
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
+                Circle()
+                    .fill(status.dotColor)
+                    .frame(width: 8, height: 8)
+                    .padding(.top, 4)
             }
+            .padding(.bottom, 4)
 
             HStack(spacing: 6) {
                 Text(stored.serverName)
                     .font(.headline)
                     .lineLimit(1)
-                Circle().fill(Color.green).frame(width: 6, height: 6)
+                if sessionStore.session?.id == stored.id {
+                    Text("当前")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(.green)
+                }
             }
 
-            Spacer(minLength: 2)
+            Text(stored.user.name)
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+                .lineLimit(1)
 
-            HStack(spacing: 7) {
-                Image(systemName: "person")
-                Text(stored.user.name)
-                    .lineLimit(1)
-            }
-            .font(.subheadline)
-            .foregroundColor(.secondary)
+            Text(status.detail)
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .lineLimit(1)
         }
         .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 132, alignment: .leading)
-        .background(Color.green.opacity(colorScheme == .dark ? 0.28 : 0.16))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // Dark mode: a faint white wash over the page gradient instead of the gray material block.
+        .background(colorScheme == .dark ? AnyShapeStyle(Color.white.opacity(0.07)) : AnyShapeStyle(.ultraThinMaterial), in: shape)
+        .overlay(shape.strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.10 : 0.55), lineWidth: 0.5))
+        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0 : 0.06), radius: 10, x: 0, y: 4)
+    }
+
+    private func refreshStatuses() async {
+        let sessions = sessionStore.sessions
+        await withTaskGroup(of: (String, ServerCardStatus).self) { group in
+            for stored in sessions {
+                group.addTask { @MainActor in
+                    do {
+                        let client = try await sessionStore.clientForBestRoute(for: stored)
+                        let counts = try await client.itemCounts()
+                        return (stored.id, .online(movies: counts.movieCount ?? 0, series: counts.seriesCount ?? 0))
+                    } catch {
+                        DiagnosticsLogger.shared.log("Session", "Server card check failed server=\(stored.serverName): \(error.localizedDescription)")
+                        return (stored.id, .offline)
+                    }
+                }
+            }
+            for await (id, status) in group { statuses[id] = status }
+        }
     }
 }
 
-private struct ServerEditorView: View {
+private enum ServerCardStatus {
+    case checking
+    case online(movies: Int, series: Int)
+    case offline
+
+    var dotColor: Color {
+        switch self {
+        case .checking: return Color(uiColor: .tertiaryLabel)
+        case .online: return .green
+        case .offline: return .red
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .checking: return "正在连接…"
+        case .online(let movies, let series): return "电影:\(movies)   剧集:\(series)"
+        case .offline: return "无法连接"
+        }
+    }
+}
+
+struct ServerEditorView: View {
     @EnvironmentObject private var sessionStore: SessionStore
     @Environment(\.presentationMode) private var presentationMode
     let editingSession: EmbySession?
     let initialPassword: String?
+    let allowsCancel: Bool
+    @State private var displayName: String
     @State private var server: String
     @State private var username: String
     @State private var password: String
     @State private var showsPassword = false
     @State private var additionalRoutes: [String]
-    @State private var autoStart: Bool
     @State private var iCloudSync: Bool
     @State private var routeProbes: [EmbyRouteProbe] = []
     @State private var isProbing = false
 
-    init(editingSession: EmbySession? = nil, initialRoutes: [URL] = [], initialAutoStart: Bool = false, initialICloudSync: Bool = true, initialPassword: String? = nil) {
+    init(editingSession: EmbySession? = nil, initialRoutes: [URL] = [], initialICloudSync: Bool = true, initialDisplayName: String? = nil, initialPassword: String? = nil, allowsCancel: Bool = true) {
         self.editingSession = editingSession
         self.initialPassword = initialPassword
+        self.allowsCancel = allowsCancel
         let routes = initialRoutes.isEmpty ? editingSession.map { [$0.serverURL] } ?? [] : initialRoutes
+        _displayName = State(initialValue: initialDisplayName ?? "")
         _server = State(initialValue: routes.first?.absoluteString ?? "")
         _username = State(initialValue: editingSession?.user.name ?? "")
         _password = State(initialValue: initialPassword ?? "")
         _additionalRoutes = State(initialValue: routes.dropFirst().map(\.absoluteString))
-        _autoStart = State(initialValue: initialAutoStart)
         _iCloudSync = State(initialValue: editingSession == nil ? true : initialICloudSync)
     }
 
+    // Own header instead of a NavigationView bar: the system bar turned into an opaque white strip once the form scrolled under it.
     var body: some View {
-        NavigationView {
+        VStack(spacing: 0) {
+            editorHeader
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 10) {
+                    OnePlayerSettingsSectionTitle(title: "服务器")
                     serverInformationCard
-                    if editingSession == nil { pasteButton }
+                    if editingSession == nil { pasteButton.padding(.top, 10) }
+                    routeSectionTitle.padding(.top, 14)
                     routeCard
-                    settingsCard
-                    if let error = sessionStore.errorMessage { errorCard(error) }
+                    settingsCard.padding(.top, 24)
+                    if let error = sessionStore.errorMessage { errorCard(error).padding(.top, 14) }
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 18)
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
                 .padding(.bottom, 34)
             }
-            .onePlayerBackdrop()
-            .navigationTitle(editingSession == nil ? "添加服务器" : "编辑服务器")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { presentationMode.wrappedValue.dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        Task { await submit() }
-                    } label: {
-                        if sessionStore.isWorking { ProgressView() }
-                        else { Text(editingSession == nil ? "连接" : "保存") }
-                    }
-                    .disabled(sessionStore.isWorking || server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (editingSession == nil && username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
-                }
-            }
+            .editorScrollBounceBasedOnSize()
         }
-        .navigationViewStyle(StackNavigationViewStyle())
+        .onePlayerBackdrop()
         .onAppear { sessionStore.errorMessage = nil }
         .task {
             if editingSession != nil { await measureRoutes() }
         }
     }
 
+    private var editorHeader: some View {
+        ZStack {
+            Text(editingSession == nil ? "添加服务器" : "编辑服务器")
+                .font(.headline)
+            HStack {
+                if allowsCancel { Button("取消") { presentationMode.wrappedValue.dismiss() } }
+                Spacer()
+                Button {
+                    Task { await submit() }
+                } label: {
+                    if sessionStore.isWorking { ProgressView() }
+                    else { Text(editingSession == nil ? "连接" : "保存").fontWeight(.semibold) }
+                }
+                .disabled(sessionStore.isWorking || server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (editingSession == nil && username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 52)
+        .padding(.top, 8)
+    }
+
     private var serverInformationCard: some View {
         VStack(spacing: 0) {
-            sectionHeader("服务器")
-            editorInputRow(systemImage: "globe", title: "服务器地址") {
+            editorInputRow(systemImage: "tag", title: "名称") {
+                TextField("留空使用服务器名称", text: $displayName)
+                    .autocorrectionDisabled()
+            }
+            editorDivider
+            editorInputRow(systemImage: "globe", title: "地址") {
                 TextField("https://example.com", text: $server)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             }
-            Divider().padding(.leading, 54)
+            editorDivider
             editorInputRow(systemImage: "person", title: "用户名") {
                 if editingSession == nil {
-                    TextField("用户名", text: $username)
+                    TextField("Emby 用户名", text: $username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 } else {
-                    Text(username)
-                        .foregroundColor(.primary)
+                    Text(username).foregroundColor(.secondary)
                 }
             }
-            Divider().padding(.leading, 54)
+            editorDivider
             editorInputRow(systemImage: "lock", title: "密码") {
                 HStack(spacing: 10) {
                     Group {
-                        if showsPassword { TextField("密码", text: $password) }
-                        else { SecureField("密码", text: $password) }
+                        if showsPassword { TextField(passwordPlaceholder, text: $password) }
+                        else { SecureField(passwordPlaceholder, text: $password) }
                     }
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     Button { showsPassword.toggle() } label: {
                         Image(systemName: showsPassword ? "eye.slash" : "eye")
+                            .font(.system(size: 14))
                             .foregroundColor(.secondary)
                     }
                     .buttonStyle(.plain)
                 }
             }
         }
-        .onePlayerCard(cornerRadius: 18)
+        .onePlayerCard(cornerRadius: EditorMetrics.cornerRadius)
     }
 
     private var pasteButton: some View {
         Button(action: pasteClipboard) {
-            HStack(spacing: 10) {
-                Image(systemName: "doc.on.clipboard")
-                    .font(.system(size: 17, weight: .semibold))
-                Text("一键粘贴")
-                    .font(.system(size: 16, weight: .semibold))
-            }
-            .foregroundColor(.blue)
-            .frame(maxWidth: .infinity)
-            .frame(height: 52)
-            .background(Color.blue.opacity(0.10))
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            editorActionRow("从剪贴板粘贴", systemImage: "doc.on.clipboard")
         }
         .buttonStyle(.plain)
+        .onePlayerCard(cornerRadius: EditorMetrics.cornerRadius)
+    }
+
+    private var routeSectionTitle: some View {
+        HStack {
+            OnePlayerSettingsSectionTitle(title: "线路")
+            Spacer()
+            Button {
+                Task { await measureRoutes() }
+            } label: {
+                if isProbing { ProgressView().scaleEffect(0.8) }
+                else { Text("测速").font(.subheadline) }
+            }
+            .disabled(isProbing || allRouteTexts.isEmpty)
+            .padding(.trailing, 6)
+        }
     }
 
     private var routeCard: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("多线路聚合")
-                    .font(.headline)
-                Spacer()
-                Button {
-                    Task { await measureRoutes() }
-                } label: {
-                    if isProbing { ProgressView().scaleEffect(0.85) }
-                    else { Text("测速").font(.subheadline.weight(.semibold)) }
-                }
-                .disabled(isProbing || allRouteTexts.isEmpty)
-            }
-            .padding(.horizontal, 16)
-            .frame(height: 50)
-
-            Divider().padding(.leading, 16)
             routeEditorRow(text: $server, removable: false, remove: {})
             ForEach(Array(additionalRoutes.indices), id: \.self) { index in
-                Divider().padding(.leading, 54)
+                editorDivider
                 routeEditorRow(text: $additionalRoutes[index], removable: true) {
                     additionalRoutes.remove(at: index)
                 }
             }
-            Divider().padding(.leading, 16)
-            Button {
-                additionalRoutes.append("")
-            } label: {
-                HStack(spacing: 9) {
-                    Image(systemName: "plus.circle.fill")
-                    Text("添加线路")
-                    Spacer()
-                }
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(.blue)
-                .padding(.horizontal, 16)
-                .frame(height: 50)
+            editorDivider
+            Button { additionalRoutes.append("") } label: {
+                editorActionRow("添加线路", systemImage: "plus.circle")
             }
             .buttonStyle(.plain)
         }
-        .onePlayerCard(cornerRadius: 18)
+        .onePlayerCard(cornerRadius: EditorMetrics.cornerRadius)
     }
 
     private var settingsCard: some View {
-        VStack(spacing: 0) {
-            settingRow(systemImage: "bolt.fill", title: "自动启动", isOn: $autoStart)
-            Divider().padding(.leading, 54)
-            settingRow(systemImage: "icloud.fill", title: "iCloud 同步", isOn: $iCloudSync)
+        HStack(spacing: EditorMetrics.iconSpacing) {
+            editorIcon("icloud")
+            Text("iCloud 同步").font(.subheadline)
+            Spacer(minLength: 8)
+            Toggle("", isOn: $iCloudSync).labelsHidden().scaleEffect(0.85, anchor: .trailing)
         }
-        .onePlayerCard(cornerRadius: 18)
-    }
-
-    private func sectionHeader(_ title: String) -> some View {
-        HStack {
-            Text(title).font(.headline)
-            Spacer()
-        }
-        .padding(.horizontal, 16)
-        .frame(height: 50)
+        .padding(.horizontal, EditorMetrics.horizontalPadding)
+        .frame(minHeight: EditorMetrics.rowHeight)
+        .onePlayerCard(cornerRadius: EditorMetrics.cornerRadius)
     }
 
     private func editorInputRow<Content: View>(systemImage: String, title: String, @ViewBuilder content: () -> Content) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.system(size: 18, weight: .medium))
-                .foregroundColor(.blue)
-                .frame(width: 26)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                content()
-                    .font(.body)
-            }
+        HStack(spacing: EditorMetrics.iconSpacing) {
+            editorIcon(systemImage)
+            Text(title)
+                .font(.subheadline)
+                .foregroundColor(.primary)
+                .frame(width: EditorMetrics.labelWidth, alignment: .leading)
+            content()
+                .font(.subheadline)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 68)
+        .padding(.horizontal, EditorMetrics.horizontalPadding)
+        .frame(minHeight: EditorMetrics.rowHeight)
+    }
+
+    private func editorIcon(_ systemName: String) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: 15, weight: .regular))
+            .foregroundColor(.primary)
+            .frame(width: EditorMetrics.iconSize)
+    }
+
+    private func editorActionRow(_ title: String, systemImage: String) -> some View {
+        HStack(spacing: EditorMetrics.iconSpacing) {
+            editorIcon(systemImage)
+            Text(title).font(.subheadline).foregroundColor(.primary)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, EditorMetrics.horizontalPadding)
+        .frame(minHeight: EditorMetrics.rowHeight)
+        .contentShape(Rectangle())
+    }
+
+    private var editorDivider: some View {
+        Divider().padding(.leading, EditorMetrics.horizontalPadding + EditorMetrics.iconSize + EditorMetrics.iconSpacing)
     }
 
     private func routeEditorRow(text: Binding<String>, removable: Bool, remove: @escaping () -> Void) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: EditorMetrics.iconSpacing) {
             Circle()
                 .fill(routeStatusColor(for: text.wrappedValue))
-                .frame(width: 8, height: 8)
+                .frame(width: 7, height: 7)
+                .frame(width: EditorMetrics.iconSize)
             TextField("https://example.com", text: text)
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
@@ -369,14 +432,15 @@ private struct ServerEditorView: View {
             routeStatusView(for: text.wrappedValue)
             if removable {
                 Button(action: remove) {
-                    Image(systemName: "minus.circle.fill")
+                    Image(systemName: "minus.circle")
+                        .font(.system(size: 15))
                         .foregroundColor(.secondary)
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 54)
+        .padding(.horizontal, EditorMetrics.horizontalPadding)
+        .frame(minHeight: EditorMetrics.rowHeight)
     }
 
     @ViewBuilder
@@ -412,22 +476,6 @@ private struct ServerEditorView: View {
         return .blue
     }
 
-    private func settingRow(systemImage: String, title: String, isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.system(size: 18, weight: .medium))
-                .foregroundColor(.blue)
-                .frame(width: 26)
-            Text(title)
-                .font(.body)
-            Spacer()
-            Toggle("", isOn: isOn)
-                .labelsHidden()
-        }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 56)
-    }
-
     private func errorCard(_ message: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
@@ -438,7 +486,7 @@ private struct ServerEditorView: View {
         .foregroundColor(.red)
         .padding(14)
         .background(Color.red.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: EditorMetrics.cornerRadius, style: .continuous))
     }
 
     private var allRouteTexts: [String] {
@@ -474,15 +522,22 @@ private struct ServerEditorView: View {
         isProbing = false
     }
 
+    private var passwordPlaceholder: String { editingSession == nil ? "Emby 密码" : "不修改请留空" }
+
+    private var trimmedDisplayName: String? {
+        let value = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
     private func submit() async {
         if let editingSession {
             let passwordUpdate: String?
             if let initialPassword { passwordUpdate = password == initialPassword ? nil : password }
             else { passwordUpdate = password.isEmpty ? nil : password }
-            if await sessionStore.updateServer(editingSession, serverTexts: allRouteTexts, password: passwordUpdate, autoStart: autoStart, iCloudSync: iCloudSync) != nil {
+            if await sessionStore.updateServer(editingSession, serverTexts: allRouteTexts, password: passwordUpdate, iCloudSync: iCloudSync, displayName: trimmedDisplayName) != nil {
                 presentationMode.wrappedValue.dismiss()
             }
-        } else if await sessionStore.addServer(serverText: server, username: username, password: password, additionalServerTexts: additionalRoutes, autoStart: autoStart, iCloudSync: iCloudSync) != nil {
+        } else if await sessionStore.addServer(serverText: server, username: username, password: password, additionalServerTexts: additionalRoutes, iCloudSync: iCloudSync, displayName: trimmedDisplayName) != nil {
             presentationMode.wrappedValue.dismiss()
         }
     }
@@ -566,5 +621,28 @@ private struct ClipboardServerCredentials {
     private static func unique(_ values: [String]) -> [String] {
         var seen = Set<String>()
         return values.filter { seen.insert($0).inserted }
+    }
+}
+
+/// Add/edit server sheet: a denser variant of the settings look (smaller icons, type and label column).
+private enum EditorMetrics {
+    static let rowHeight: CGFloat = 46
+    static let iconSize: CGFloat = 20
+    static let iconSpacing: CGFloat = 10
+    static let labelWidth: CGFloat = 46
+    static let horizontalPadding: CGFloat = 14
+    static let cornerRadius: CGFloat = 16
+}
+
+private extension View {
+    @ViewBuilder
+    func editorScrollBounceBasedOnSize() -> some View {
+        if #available(iOS 16.4, *) { scrollBounceBehavior(.basedOnSize) } else { self }
+    }
+
+    /// Not the system .large detent: at .large iOS scales the presenting page every drag frame, which made dragging the sheet stutter.
+    @ViewBuilder
+    func serverEditorSheetDetent() -> some View {
+        if #available(iOS 16.0, *) { presentationDetents([.fraction(0.92)]).presentationDragIndicator(.visible) } else { self }
     }
 }

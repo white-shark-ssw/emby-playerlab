@@ -1,12 +1,13 @@
 import SwiftUI
 
 enum V3ServerTab: CaseIterable, Hashable {
-    case home, favorites, search, settings
+    case home, favorites, servers, search, settings
 
     var title: String {
         switch self {
         case .home: return "首页"
         case .favorites: return "收藏"
+        case .servers: return "服务器"
         case .search: return "搜索"
         case .settings: return "设置"
         }
@@ -16,6 +17,7 @@ enum V3ServerTab: CaseIterable, Hashable {
         switch self {
         case .home: return "house"
         case .favorites: return "heart"
+        case .servers: return "externaldrive.connected.to.line.below"
         case .search: return "magnifyingglass"
         case .settings: return "gearshape"
         }

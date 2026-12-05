@@ -812,21 +812,19 @@ private final class V3LibraryFolderBrowserViewModel: ObservableObject {
 struct V3EmbyFavoritesView: View {
     @Environment(\.serverDockBottomInset) private var dockBottomInset
     let client: EmbyAPIClient
-    let onClose: () -> Void
     @StateObject private var model: V3FavoritesViewModel
     @State private var selectedItem: LibraryItem?
     @State private var selectedPerson: LibraryItem?
     @State private var selectedCategory: String?
 
-    init(client: EmbyAPIClient, onClose: @escaping () -> Void) {
+    init(client: EmbyAPIClient) {
         self.client = client
-        self.onClose = onClose
         _model = StateObject(wrappedValue: V3FavoritesViewModel(client: client))
     }
 
     var body: some View {
         NavigationView {
-            EmbyPosterSections(sections: favoritePosterSections, queryIdentity: "favorites", topHeight: V3ServerHeaderMetrics.controlHeight + V3ServerHeaderMetrics.bottomPadding, topPadding: 28, sectionGap: 28, bottomPadding: ServerDockMetrics.contentBottomPadding(bottomInset: dockBottomInset), isLoading: model.isLoading, error: model.errorMessage, isActive: selectedItem == nil && selectedPerson == nil && selectedCategory == nil, onRefresh: { completion in Task { await model.load(); completion() } }, top: V3PageHeader(title: "收藏", onClose: onClose))
+            EmbyPosterSections(sections: favoritePosterSections, queryIdentity: "favorites", topHeight: V3ServerHeaderMetrics.controlHeight + V3ServerHeaderMetrics.bottomPadding, topPadding: 28, sectionGap: 28, bottomPadding: ServerDockMetrics.contentBottomPadding(bottomInset: dockBottomInset), isLoading: model.isLoading, error: model.errorMessage, isActive: selectedItem == nil && selectedPerson == nil && selectedCategory == nil, onRefresh: { completion in Task { await model.load(); completion() } }, top: V3PageHeader(title: "收藏"))
                 .background(favoritePosterNavigation)
                 .onePlayerBackdrop()
                 .serverDockPage()
@@ -1021,14 +1019,13 @@ private final class V3FavoritesViewModel: ObservableObject {
 
 struct V3EmbyServerSettingsView: View {
     let session: EmbySession
-    let onClose: () -> Void
     @State private var shareURL: URL?
 
     var body: some View {
         NavigationView {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 20) {
-                    V3PageHeader(title: "设置", onClose: onClose).padding(.horizontal, -16)
+                    V3PageHeader(title: "设置").padding(.horizontal, -16)
                     V3SettingsCard {
                         settingRow("服务器", value: session.serverName, systemImage: "externaldrive")
                         Divider().padding(.leading, 46)
