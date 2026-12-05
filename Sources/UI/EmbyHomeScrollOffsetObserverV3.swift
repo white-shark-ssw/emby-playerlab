@@ -102,16 +102,14 @@ struct V3HomeScrollOffsetObserver: UIViewRepresentable {
             let rawDisplacement = -(scrollView.contentOffset.y + topInset)
             var output = rawDisplacement
 
-            if scrollView.isDragging, rawDisplacement > 0 {
-                if refreshing {
-                    let pinned = max(lastUserPullDisplacement ?? rawDisplacement, rawDisplacement)
-                    lastUserPullDisplacement = pinned
-                    output = pinned
-                } else {
-                    lastUserPullDisplacement = rawDisplacement
-                }
+            if scrollView.isDragging {
+                // 手指还在拖动时一律跟手：刷新中往上推，大图要跟着收起，不能停在下拉的最大拉伸上（BACKLOG #8）。
+                lastUserPullDisplacement = rawDisplacement > 0 ? rawDisplacement : nil
             } else if refreshing, let pinned = lastUserPullDisplacement {
-                output = max(rawDisplacement, pinned)
+                // 松手后只在内容仍处于刷新转圈的静止位置及以下时保持拉伸；被甩到更上面就改为跟随实际位移。
+                let refreshRestDisplacement = max(0, scrollView.adjustedContentInset.top - topInset)
+                if rawDisplacement >= refreshRestDisplacement - 1 { output = max(rawDisplacement, pinned) }
+                else { lastUserPullDisplacement = nil }
             } else if !refreshing, !scrollView.isDragging {
                 lastUserPullDisplacement = nil
             }
