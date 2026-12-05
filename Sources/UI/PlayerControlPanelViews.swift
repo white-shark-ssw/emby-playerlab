@@ -31,14 +31,24 @@ struct PlayerBottomFunctionBar: View {
     let onSelect: (PlayerControlPanel) -> Void
     let onSettings: () -> Void
 
+    private static let slotWidth: CGFloat = 60
+
     var body: some View {
-        HStack(spacing: 4) {
-            functionButton(accessibilityTitle: "播放信息", systemImage: "info.circle", enabled: true) { onSelect(.info) }
-            trackMenuButton(.audio, systemImage: "waveform", extra: PlayerTrackMenuAction(title: "音频延迟", systemImage: "timer") { onSelect(.audioDelay) })
-            trackMenuButton(.subtitle, systemImage: "captions.bubble", extra: PlayerTrackMenuAction(title: "字幕设置", systemImage: "gearshape") { onSelect(.subtitleSettings) })
-            if showsEpisodes { functionButton(accessibilityTitle: "选集", systemImage: "rectangle.stack", enabled: true) { onSelect(.episodes) } }
-            functionButton(accessibilityTitle: currentRate == 1 ? "倍速" : String(format: "倍速 %.2gx", currentRate), systemImage: "speedometer", enabled: true) { onSelect(.speed) }
-            settingsButton
+        // 音轨 / 字幕放在右侧一组，原生菜单和设置面板都从右边出来，不挡画面中央。
+        HStack(spacing: 0) {
+            Group {
+                functionButton(accessibilityTitle: "播放信息", systemImage: "info.circle", enabled: true) { onSelect(.info) }
+                if showsEpisodes { functionButton(accessibilityTitle: "选集", systemImage: "rectangle.stack", enabled: true) { onSelect(.episodes) } }
+                functionButton(accessibilityTitle: currentRate == 1 ? "倍速" : String(format: "倍速 %.2gx", currentRate), systemImage: "speedometer", enabled: true) { onSelect(.speed) }
+            }
+            .frame(width: Self.slotWidth)
+            Spacer(minLength: 12)
+            Group {
+                trackMenuButton(.audio, systemImage: "waveform", extra: PlayerTrackMenuAction(title: "音频延迟", systemImage: "timer") { onSelect(.audioDelay) })
+                trackMenuButton(.subtitle, systemImage: "captions.bubble", extra: PlayerTrackMenuAction(title: "字幕设置", systemImage: "gearshape") { onSelect(.subtitleSettings) })
+                settingsButton
+            }
+            .frame(width: Self.slotWidth)
         }
         .frame(maxWidth: .infinity)
     }
