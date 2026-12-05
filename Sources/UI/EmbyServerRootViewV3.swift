@@ -45,7 +45,7 @@ struct EmbyServerRootViewV3: View {
                     .environment(\.serverDockBottomInset, geometry.safeAreaInsets.bottom)
                     .frame(width: geometry.size.width, height: fullHeight, alignment: .top)
                     .ignoresSafeArea(.container, edges: .bottom)
-                    .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+                    .onePlayerBackdrop()
                 }
                 .ignoresSafeArea(.keyboard, edges: selectedTab == .search ? .bottom : [])
             } else {

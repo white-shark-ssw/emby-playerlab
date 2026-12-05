@@ -2,8 +2,8 @@
 
 - 目标：首页/库页海报墙质感接近 EplayerX；库页去掉系统顶部栏但保留页签；所有页面从纯黑/纯白换成多彩渐变背景。验收以真机观感为准。
 - 分支 / PR：`feat/visual-polish`（PR 待开）
-- Build / 版本：未占号
-- 证据等级：方案阶段，未写代码
+- Build / 版本：0.15.59 / Build327
+- 证据等级：代码已写
 - 负责人 / 工具：Claude（项目线程）
 
 ## 截图对比结论（用户 5 张截图）
@@ -27,8 +27,15 @@
 ## 待用户决定
 
 - 背景色调：用户已选固定主题渐变（类似 Rex），不做随内容取色（2026-12-05）。
-- 其余方案：待用户确认。
+- 用户 2026-12-05 确认开工，并要求海报尺寸做到 EX 那样。
+
+## 实现要点（Build327）
+
+- 海报：圆角 12、0.75pt hairline（`applyPosterHairline`）、标题年份居中；库页栅格两侧 20、列距 12（≈122pt，EX 实测约 121.6pt）；首页横排卡宽 110。
+- 库页：保留系统导航栏，挂 `immersiveSystemNavigationAppearance()` 变透明（与详情页同一套），没有自绘返回按钮，侧滑返回不受影响。
+- 背景：`OnePlayerBackdrop`（三层静态径向渐变 + drawingGroup）替换各页根部 systemBackground；设置/服务器卡片改半透明 `onePlayerCard`；非首页 Dock 改 `.regularMaterial`。
+- 首页沉浸模式的底色仍由轮播按海报取色（🔒 Build293），未改。
 
 ## 下一步
 
-用户确认方案后，占 Build 号，按 1→4 顺序实现并出 IPA。
+等 Build327 真机反馈。

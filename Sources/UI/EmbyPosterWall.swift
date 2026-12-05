@@ -130,11 +130,12 @@ final class EmbyPosterCell: UICollectionViewCell {
     private func install() {
         artwork.contentMode = .scaleAspectFill; artwork.clipsToBounds = true
         artwork.backgroundColor = .secondarySystemBackground
-        artwork.layer.cornerRadius = 10; artwork.layer.cornerCurve = .continuous
+        artwork.layer.cornerRadius = OnePlayerSurface.posterCornerRadius; artwork.layer.cornerCurve = .continuous; artwork.applyPosterHairline()
         placeholder.tintColor = .tertiaryLabel; placeholder.contentMode = .scaleAspectFit
         title.font = .preferredFont(forTextStyle: .subheadline); title.textColor = .label
         year.font = .preferredFont(forTextStyle: .caption1); year.textColor = .secondaryLabel
         title.lineBreakMode = .byTruncatingTail; year.lineBreakMode = .byTruncatingTail
+        title.textAlignment = .center; year.textAlignment = .center
         progress.backgroundColor = .systemBlue
         badge.font = .systemFont(ofSize: 11, weight: .bold); badge.textColor = .white; badge.textAlignment = .center
         badge.clipsToBounds = true; badgeCheck.tintColor = .white; badgeCheck.contentMode = .scaleAspectFit
@@ -150,6 +151,7 @@ final class EmbyPosterCell: UICollectionViewCell {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         title.font = .preferredFont(forTextStyle: .subheadline); year.font = .preferredFont(forTextStyle: .caption1)
+        artwork.applyPosterHairline()
     }
 
     override func layoutSubviews() {
@@ -239,7 +241,7 @@ struct EmbyPosterWall: UIViewControllerRepresentable {
     var content: EmbyPosterWallContent = .media
     var queryIdentity: String = ""
     var allowsRefresh: Bool = true
-    var horizontalPadding: CGFloat = 14
+    var horizontalPadding: CGFloat = EmbyPosterGridMetrics.horizontalPadding
     var topPadding: CGFloat = 8
     var imagePixelWidth: Int? = nil
     var loadAheadItemCount: Int = EmbyPosterGridMetrics.loadAheadItemCount
@@ -293,7 +295,7 @@ final class EmbyPosterWallController: UIViewController, UICollectionViewDataSour
     override func loadView() {
         view = collection
         collection.accessibilityIdentifier = "poster-wall"
-        collection.backgroundColor = .systemBackground
+        collection.backgroundColor = .clear
         collection.showsVerticalScrollIndicator = false; collection.alwaysBounceVertical = true
         collection.contentInsetAdjustmentBehavior = .never
         collection.dataSource = self; collection.delegate = self; collection.prefetchDataSource = self
@@ -316,7 +318,7 @@ final class EmbyPosterWallController: UIViewController, UICollectionViewDataSour
         let started = CACurrentMediaTime()
         defer { work.record(.layout, milliseconds: (CACurrentMediaTime() - started) * 1000) }
         super.viewDidLayoutSubviews()
-        let newWidth = floor((view.bounds.width - (input?.horizontalPadding ?? 14) * 2 - 24) / 3)
+        let newWidth = floor((view.bounds.width - (input?.horizontalPadding ?? EmbyPosterGridMetrics.horizontalPadding) * 2 - 24) / 3)
         guard newWidth > 0 else { return }
         let newPixelWidth = input?.imagePixelWidth ?? min(440, max(1, Int(ceil(newWidth * view.traitCollection.displayScale))))
         if width != newWidth || pixelWidth != newPixelWidth {

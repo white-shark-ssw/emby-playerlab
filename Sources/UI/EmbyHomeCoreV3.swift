@@ -65,7 +65,7 @@ struct V3EmbyHomeView: View {
                                     .allowsHitTesting(false)
                             }
                     } else {
-                        Color(uiColor: .systemBackground).ignoresSafeArea()
+                        OnePlayerBackdrop().ignoresSafeArea()
                     }
 
                     if immersive { V3HomeCarouselResourcePreparationView(items: carouselPresentationItems, bridge: carouselPresentationBridge) }
@@ -84,7 +84,7 @@ struct V3EmbyHomeView: View {
                         .zIndex(1)
                     }
                 }
-                .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+                .onePlayerBackdrop()
                 .onAppear {
                     isHomeActive = true
                     carouselRuntimeState.bind(presentation: carouselPresentationBridge)

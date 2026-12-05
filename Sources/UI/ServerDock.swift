@@ -86,7 +86,9 @@ struct ServerDockBar: View {
                         .overlay(Color(uiColor: .systemBackground).opacity(0.10))
                         .overlay(alignment: .top) { Color.primary.opacity(0.08).frame(height: 0.5) }
                 } else {
-                    Color(uiColor: .secondarySystemBackground)
+                    // Tinted page backdrops sit behind every tab, so the Dock frosts them instead of covering them.
+                    Rectangle().fill(.regularMaterial)
+                        .overlay(alignment: .top) { Color.primary.opacity(0.08).frame(height: 0.5) }
                 }
             }
             .ignoresSafeArea(edges: .bottom)

@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 enum EmbyPosterRowStyle { case poster, person, landscape, library
-    var width: CGFloat { self == .landscape ? 212 : (self == .library ? 164 : 118) }
+    var width: CGFloat { self == .landscape ? 212 : (self == .library ? 164 : 110) }
     func height(width: CGFloat) -> CGFloat {
         if self == .landscape { return 164 }
         if self == .library { return 118 }
@@ -59,7 +59,7 @@ final class EmbyPosterWideCell: UICollectionViewCell {
     init(preparation: EmbyImagePreparation) { self.preparation = preparation; super.init(frame: .zero); install() }
     private func install() {
         artwork.contentMode = .scaleAspectFill; artwork.clipsToBounds = true; artwork.backgroundColor = .secondarySystemBackground
-        artwork.layer.cornerRadius = 9; artwork.layer.cornerCurve = .continuous
+        artwork.layer.cornerRadius = OnePlayerSurface.posterCornerRadius; artwork.layer.cornerCurve = .continuous; artwork.applyPosterHairline()
         placeholder.contentMode = .scaleAspectFit; placeholder.tintColor = .tertiaryLabel
         title.textColor = .label; title.lineBreakMode = .byTruncatingTail
         subtitle.font = .preferredFont(forTextStyle: .caption1); subtitle.textColor = .secondaryLabel; subtitle.lineBreakMode = .byTruncatingTail
@@ -68,6 +68,7 @@ final class EmbyPosterWideCell: UICollectionViewCell {
         isAccessibilityElement = true; accessibilityTraits = .button
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) { super.traitCollectionDidChange(previousTraitCollection); artwork.applyPosterHairline() }
     override func layoutSubviews() {
         super.layoutSubviews()
         let library = card?.style == .library, imageHeight: CGFloat = library ? 92 : 120

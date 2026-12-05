@@ -55,7 +55,7 @@ struct AppearanceSettingsView: View {
             .padding(.top, 14)
             .padding(.bottom, 30)
         }
-        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+        .onePlayerBackdrop()
         .navigationTitle("外观设置")
         .navigationBarTitleDisplayMode(.inline)
         .systemNavigationBarVisible(true)
@@ -68,8 +68,7 @@ struct AppearanceSettingsView: View {
     @ViewBuilder
     private func appearanceCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 0) { content() }
-            .background(Color(uiColor: .secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .onePlayerCard(cornerRadius: 16)
     }
 }
 
@@ -102,7 +101,7 @@ struct OnePlayerServerSettingsView: View {
                 .padding(.horizontal, 16)
                 .serverDockContentPadding()
             }
-            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+            .onePlayerBackdrop()
             .serverDockPage()
             .systemNavigationBarVisible(false)
         }
@@ -112,8 +111,7 @@ struct OnePlayerServerSettingsView: View {
     @ViewBuilder
     private func settingsCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 0) { content() }
-            .background(Color(uiColor: .secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .onePlayerCard(cornerRadius: 13)
     }
 
     private func settingsRow(_ title: String, value: String?, systemImage: String, showsChevron: Bool) -> some View {

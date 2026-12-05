@@ -85,7 +85,7 @@ struct GlobalSettingsView: View {
                 .padding(.horizontal, 18)
                 .padding(.bottom, 30)
             }
-            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+            .onePlayerBackdrop()
             .systemNavigationBarVisible(false)
             .sheet(isPresented: Binding(get: { shareURL != nil }, set: { if !$0 { shareURL = nil } })) {
                 if let shareURL { ActivityView(items: [shareURL]) }
@@ -97,8 +97,7 @@ struct GlobalSettingsView: View {
     @ViewBuilder
     private func settingsGroup<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 0) { content() }
-            .background(Color(uiColor: .secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .onePlayerCard(cornerRadius: 14)
     }
 
     private func settingsRow(_ title: String, systemImage: String) -> some View {
