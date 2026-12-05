@@ -3,7 +3,7 @@
 - 目标：在 Emby 新增或调整媒体库顺序后，媒体管理页按用户是否手动排过序分别跟随 Emby `/Views` 顺序或按相对位置插入新库；同时列表底部避开 Dock 与 Home 指示条，最后一行无需拉过边界即可看到和操作。
 - 分支 / PR：`fix/media-management` / PR #300
 - Build / 版本：Build322 / 0.15.55
-- 证据等级：代码已写
+- 证据等级：IPA 已出
 - 负责人 / 工具：Antigravity
 
 ## 方案
@@ -22,7 +22,9 @@
 
 ## 进展与结论
 
-- 已完成源码与回归测试编写，本地校验 `Tests/PosterWallRegression/prepare.py` 切片通过。
+- 2026-12-05：Build322 (`0.15.55`) GitHub Actions `Build IPA`（run `47552019769`）通过：
+  - `PosterWallRegression.xctest` 59/59 通过（含新增 3 项媒体管理回归测试）；`DetailLoadingRegression.xctest` 10/10 通过。
+  - 产物：`OnePlayer-0.15.55-build322-media-management`（`OnePlayer-0.15.55-build322-media-management-unsigned.ipa`，SHA-256：`3f615f3935896312bc85a0d6bba9c4a34ac351700e96016681c542014a2331cc`）。
 
 ## 否决过的方案
 
@@ -30,4 +32,4 @@
 
 ## 下一步
 
-- 在 `main` 的 `STATUS.md` 占 Build 号并同步版本号，提交 PR、运行 `Build IPA`（含回归测试），产出可测 IPA 交付真机验收。
+- 等待用户在真机（iPhone 15 Pro Max / iOS 17.0）验证 Build322 IPA；验收通过后更新 `CONTRACTS.md`、`BACKLOG.md`、`STATUS.md` 并合并 PR #300。
