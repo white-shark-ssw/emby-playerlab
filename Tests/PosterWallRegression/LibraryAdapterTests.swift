@@ -260,4 +260,108 @@ final class LibraryAdapterTests: XCTestCase {
         XCTAssertTrue(controller.records[0].id.hasSuffix("|new")); XCTAssertEqual(controller.records[0].name, "new")
         controller.dispose()
     }
+
+    func testLibraryPreferenceReconciliationFollowsEmbyOrderWithoutCustomOrder() {
+        let views = [
+            item("a", type: "CollectionFolder", collectionType: "movies"),
+            item("b", type: "CollectionFolder", collectionType: "music"),
+            item("c", type: "CollectionFolder", collectionType: "tvshows"),
+            item("d", type: "CollectionFolder", collectionType: "mixed")
+        ]
+        let saved = [
+            V3HomeLibraryPreference(libraryID: "c", name: "Old C", collectionType: "tvshows", primaryImageTag: nil, showOnHome: false, includeInCarousel: true),
+            V3HomeLibraryPreference(libraryID: "gone", name: "Gone", collectionType: "movies", primaryImageTag: nil, showOnHome: true, includeInCarousel: true),
+            V3HomeLibraryPreference(libraryID: "a", name: "Old A", collectionType: "movies", primaryImageTag: nil, showOnHome: true, includeInCarousel: false)
+        ]
+        let defaultCarousel: (LibraryItem) -> Bool = { ["movies", "tvshows", "mixed", "homevideos"].contains($0.collectionType?.lowercased() ?? "") }
+
+        let reconciled = V3HomeLibraryPreference.reconcile(views: views, saved: saved, hasCustomOrder: false, defaultCarousel: defaultCarousel)
+        XCTAssertEqual(reconciled.map(\.libraryID), ["a", "b", "c", "d"])
+        XCTAssertEqual(reconciled[0].name, "a"); XCTAssertTrue(reconciled[0].showOnHome); XCTAssertFalse(reconciled[0].includeInCarousel)
+        XCTAssertTrue(reconciled[1].showOnHome); XCTAssertFalse(reconciled[1].includeInCarousel)
+        XCTAssertEqual(reconciled[2].name, "c"); XCTAssertFalse(reconciled[2].showOnHome); XCTAssertTrue(reconciled[2].includeInCarousel)
+        XCTAssertTrue(reconciled[3].showOnHome); XCTAssertTrue(reconciled[3].includeInCarousel)
+
+        let reorderedViews = [views[3], views[2], views[0], views[1]]
+        let followed = V3HomeLibraryPreference.reconcile(views: reorderedViews, saved: reconciled, hasCustomOrder: false, defaultCarousel: defaultCarousel)
+        XCTAssertEqual(followed.map(\.libraryID), ["d", "c", "a", "b"])
+        XCTAssertFalse(followed[1].showOnHome); XCTAssertFalse(followed[2].includeInCarousel)
+    }
+
+    func testLibraryPreferenceReconciliationInsertsNewLibrariesRelativelyWithCustomOrder() {
+        let defaultCarousel: (LibraryItem) -> Bool = { _ in true }
+        let views = [
+            item("a", type: "CollectionFolder", collectionType: "movies"),
+            item("b", type: "CollectionFolder", collectionType: "movies"),
+            item("c", type: "CollectionFolder", collectionType: "tvshows"),
+            item("d", type: "CollectionFolder", collectionType: "mixed")
+        ]
+        let saved = [
+            V3HomeLibraryPreference(libraryID: "c", name: "c", collectionType: "tvshows", primaryImageTag: nil, showOnHome: false, includeInCarousel: true),
+            V3HomeLibraryPreference(libraryID: "a", name: "a", collectionType: "movies", primaryImageTag: nil, showOnHome: true, includeInCarousel: false)
+        ]
+        let inserted = V3HomeLibraryPreference.reconcile(views: views, saved: saved, hasCustomOrder: true, defaultCarousel: defaultCarousel)
+        XCTAssertEqual(inserted.map(\.libraryID), ["c", "d", "a", "b"])
+        XCTAssertFalse(inserted[0].showOnHome); XCTAssertFalse(inserted[2].includeInCarousel)
+
+        let frontViews = [
+            item("x", type: "CollectionFolder", collectionType: "movies"),
+            item("y", type: "CollectionFolder", collectionType: "movies"),
+            item("a", type: "CollectionFolder", collectionType: "movies"),
+            item("b", type: "CollectionFolder", collectionType: "movies")
+        ]
+        let frontSaved = [
+            V3HomeLibraryPreference(libraryID: "b", name: "b", collectionType: "movies", primaryImageTag: nil, showOnHome: true, includeInCarousel: true),
+            V3HomeLibraryPreference(libraryID: "a", name: "a", collectionType: "movies", primaryImageTag: nil, showOnHome: true, includeInCarousel: true)
+        ]
+        let frontInserted = V3HomeLibraryPreference.reconcile(views: frontViews, saved: frontSaved, hasCustomOrder: true, defaultCarousel: defaultCarousel)
+        XCTAssertEqual(frontInserted.map(\.libraryID), ["b", "x", "y", "a"])
+
+        let allReplaced = V3HomeLibraryPreference.reconcile(
+            views: [item("n1", type: "CollectionFolder"), item("n2", type: "CollectionFolder")],
+            saved: [V3HomeLibraryPreference(libraryID: "old", name: "old", collectionType: nil, primaryImageTag: nil, showOnHome: true, includeInCarousel: false)],
+            hasCustomOrder: true,
+            defaultCarousel: defaultCarousel
+        )
+        XCTAssertEqual(allReplaced.map(\.libraryID), ["n1", "n2"])
+    }
+
+    func testMediaManagementOverlayListClearsDockAndBottomInset() {
+        let bottomInset: CGFloat = 34
+        let preferences = (0..<18).map {
+            V3HomeLibraryPreference(libraryID: "lib-\($0)", name: "媒体库 \($0)", collectionType: "movies", primaryImageTag: nil, showOnHome: true, includeInCarousel: true)
+        }
+        var range = 0.30
+        let root = ServerDockHost(bottomInset: bottomInset, dock: Color.clear.frame(height: ServerDockMetrics.height)) {
+            V3MediaManagementOverlayView(
+                preferences: preferences,
+                carouselEnabled: true,
+                carouselDisplayRange: Binding(get: { range }, set: { range = $0 }),
+                onClose: {},
+                onPreferencesChanged: { _, _ in },
+                onRangeCommit: { _ in }
+            )
+            .environment(\.serverDockBottomInset, bottomInset)
+        }
+        let host = UIHostingController(rootView: root)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 430, height: 800))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        host.view.layoutIfNeeded()
+
+        func findScrollView(in view: UIView) -> UIScrollView? {
+            if let scrollView = view as? UIScrollView { return scrollView }
+            for subview in view.subviews {
+                if let found = findScrollView(in: subview) { return found }
+            }
+            return nil
+        }
+        let scrollView = findScrollView(in: host.view)
+        XCTAssertNotNil(scrollView)
+        let expected = ServerDockMetrics.contentBottomPadding(bottomInset: bottomInset)
+        XCTAssertGreaterThanOrEqual(scrollView?.adjustedContentInset.bottom ?? 0, expected - 1)
+        window.isHidden = true
+    }
 }
