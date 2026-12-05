@@ -798,8 +798,9 @@ struct EmbyMediaDetailView: View {
                 }
             }
             .sheet(isPresented: $showsMediaSourceSheet) {
+                // 不用系统 .large：拉到 .large 时系统会把详情页缩到后面，详情页逐帧重排导致拖动掉帧。
                 if #available(iOS 16.0, *) {
-                    mediaSourceSheet.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+                    mediaSourceSheet.presentationDetents([.medium, .fraction(0.92)]).presentationDragIndicator(.visible)
                 } else {
                     mediaSourceSheet
                 }
