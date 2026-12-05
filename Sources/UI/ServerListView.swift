@@ -235,15 +235,17 @@ struct ServerEditorView: View {
     var body: some View {
         NavigationView {
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 10) {
+                    OnePlayerSettingsSectionTitle(title: "服务器")
                     serverInformationCard
-                    if editingSession == nil { pasteButton }
+                    if editingSession == nil { pasteButton.padding(.top, 10) }
+                    routeSectionTitle.padding(.top, 14)
                     routeCard
-                    settingsCard
-                    if let error = sessionStore.errorMessage { errorCard(error) }
+                    settingsCard.padding(.top, 24)
+                    if let error = sessionStore.errorMessage { errorCard(error).padding(.top, 14) }
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 18)
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
                 .padding(.bottom, 34)
             }
             .onePlayerBackdrop()
@@ -273,30 +275,28 @@ struct ServerEditorView: View {
 
     private var serverInformationCard: some View {
         VStack(spacing: 0) {
-            sectionHeader("服务器")
             editorInputRow(systemImage: "tag", title: "名称") {
-                TextField("选填，留空则使用服务器自身名称", text: $displayName)
+                TextField("留空使用服务器名称", text: $displayName)
                     .autocorrectionDisabled()
             }
-            Divider().padding(.leading, 54)
-            editorInputRow(systemImage: "globe", title: "服务器地址") {
+            OnePlayerSettingsDivider()
+            editorInputRow(systemImage: "globe", title: "地址") {
                 TextField("https://example.com", text: $server)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             }
-            Divider().padding(.leading, 54)
+            OnePlayerSettingsDivider()
             editorInputRow(systemImage: "person", title: "用户名") {
                 if editingSession == nil {
                     TextField("Emby 用户名", text: $username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 } else {
-                    Text(username)
-                        .foregroundColor(.primary)
+                    Text(username).foregroundColor(.secondary)
                 }
             }
-            Divider().padding(.leading, 54)
+            OnePlayerSettingsDivider()
             editorInputRow(systemImage: "lock", title: "密码") {
                 HStack(spacing: 10) {
                     Group {
@@ -307,116 +307,85 @@ struct ServerEditorView: View {
                     .autocorrectionDisabled()
                     Button { showsPassword.toggle() } label: {
                         Image(systemName: showsPassword ? "eye.slash" : "eye")
+                            .font(.system(size: 15))
                             .foregroundColor(.secondary)
                     }
                     .buttonStyle(.plain)
                 }
             }
         }
-        .onePlayerCard(cornerRadius: 18)
+        .onePlayerCard(cornerRadius: OnePlayerSettingsMetrics.cardCornerRadius)
     }
 
     private var pasteButton: some View {
         Button(action: pasteClipboard) {
-            HStack(spacing: 10) {
-                Image(systemName: "doc.on.clipboard")
-                    .font(.system(size: 17, weight: .semibold))
-                Text("一键粘贴")
-                    .font(.system(size: 16, weight: .semibold))
-            }
-            .foregroundColor(.blue)
-            .frame(maxWidth: .infinity)
-            .frame(height: 52)
-            .background(Color.blue.opacity(0.10))
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            OnePlayerSettingsRow("从剪贴板粘贴", systemImage: "doc.on.clipboard", chevron: false)
         }
         .buttonStyle(.plain)
+        .onePlayerCard(cornerRadius: OnePlayerSettingsMetrics.cardCornerRadius)
+    }
+
+    private var routeSectionTitle: some View {
+        HStack {
+            OnePlayerSettingsSectionTitle(title: "线路")
+            Spacer()
+            Button {
+                Task { await measureRoutes() }
+            } label: {
+                if isProbing { ProgressView().scaleEffect(0.8) }
+                else { Text("测速").font(.subheadline) }
+            }
+            .disabled(isProbing || allRouteTexts.isEmpty)
+            .padding(.trailing, 6)
+        }
     }
 
     private var routeCard: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("多线路聚合")
-                    .font(.headline)
-                Spacer()
-                Button {
-                    Task { await measureRoutes() }
-                } label: {
-                    if isProbing { ProgressView().scaleEffect(0.85) }
-                    else { Text("测速").font(.subheadline.weight(.semibold)) }
-                }
-                .disabled(isProbing || allRouteTexts.isEmpty)
-            }
-            .padding(.horizontal, 16)
-            .frame(height: 50)
-
-            Divider().padding(.leading, 16)
             routeEditorRow(text: $server, removable: false, remove: {})
             ForEach(Array(additionalRoutes.indices), id: \.self) { index in
-                Divider().padding(.leading, 54)
+                OnePlayerSettingsDivider()
                 routeEditorRow(text: $additionalRoutes[index], removable: true) {
                     additionalRoutes.remove(at: index)
                 }
             }
-            Divider().padding(.leading, 16)
-            Button {
-                additionalRoutes.append("")
-            } label: {
-                HStack(spacing: 9) {
-                    Image(systemName: "plus.circle.fill")
-                    Text("添加线路")
-                    Spacer()
-                }
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(.blue)
-                .padding(.horizontal, 16)
-                .frame(height: 50)
+            OnePlayerSettingsDivider()
+            Button { additionalRoutes.append("") } label: {
+                OnePlayerSettingsRow("添加线路", systemImage: "plus.circle", chevron: false)
             }
             .buttonStyle(.plain)
         }
-        .onePlayerCard(cornerRadius: 18)
+        .onePlayerCard(cornerRadius: OnePlayerSettingsMetrics.cardCornerRadius)
     }
 
     private var settingsCard: some View {
-        VStack(spacing: 0) {
-            settingRow(systemImage: "icloud.fill", title: "iCloud 同步", isOn: $iCloudSync)
+        OnePlayerSettingsRow("iCloud 同步", systemImage: "icloud") {
+            Toggle("", isOn: $iCloudSync).labelsHidden()
         }
-        .onePlayerCard(cornerRadius: 18)
-    }
-
-    private func sectionHeader(_ title: String) -> some View {
-        HStack {
-            Text(title).font(.headline)
-            Spacer()
-        }
-        .padding(.horizontal, 16)
-        .frame(height: 50)
+        .onePlayerCard(cornerRadius: OnePlayerSettingsMetrics.cardCornerRadius)
     }
 
     private func editorInputRow<Content: View>(systemImage: String, title: String, @ViewBuilder content: () -> Content) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.system(size: 18, weight: .medium))
-                .foregroundColor(.blue)
-                .frame(width: 26)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                content()
-                    .font(.body)
-            }
+        HStack(spacing: OnePlayerSettingsMetrics.iconSpacing) {
+            OnePlayerSettingsIcon(systemName: systemImage)
+            Text(title)
+                .font(.body)
+                .foregroundColor(.primary)
+                .frame(width: 56, alignment: .leading)
+            content()
+                .font(.body)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 68)
+        .padding(.horizontal, OnePlayerSettingsMetrics.horizontalPadding)
+        .frame(minHeight: OnePlayerSettingsMetrics.rowHeight)
     }
 
     private func routeEditorRow(text: Binding<String>, removable: Bool, remove: @escaping () -> Void) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: OnePlayerSettingsMetrics.iconSpacing) {
             Circle()
                 .fill(routeStatusColor(for: text.wrappedValue))
                 .frame(width: 8, height: 8)
+                .frame(width: OnePlayerSettingsMetrics.iconSize)
             TextField("https://example.com", text: text)
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
@@ -425,14 +394,15 @@ struct ServerEditorView: View {
             routeStatusView(for: text.wrappedValue)
             if removable {
                 Button(action: remove) {
-                    Image(systemName: "minus.circle.fill")
+                    Image(systemName: "minus.circle")
+                        .font(.system(size: 17))
                         .foregroundColor(.secondary)
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 54)
+        .padding(.horizontal, OnePlayerSettingsMetrics.horizontalPadding)
+        .frame(minHeight: OnePlayerSettingsMetrics.rowHeight)
     }
 
     @ViewBuilder
@@ -468,22 +438,6 @@ struct ServerEditorView: View {
         return .blue
     }
 
-    private func settingRow(systemImage: String, title: String, isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.system(size: 18, weight: .medium))
-                .foregroundColor(.blue)
-                .frame(width: 26)
-            Text(title)
-                .font(.body)
-            Spacer()
-            Toggle("", isOn: isOn)
-                .labelsHidden()
-        }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 56)
-    }
-
     private func errorCard(_ message: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
@@ -494,7 +448,7 @@ struct ServerEditorView: View {
         .foregroundColor(.red)
         .padding(14)
         .background(Color.red.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: OnePlayerSettingsMetrics.cardCornerRadius, style: .continuous))
     }
 
     private var allRouteTexts: [String] {
