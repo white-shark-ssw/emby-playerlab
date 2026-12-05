@@ -30,6 +30,8 @@ final class MPVSurfaceUIView: UIView {
             displayLayer?.removeFromSuperlayer()
             displayLayer = layer
             layer.masksToBounds = true
+            // During rotation the frame changes before MoltenVK resizes the drawable; aspect-fit the stale drawable instead of stretching it.
+            layer.contentsGravity = .resizeAspect
             layer.isHidden = false
             self.layer.insertSublayer(layer, at: 0)
             bringSubviewToFront(presentationCoverView)
