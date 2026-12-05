@@ -37,11 +37,11 @@ struct EmbyServerRootViewV3: View {
                         if selectedTab == .search, let searchModel { V3EmbyGlobalSearchView(currentSession: session, currentClient: client, model: searchModel) }
                         if selectedTab == .settings { OnePlayerServerSettingsView(session: session) }
                     }
-                    .environment(\.serverDockConfiguration, ServerDockConfiguration(selectedTab: selectedTab, usesMaterialBackground: selectedTab == .home && homeCarouselActive, onSelect: selectTab))
+                    .environment(\.serverDockConfiguration, ServerDockConfiguration(selectedTab: selectedTab, onSelect: selectTab))
                     .environment(\.serverDockBottomInset, geometry.safeAreaInsets.bottom)
                     .frame(width: geometry.size.width, height: fullHeight, alignment: .top)
                     .ignoresSafeArea(.container, edges: .bottom)
-                    .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+                    .onePlayerBackdrop()
                 }
                 .ignoresSafeArea(.keyboard, edges: selectedTab == .search ? .bottom : [])
             } else {

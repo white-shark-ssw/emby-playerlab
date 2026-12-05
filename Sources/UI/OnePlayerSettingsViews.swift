@@ -35,41 +35,31 @@ struct AppearanceSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                sectionTitle("通用")
+                OnePlayerSettingsSectionTitle(title: "通用")
                 appearanceCard {
-                    HStack(spacing: 14) {
-                        Image(systemName: "paintpalette.fill").foregroundColor(.blue).frame(width: 28)
-                        Text("界面风格")
-                        Spacer()
+                    OnePlayerSettingsRow("界面风格", systemImage: "circle.lefthalf.filled") {
                         Picker("界面风格", selection: $interfaceStyleRaw) {
                             ForEach(AppInterfaceStyle.allCases) { style in Text(style.title).tag(style.rawValue) }
                         }
                         .labelsHidden()
                         .pickerStyle(.menu)
                     }
-                    .padding(.horizontal, 15)
-                    .frame(minHeight: 56)
                 }
             }
             .padding(.horizontal, 18)
             .padding(.top, 14)
             .padding(.bottom, 30)
         }
-        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+        .onePlayerBackdrop()
         .navigationTitle("外观设置")
         .navigationBarTitleDisplayMode(.inline)
         .systemNavigationBarVisible(true)
     }
 
-    private func sectionTitle(_ title: String) -> some View {
-        Text(title).font(.subheadline).foregroundColor(.secondary).padding(.horizontal, 4)
-    }
-
     @ViewBuilder
     private func appearanceCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 0) { content() }
-            .background(Color(uiColor: .secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .onePlayerCard(cornerRadius: OnePlayerSettingsMetrics.cardCornerRadius)
     }
 }
 
@@ -82,33 +72,33 @@ struct OnePlayerServerSettingsView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     V3PageHeader(title: "设置").padding(.horizontal, -16)
                     settingsCard {
-                        settingsRow("服务器", value: session.serverName, systemImage: "externaldrive", showsChevron: false)
-                        Divider().padding(.leading, 46)
-                        settingsRow("用户", value: session.user.name, systemImage: "person", showsChevron: false)
-                        Divider().padding(.leading, 46)
-                        settingsRow("版本", value: session.serverVersion, systemImage: "info.circle", showsChevron: false)
+                        OnePlayerSettingsRow("服务器", systemImage: "server.rack", value: session.serverName, chevron: false)
+                        OnePlayerSettingsDivider()
+                        OnePlayerSettingsRow("用户", systemImage: "person.crop.circle", value: session.user.name, chevron: false)
+                        OnePlayerSettingsDivider()
+                        OnePlayerSettingsRow("版本", systemImage: "info.circle", value: session.serverVersion, chevron: false)
                     }
                     settingsCard {
-                        NavigationLink(destination: AppearanceSettingsView()) { settingsRow("外观设置", value: nil, systemImage: "paintpalette", showsChevron: true) }
-                        Divider().padding(.leading, 46)
-                        NavigationLink(destination: GeneralSettingsView()) { settingsRow("通用", value: nil, systemImage: "slider.horizontal.3", showsChevron: true) }
-                        Divider().padding(.leading, 46)
-                        NavigationLink(destination: PlayerSettingsView()) { settingsRow("播放设置", value: nil, systemImage: "playpause", showsChevron: true) }
-                        Divider().padding(.leading, 46)
-                        NavigationLink(destination: CacheSettingsView()) { settingsRow("缓存管理", value: nil, systemImage: "externaldrive", showsChevron: true) }
-                        Divider().padding(.leading, 46)
-                        NavigationLink(destination: LogSettingsView()) { settingsRow("日志", value: nil, systemImage: "doc.text", showsChevron: true) }
+                        NavigationLink(destination: AppearanceSettingsView()) { OnePlayerSettingsRow("外观设置", systemImage: "paintbrush") }
+                        OnePlayerSettingsDivider()
+                        NavigationLink(destination: GeneralSettingsView()) { OnePlayerSettingsRow("通用", systemImage: "gearshape") }
+                        OnePlayerSettingsDivider()
+                        NavigationLink(destination: PlayerSettingsView()) { OnePlayerSettingsRow("播放设置", systemImage: "play.rectangle") }
+                        OnePlayerSettingsDivider()
+                        NavigationLink(destination: CacheSettingsView()) { OnePlayerSettingsRow("缓存管理", systemImage: "internaldrive") }
+                        OnePlayerSettingsDivider()
+                        NavigationLink(destination: LogSettingsView()) { OnePlayerSettingsRow("日志", systemImage: "doc.text") }
                     }
                     settingsCard {
-                        NavigationLink(destination: LocalPlaybackView()) { settingsRow("本地播放", value: nil, systemImage: "folder.fill.badge.play", showsChevron: true) }
-                        Divider().padding(.leading, 46)
-                        NavigationLink(destination: AboutOnePlayerView()) { settingsRow("关于 OnePlayer", value: nil, systemImage: "info.circle", showsChevron: true) }
+                        NavigationLink(destination: LocalPlaybackView()) { OnePlayerSettingsRow("本地播放", systemImage: "folder") }
+                        OnePlayerSettingsDivider()
+                        NavigationLink(destination: AboutOnePlayerView()) { OnePlayerSettingsRow("关于 OnePlayer", systemImage: "info.circle") }
                     }
                 }
                 .padding(.horizontal, 16)
                 .serverDockContentPadding()
             }
-            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+            .onePlayerBackdrop()
             .serverDockPage()
             .systemNavigationBarVisible(false)
         }
@@ -118,21 +108,7 @@ struct OnePlayerServerSettingsView: View {
     @ViewBuilder
     private func settingsCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 0) { content() }
-            .background(Color(uiColor: .secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-    }
-
-    private func settingsRow(_ title: String, value: String?, systemImage: String, showsChevron: Bool) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: systemImage).foregroundColor(.blue).frame(width: 26)
-            Text(title).foregroundColor(.primary)
-            Spacer()
-            if let value { Text(value).foregroundColor(.secondary).lineLimit(1) }
-            if showsChevron { Image(systemName: "chevron.right").font(.caption2).foregroundColor(Color(uiColor: .tertiaryLabel)) }
-        }
-        .padding(.horizontal, 13)
-        .frame(minHeight: 54)
-        .contentShape(Rectangle())
+            .onePlayerCard(cornerRadius: OnePlayerSettingsMetrics.cardCornerRadius)
     }
 }
 
@@ -143,11 +119,10 @@ private struct GeneralSettingsView: View {
         Form {
             Section(header: Text("详情页")) {
                 Toggle("详情页完全沉浸", isOn: $fullyImmersiveDetail)
-                Text(fullyImmersiveDetail ? "开启后，详情页和完整选集页使用整屏可视、滚动和操作区域，并隐藏服务器 Dock。" : "关闭后，详情页和完整选集页保留服务器 Dock，方便直接切换首页、收藏、搜索和设置。")
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
             }
+            .onePlayerRowBackground()
         }
+        .onePlayerFormBackdrop()
         .navigationTitle("通用")
         .systemNavigationBarVisible(true)
     }
@@ -174,7 +149,9 @@ private struct AboutOnePlayerView: View {
                         .foregroundColor(.secondary)
                 }
             }
+            .onePlayerRowBackground()
         }
+        .onePlayerFormBackdrop()
         .navigationTitle("关于 OnePlayer")
         .systemNavigationBarVisible(true)
     }

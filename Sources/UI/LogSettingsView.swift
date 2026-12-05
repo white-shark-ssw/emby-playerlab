@@ -9,9 +9,10 @@ struct LogSettingsView: View {
 
     var body: some View {
         Form {
-            logSection(channel: .app, enabled: $appLogEnabled, description: "记录页面、导航、Emby API、图片缓存和 App 生命周期等问题。")
-            logSection(channel: .playback, enabled: $playbackLogEnabled, description: "记录播放器引擎、视频轨、解码、302 / Range、缓冲、Seek、EOF 和播放异常。出现有声无画等问题时可临时开启后复现并导出。")
+            logSection(channel: .app, enabled: $appLogEnabled)
+            logSection(channel: .playback, enabled: $playbackLogEnabled)
         }
+        .onePlayerFormBackdrop()
         .navigationTitle("日志")
         .navigationBarTitleDisplayMode(.inline)
         .systemNavigationBarVisible(true)
@@ -33,12 +34,13 @@ struct LogSettingsView: View {
     }
 
     @ViewBuilder
-    private func logSection(channel: DiagnosticsLogChannel, enabled: Binding<Bool>, description: String) -> some View {
-        Section(header: Text(channel.title), footer: Text(description)) {
+    private func logSection(channel: DiagnosticsLogChannel, enabled: Binding<Bool>) -> some View {
+        Section(header: Text(channel.title)) {
             Toggle("记录\(channel.title)", isOn: enabled)
             Button("导出\(channel.title)") { export(channel) }
             Button("清理\(channel.title)", role: .destructive) { clearChannel = channel }
         }
+        .onePlayerRowBackground()
     }
 
     private func export(_ channel: DiagnosticsLogChannel) {

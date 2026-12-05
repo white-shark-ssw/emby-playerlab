@@ -12,28 +12,27 @@ struct CacheSettingsView: View {
 
     var body: some View {
         Form {
-            Section(header: Text("缓存管理")) {
+            Section(header: Text("占用空间")) {
                 Button { clearTarget = .images } label: { cacheUsageRow(title: "图片缓存", systemImage: "photo.on.rectangle", usage: imageUsage.bytes) }.buttonStyle(.plain)
                 Button { clearTarget = .videos } label: { cacheUsageRow(title: "视频缓存", systemImage: "film", usage: videoUsage.bytes) }.buttonStyle(.plain)
                 if let statusMessage { Text(statusMessage).font(.footnote).foregroundColor(.secondary) }
             }
+            .onePlayerRowBackground()
 
-            Section(header: Text("视频预加载"), footer: Text("Wi‑Fi 与蜂窝设置只控制当前网络允许向前预取的上限；两种网络共用同一份磁盘 Range 缓存。切换网络不会清空、缩减或重新建立已缓存位置。磁盘保留窗口按两种网络设置中的较大值管理。")) {
+            Section(header: Text("视频预加载")) {
                 capacityMenu(title: "Wi-Fi 预加载上限", systemImage: "wifi", value: $wifiCacheMB, defaultValue: VideoCacheCapacity.defaultWiFiMB)
                 capacityMenu(title: "蜂窝网络预加载上限", systemImage: "antenna.radiowaves.left.and.right", value: $cellularCacheMB, defaultValue: VideoCacheCapacity.defaultCellularMB)
             }
+            .onePlayerRowBackground()
 
-            Section(header: Text("缓存策略"), footer: Text("开启后保留最后一次播放的视频缓存；再次播放同一视频或切换 Wi‑Fi / 蜂窝网络时继续复用同一份磁盘 Range。只有两种网络都设置为“不缓存”时，视频持久缓存才会关闭。")) {
+            Section(header: Text("缓存策略")) {
                 Toggle("保留上次视频缓存", isOn: $keepLastCache)
             }
-
-            Section {
-                Text("图片只使用磁盘缓存，由 App 自动管理 LRU 与磁盘空间压力；不提供图片缓存容量和应用级内存缓存设置。")
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-            }
+            .onePlayerRowBackground()
         }
+        .onePlayerFormBackdrop()
         .navigationTitle("缓存管理")
+        .navigationBarTitleDisplayMode(.inline)
         .systemNavigationBarVisible(true)
         .task {
             wifiCacheMB = VideoCacheCapacity.normalizedMB(wifiCacheMB, defaultValue: VideoCacheCapacity.defaultWiFiMB)
@@ -62,11 +61,11 @@ struct CacheSettingsView: View {
 
     private func cacheUsageRow(title: String, systemImage: String, usage: Int64) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: systemImage).foregroundColor(.blue).frame(width: 26)
+            Image(systemName: systemImage).font(.system(size: 16)).foregroundColor(.accentColor).frame(width: 24)
             Text(title).foregroundColor(.primary)
             Spacer()
-            Text(CacheStorageFormatter.string(bytes: usage)).foregroundColor(.secondary)
-            Image(systemName: "chevron.right").font(.caption2).foregroundColor(Color(uiColor: .tertiaryLabel))
+            Text(CacheStorageFormatter.string(bytes: usage)).font(.subheadline).foregroundColor(.secondary)
+            Image(systemName: "trash").font(.system(size: 13, weight: .semibold)).foregroundColor(Color(uiColor: .tertiaryLabel))
         }
         .frame(minHeight: 44)
         .contentShape(Rectangle())
@@ -84,11 +83,11 @@ struct CacheSettingsView: View {
             }
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: systemImage).foregroundColor(.blue).frame(width: 26)
+                Image(systemName: systemImage).font(.system(size: 16)).foregroundColor(.accentColor).frame(width: 24)
                 Text(title).foregroundColor(.primary)
                 Spacer()
-                Text(VideoCacheCapacity.title(for: VideoCacheCapacity.normalizedMB(value.wrappedValue, defaultValue: defaultValue))).foregroundColor(.secondary)
-                Image(systemName: "arrow.up.arrow.down").font(.caption2).foregroundColor(Color(uiColor: .tertiaryLabel))
+                Text(VideoCacheCapacity.title(for: VideoCacheCapacity.normalizedMB(value.wrappedValue, defaultValue: defaultValue))).font(.subheadline).foregroundColor(.secondary)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 12, weight: .semibold)).foregroundColor(Color(uiColor: .tertiaryLabel))
             }
             .frame(minHeight: 44)
             .contentShape(Rectangle())

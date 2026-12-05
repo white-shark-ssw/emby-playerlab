@@ -101,6 +101,7 @@ struct PlaybackLabView: View {
                     }
                 }
             }
+            .onePlayerFormBackdrop()
             .navigationTitle("播放器实验室")
             .navigationViewStyle(StackNavigationViewStyle())
             .onAppear {

@@ -14,7 +14,7 @@ struct EmbyPosterResultsPage: View {
     let emptyText: String
     let bottomPadding: CGFloat
     let onApproachingEnd: () -> Void
-    var horizontalPadding: CGFloat = 14
+    var horizontalPadding: CGFloat = EmbyPosterGridMetrics.horizontalPadding
     var topPadding: CGFloat = 8
     var imagePixelWidth: Int? = nil
     var loadAheadItemCount: Int = EmbyPosterGridMetrics.loadAheadItemCount

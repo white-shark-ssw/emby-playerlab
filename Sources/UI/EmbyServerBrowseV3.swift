@@ -74,10 +74,11 @@ struct V3LibraryBrowserView: View {
         .navigationTitle(library.name)
         .navigationBarTitleDisplayMode(.inline)
         .systemNavigationBarVisible(true)
+        .immersiveSystemNavigationAppearance()
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) { sortMenu.disabled(!selectedTab.supportsSorting).opacity(selectedTab.supportsSorting ? 1 : 0.35) }
         }
-        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .onePlayerBackdrop()
         .serverDockPage()
         .nativeInteractivePop()
         .task(id: selectedTab) { await model.load(tab: selectedTab) }
@@ -694,7 +695,7 @@ private struct V3LibraryGenreGridView: View {
         .navigationTitle(genre.name)
         .navigationBarTitleDisplayMode(.inline)
         .systemNavigationBarVisible(true)
-        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .onePlayerBackdrop()
         .serverDockPage()
         .nativeInteractivePop()
         .onAppear { if !model.hasLoaded { Task { await model.refresh() } } }
@@ -779,7 +780,7 @@ private struct V3LibraryFolderBrowserView: View {
         .navigationTitle(folder.name)
         .navigationBarTitleDisplayMode(.inline)
         .systemNavigationBarVisible(true)
-        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .onePlayerBackdrop()
         .serverDockPage()
         .nativeInteractivePop()
         .onAppear { if !model.hasLoaded { Task { await model.load() } } }
@@ -825,7 +826,7 @@ struct V3EmbyFavoritesView: View {
         NavigationView {
             EmbyPosterSections(sections: favoritePosterSections, queryIdentity: "favorites", topHeight: V3ServerHeaderMetrics.controlHeight + V3ServerHeaderMetrics.bottomPadding, topPadding: 28, sectionGap: 28, bottomPadding: ServerDockMetrics.contentBottomPadding(bottomInset: dockBottomInset), isLoading: model.isLoading, error: model.errorMessage, isActive: selectedItem == nil && selectedPerson == nil && selectedCategory == nil, onRefresh: { completion in Task { await model.load(); completion() } }, top: V3PageHeader(title: "收藏"))
                 .background(favoritePosterNavigation)
-                .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+                .onePlayerBackdrop()
                 .serverDockPage()
                 .onAppear { Task { await model.load() } }
                 .systemNavigationBarVisible(false)
@@ -883,7 +884,7 @@ private struct V3FavoriteCategoryGridView: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .systemNavigationBarVisible(true)
-        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .onePlayerBackdrop()
         .serverDockPage()
         .nativeInteractivePop()
         .onAppear { if !model.hasLoaded { Task { await model.reload() } } }
@@ -964,8 +965,7 @@ private struct V3FavoritePersonLink: View {
                 V3RemoteImage(url: client.imageURL(itemId: item.id, maxWidth: max(1, Int(ceil(resolvedWidth * UIScreen.main.scale))), tag: item.primaryImageTag), contentMode: .fill)
                     .frame(width: resolvedWidth, height: posterHeight)
                     .clipped()
-                    .background(Color(uiColor: .secondarySystemBackground))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .onePlayerCard(cornerRadius: 10)
                 Text(item.name).font(.subheadline).foregroundColor(.primary).lineLimit(1).frame(width: resolvedWidth, height: 20, alignment: .leading)
             }
             .frame(width: resolvedWidth, alignment: .leading)
@@ -1047,7 +1047,7 @@ struct V3EmbyServerSettingsView: View {
                 .padding(.horizontal, 16)
                 .serverDockContentPadding()
             }
-            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+            .onePlayerBackdrop()
             .serverDockPage()
             .systemNavigationBarVisible(false)
             .sheet(isPresented: Binding(get: { shareURL != nil }, set: { if !$0 { shareURL = nil } })) { if let shareURL { ActivityView(items: [shareURL]) } }
@@ -1072,5 +1072,5 @@ struct V3EmbyServerSettingsView: View {
 private struct V3SettingsCard<Content: View>: View {
     let content: Content
     init(@ViewBuilder content: () -> Content) { self.content = content() }
-    var body: some View { VStack(spacing: 0) { content }.background(Color(uiColor: .secondarySystemGroupedBackground)).clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous)) }
+    var body: some View { VStack(spacing: 0) { content }.onePlayerCard(cornerRadius: 13) }
 }
