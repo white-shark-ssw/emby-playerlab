@@ -53,6 +53,7 @@ struct PlaybackPresentationPlan: Equatable {
     let effectiveMotionTargetFPS: Double?
     let videoEnhancementEnabled: Bool
     let requestedEnhancementFeatures: [VideoEnhancementFeature]
+    var sourcePixelCount: Int? = nil
 
     var isHighRate: Bool { requestedRate > 2.0 }
     var motionSmoothingRequested: Bool { effectiveMotionTargetFPS != nil }
@@ -101,7 +102,8 @@ final class PlaybackPresentationCoordinator: ObservableObject {
             motionSmoothingMode: motionSmoothingMode,
             effectiveMotionTargetFPS: motionTarget,
             videoEnhancementEnabled: videoEnhancementEnabled,
-            requestedEnhancementFeatures: enhancementFeatures
+            requestedEnhancementFeatures: enhancementFeatures,
+            sourcePixelCount: sourceWidth.flatMap { width in sourceHeight.map { width * $0 } }
         )
     }
 

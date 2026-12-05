@@ -129,6 +129,15 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         }
     }
 
+    /// 每秒要渲染的像素超过 4K60 时，gpu-next 默认的 lanczos / hermite 缩放在 iPhone 上单帧要 9–14 ms，超过 120 Hz 的 8.3 ms 预算，会丢掉约一半的帧。
+    /// 这时改用硬件双线性采样（等同 mpv 的 profile=fast 的缩放部分）。
+    private static let fullQualityPixelRate = 3840.0 * 2160.0 * 60.0 * 1.05
+    private static let renderBudgetOptions: [(name: String, value: String)] = [
+        ("scale", "bilinear"), ("dscale", "bilinear"), ("cscale", "bilinear"),
+        ("correct-downscaling", "no"), ("linear-downscaling", "no"), ("sigmoid-upscaling", "no"),
+    ]
+    private var renderBudgetBaseline: [String: String]?
+
     private struct EnhancementBaseline {
         let scale: String
         let cscale: String
@@ -454,7 +463,8 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             let sourceFPS = self.resolvedSourceFPS(handle: handle, plannedSourceFPS: plan.sourceFPS)
             let demandedFPS = sourceFPS.map { $0 * plan.requestedRate }
             let exceedsDisplayBudget = demandedFPS.map { $0 > displayFPS * 1.05 } ?? (plan.requestedRate >= 3)
-            let decoderPressure = plan.requestedRate > 2 && exceedsDisplayBudget
+            // 解码量超过屏幕能显示的帧数时（如 120 帧片源 2 倍速）允许按需跳过非参考帧，否则视频越落越远、音画逐渐错开。
+            let decoderPressure = plan.requestedRate > 1 && exceedsDisplayBudget
 
             self.setProperty(handle: handle, name: "display-fps-override", value: String(format: "%.3f", displayFPS))
             self.setProperty(handle: handle, name: "audio-pitch-correction", value: "yes")
@@ -489,6 +499,10 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             self.setProperty(handle: handle, name: "speed", value: String(format: "%.3f", plan.requestedRate))
             self.lastPresentationTimingSignature = timingSignature
 
+            let sourcePixels = plan.sourcePixelCount ?? Int(self.integerProperty(handle: handle, name: "width") * self.integerProperty(handle: handle, name: "height"))
+            let renderedFPS = min(demandedFPS ?? displayFPS, displayFPS)
+            let renderBudgeted = self.applyRenderBudget(handle: handle, enabled: plan.requestedEnhancementFeatures.isEmpty && sourcePixels > 0 && Double(sourcePixels) * renderedFPS > Self.fullQualityPixelRate)
+
             let enhancementStartedAt = CACurrentMediaTime()
             let activeEnhancementFeatures = self.applyVideoEnhancement(handle: handle, requested: plan.requestedEnhancementFeatures)
             let enhancementApplyMs = (CACurrentMediaTime() - enhancementStartedAt) * 1000
@@ -504,7 +518,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             DiagnosticsLogger.shared.log("MPVEnhancement", "phase=full-plan requested=\(plan.requestedEnhancementFeatures.map(\.rawValue).joined(separator: ",")) active=\(activeEnhancementFeatures.map(\.rawValue).joined(separator: ",")) applyMs=\(String(format: "%.1f", enhancementApplyMs))")
             DiagnosticsLogger.shared.log(
                 "MPVRate",
-                "requested=\(String(format: "%.2f", plan.requestedRate)) strategy=\(plan.timingStrategy.rawValue) mode=\(highRateMode) sourceFPS=\(sourceFPS.map { String(format: "%.2f", $0) } ?? "unknown") demandedFPS=\(demandedFPSText) displayFPS=\(String(format: "%.2f", actualDisplayFPS)) videoSync=\(actualSync) framedrop=\(actualFramedrop) decoderDrop=\(actualDecoderDrop) interpolation=\(actualInterpolation) pitchCorrection=yes"
+                "requested=\(String(format: "%.2f", plan.requestedRate)) strategy=\(plan.timingStrategy.rawValue) mode=\(highRateMode) sourceFPS=\(sourceFPS.map { String(format: "%.2f", $0) } ?? "unknown") demandedFPS=\(demandedFPSText) displayFPS=\(String(format: "%.2f", actualDisplayFPS)) videoSync=\(actualSync) framedrop=\(actualFramedrop) decoderDrop=\(actualDecoderDrop) interpolation=\(actualInterpolation) pitchCorrection=yes render=\(renderBudgeted ? "budget" : "full")"
             )
 
             if self.snapshot.isPlaying {
@@ -522,6 +536,21 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             if let text = getStringProperty(handle: handle, name: name), let value = Double(text), value.isFinite, value > 0 { return value }
         }
         return nil
+    }
+
+    /// 返回是否处于省算力渲染。进入时记下原值，退出时恢复。
+    private func applyRenderBudget(handle: OpaquePointer, enabled: Bool) -> Bool {
+        if enabled {
+            if renderBudgetBaseline == nil {
+                renderBudgetBaseline = Dictionary(uniqueKeysWithValues: Self.renderBudgetOptions.compactMap { option in getStringProperty(handle: handle, name: option.name).map { (option.name, $0) } })
+            }
+            for option in Self.renderBudgetOptions { _ = setPropertyIfChanged(handle: handle, name: option.name, value: option.value) }
+            return true
+        }
+        guard let baseline = renderBudgetBaseline else { return false }
+        for (name, value) in baseline { _ = setPropertyIfChanged(handle: handle, name: name, value: value) }
+        renderBudgetBaseline = nil
+        return false
     }
 
     private func applyVideoEnhancement(handle: OpaquePointer, requested: [VideoEnhancementFeature]) -> [VideoEnhancementFeature] {
@@ -962,6 +991,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         mpv = nil
         snapshot = PlayerSnapshot()
         enhancementBaseline = nil
+        renderBudgetBaseline = nil
         lastPresentationTimingSignature = nil
         pictureInPictureVideoTrackSuspended = false
         pictureInPictureSeekLandingHandler = nil
@@ -994,6 +1024,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         mpv = handle
         isStopping = false
         enhancementBaseline = nil
+        renderBudgetBaseline = nil
         lastPresentationTimingSignature = nil
         pictureInPictureVideoTrackSuspended = false
         pictureInPictureSuspendedVideoID = nil
