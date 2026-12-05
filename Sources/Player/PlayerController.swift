@@ -333,7 +333,8 @@ final class PlayerController: ObservableObject {
         seekAnchorReleaseTask = nil
         let now = CACurrentMediaTime()
         let withinFastSeekBurst = lastFastSeekRequestAt.map { now - $0 <= Self.fastSeekBurstWindow } ?? false
-        let base = withinFastSeekBurst ? (fastSeekLogicalTarget ?? snapshot.position) : snapshot.position
+        // 上一次 seek 尚未落地（含智能模式的校准）时，按逻辑目标累加，避免以关键帧落点为基准导致秒数漂移。
+        let base = (withinFastSeekBurst || pendingSeekTarget != nil) ? (fastSeekLogicalTarget ?? pendingSeekTarget ?? snapshot.position) : snapshot.position
         let target = clampPosition(base + offset)
         fastSeekLogicalTarget = target
         lastFastSeekRequestAt = now
