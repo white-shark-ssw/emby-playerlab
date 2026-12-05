@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 struct V3MediaManagementOverlayView: View {
+    @Environment(\.serverDockBottomInset) private var dockBottomInset
     @State private var draft: [V3HomeLibraryPreference]
     @State private var carouselEnabled: Bool
     @Binding var carouselDisplayRange: Double
@@ -208,5 +209,10 @@ struct V3MediaManagementOverlayView: View {
         }
         .listStyle(InsetGroupedListStyle())
         .environment(\.editMode, .constant(.active))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Color.clear
+                .frame(height: ServerDockMetrics.contentBottomPadding(bottomInset: dockBottomInset))
+                .allowsHitTesting(false)
+        }
     }
 }
