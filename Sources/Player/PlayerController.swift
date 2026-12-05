@@ -686,6 +686,18 @@ final class PlayerController: ObservableObject {
         if !mdkDirectHTTPABActive, let session = transportContext?.session { Task { await session.confirmInitialResumePlayback() } }
     }
 
+    /// 长按倍速松手后，解码跟不上的片源（如 4K120 在 2x 时）画面会落后声音好几秒；直接跳到声音位置，不让画面一路追赶。
+    func resyncVideoToAudioIfLagging() {
+        guard pendingSeekTarget == nil, !userIsScrubbing, let mpv = engine as? MPVPlayerEngine, let lag = mpv.videoLagBehindAudio(minimum: 0.5) else { return }
+        let target = clampPosition(lag.audioPosition)
+        DiagnosticsLogger.shared.playback("RateResync", "video=\(String(format: "%.3f", lag.videoPosition)) audio=\(String(format: "%.3f", lag.audioPosition)) lag=\(String(format: "%.3f", lag.audioPosition - lag.videoPosition)) action=seek-to-audio")
+        displayedPosition = target
+        pendingSeekTarget = target
+        pendingSeekDirection = .absolute
+        suppressStallWatchdog(for: 3)
+        engine.seek(to: target, direction: .absolute)
+    }
+
     private func commitScrubbedPosition() {
         userIsScrubbing = false
         fastSeekLogicalTarget = nil

@@ -12,6 +12,7 @@
 - MPV 是默认引擎；MDK、Aether 只能手动选择，不做自动回退。（D005）
 - UIKit 可以管宿主视图几何，但不接管 MoltenVK/MPV 的 `CAMetalLayer` delegate、drawable 或 swapchain。（D006）
 - 必须保持：Emby 进度 / Resume 同步，异常短片和提前 EOF 的容错，播放诊断日志。
+- 高负载渲染（Build356）：渲染量（MPV 实测宽 × 高 × min(container-fps × 倍速, 屏幕刷新率)）超过 4K60 时，scale/dscale/cscale 改 bilinear 并关 correct/linear-downscaling、sigmoid-upscaling，且优先于画质增强；在 file-loaded 和每次换倍速时判断，不依赖 Emby 帧率。iPhone 15 Pro Max 上 VideoToolbox 解 4K HEVC 10bit 约 126 帧/秒封顶，4K120 的 2x 跟不上：长按松手时画面落后声音 > 0.5 秒就按关键帧路径跳到 `audio-pts`。不要在运行时改 `vd-lavc-framedrop`（会重启解码器，切换瞬间出现大量 HEVC 缺参考帧错误）。
 
 ## 双击 Seek 与音量手势（Build307–314，用户确认后合并）
 
