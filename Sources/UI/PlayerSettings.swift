@@ -4,6 +4,7 @@ enum PlayerPreferenceKeys {
     static let enginePreference = "player.enginePreference"
     static let backwardSeconds = "seek.backwardSeconds"
     static let forwardSeconds = "seek.forwardSeconds"
+    static let seekPrecision = "seek.precision"
     static let bufferPreset = "buffer.preset"
     static let orientationPolicy = "player.orientationPolicy"
     static let temporaryPlaybackRate = "player.temporaryPlaybackRate"
@@ -15,6 +16,28 @@ enum PlayerPreferenceKeys {
     static let defaultScaleMode = "player.defaultScaleMode"
     static let controlsAutoHideSeconds = "player.controlsAutoHideSeconds"
     static let autoLoadNextEpisode = "player.autoLoadNextEpisode"
+}
+
+/// 双击 / 按钮 ±N 秒跳转的落点策略（拖动进度条不受影响）。
+enum SeekPrecisionMode: String, CaseIterable, Identifiable {
+    /// 只跳到关键帧：最快，但落点会偏离目标若干秒。
+    case fast
+    /// 先秒跳到关键帧；落点偏差超过容差时，再对同一目标做一次精确 seek。新的双击会直接取代未完成的校准。
+    case smart
+    /// 每次都精确 seek：落点准确，延迟取决于关键帧间隔和分辨率。
+    case exact
+
+    static let defaultMode: SeekPrecisionMode = .smart
+    static var current: SeekPrecisionMode { SeekPrecisionMode(rawValue: UserDefaults.standard.string(forKey: PlayerPreferenceKeys.seekPrecision) ?? "") ?? defaultMode }
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .fast: return "快速"
+        case .smart: return "智能"
+        case .exact: return "精确"
+        }
+    }
 }
 
 enum PlaybackOrientationPolicy: String, CaseIterable, Identifiable {
