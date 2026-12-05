@@ -7,13 +7,13 @@
 - **OnePlayer 0.15.39 / Build306**：2026-10-09 真机验收通过，已合并到 `main`（PR #294，`dca5f14`）。
 - **2026-12-06 合并**：双击 Seek 智能模式 + 音量松手不回弹（PR #297，main 上的版本为 0.15.47 / Build314）。音量已真机通过；智能模式在长关键帧间隔的片源上停手后会回跳，属于已知限制，见 `CONTRACTS.md`。
 - **2026-12-06 合并**：混合/剧集库复合排序 + 静态沉浸式顶部栏 + 死代码清理（PR #298，`9c66602`，Build313 真机通过）。
-- 下一个可用 Build 号：**317**（占号时在下表登记，并把这里加一）。
+- 下一个可用 Build 号：**318**（占号时在下表登记，并把这里加一）。
 
 ## 进行中任务
 
 | 任务文件 | 分支 / PR | 负责人 / 工具 | 已占 Build | 状态 |
 |---|---|---|---|---|
-| `tasks/pip-rotation.md`（BACKLOG #6 #5） | `feat/pip-rotation` | 用户本人的 Claude | 308、312、315（0.15.48） | 开工中：Build312 返回掉帧已解决（真机）；Build315 合入 main(#297) + 修 PiP 快进被当成暂停 |
+| `tasks/pip-rotation.md`（BACKLOG #6 #5） | `feat/pip-rotation` | 用户本人的 Claude | 308、312、315、317（0.15.48） | 开工中：Build317 修 PiP 快进需解码整个 GOP（卡顿掉帧）和切回时桥接画面回跳 |
 | BACKLOG #7 媒体管理页新库顺序 / 可见性 | `fix/media-management` | Antigravity (Gemini) | — | 待开工：从最新 main 开分支 |
 | BACKLOG #8 首页下拉刷新时底部花屏 | `fix/home-refresh-scroll` | 用户本人的 Claude | 316 | 开工中：已从录屏定位根因 |
 | `tasks/aether-multi-engine-comparison.md` | 见任务文件 | — | Build235（未出包） | 暂停中，自 2026-08 起未推进 |
