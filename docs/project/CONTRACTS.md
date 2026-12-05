@@ -25,6 +25,11 @@
 - 已知限制：在关键帧间隔长的片源上（例如 4K HEVC，间隔可达约 9 秒），智能模式停手后会有 1–3 秒的可见回跳。这是“立即出画面 + 落点准确”的固有代价，换播放引擎也无法消除。`vd-lavc-framedrop=nonref` 在 VideoToolbox 硬解下对校准提速无可见效果，已撤回，不要重试。
 - 音量手势松手时上报最后写入的目标值，不读取尚未生效的 `outputVolume`。（Build307 真机通过）
 
+## 音轨 / 字幕 🔒（Build344）
+
+- MPV 轨道以 `track-list` + `aid`/`sid` 为准，切换后读回确认；内嵌轨道按 `ff-index` 对应 Emby `MediaStream`，主标题用 `DisplayTitle`，副标题用轨道名。Emby 外挂文字字幕（srt/ass/ssa/vtt）在 `file-loaded` 时 `sub-add auto` 挂载，不默认选中。
+- 交互：底栏右侧依次为音轨、字幕、倍速、更多；音轨/字幕是原生 UIMenu（打开时现取轨道，打开期间暂停控制栏自动隐藏），延迟与字幕设置在右侧悬浮面板。延迟只对本次播放生效，字幕大小/位置持久化。UIKit 按钮必须固定高度，否则会撑开底栏。
+
 ## PiP 🔒（Build320）
 
 - 保持 Build173 架构：SampleBuffer 视觉桥接，MPV 持有播放、音频和时钟；进 PiP 时设 `vid=no`；PiP 的 X 按钮等于 `pauseAndSuspend`。（D008）单解码器方案（libmpv render API）已否决：render API 只有 OpenGL/SW，且后台不能用 GPU。
@@ -35,7 +40,7 @@
 ## 导航 🔒
 
 - push/pop 和侧滑返回归系统所有。沉浸式外观只能适配导航，不能取代它。（D007）
-- 详情页 / 选集页在挂载到所属 destination controller 时一次性静态配置透明 `UINavigationBarAppearance`，不做上一页截图覆盖、外观 restore 或 `topViewController` 回退；根页与 push 子页统一通过 `systemNavigationBarVisible(_:)` 声明显隐。（Build313 真机通过）
+- 详情页 / 选集页 / 库页面在挂载到所属 destination controller 时一次性静态配置透明 `UINavigationBarAppearance`，不做上一页截图覆盖、外观 restore 或 `topViewController` 回退；根页与 push 子页统一通过 `systemNavigationBarVisible(_:)` 声明显隐。（Build313 真机通过）
 - 详情页保持 Build286/288 的静帧查看器顺序；不做“先 dismiss 再清绑定”的顺序。（D007 补充）
 
 ## 剧集与选集 🔒
@@ -52,7 +57,9 @@
 - 页面临时挂起（push 离开）时，保留已显示的海报图片和卡片绑定；只有真正的行或单元格复用才释放。（D011B）
 - 收藏页和库页面的磁盘快照只用于展示：在线刷新始终是权威数据，刷新失败时保留旧快照；快照不保存播放、进度或 CDN 等实时状态。缓存按 `baseURL + userId + scope (+ library.id)` 区分。排序方式 `sortBy` 与排序方向 `sortOrder` 属于用户偏好，不放在页面快照里。（D017）
 - 库内容排序使用复合键防分页重复/漏项：所有库（含混合库）的“加入日期”走 `DateCreated,SortName`，发行日期走 `ProductionYear,PremiereDate,SortName`，其余可并列键追加 `,SortName`；Emby 混合库中 `Movie`/`Video` 的 `DateLastContentAdded` 为空，不得隐式替换 `DateCreated`，仅纯剧集库（`tvshows`）额外提供“剧集更新日期”（`DateLastContentAdded,DateCreated,SortName`）。（Build313 真机通过）
-- 首页媒体管理页在用户未手动拖动排过序时完全跟随 Emby `/Views` 顺序（仅切开关不触发自定义排序，拖回与 Emby 一致时自动恢复跟随）；已手动排序时新增库按其在 Emby 中的相对位置插入；列表底部通过 `safeAreaInset` 按 `ServerDockMetrics.contentBottomPadding` 避让 Dock 与 Home 指示条，不动态翻转 `serverDockPage(isVisible:)`。（Build322 真机通过）
+- 首页媒体管理页在用户未手动拖动排过序时完全跟随 Emby `/Views` 顺序（仅切开关不触发自定义排序，拖回与 Emby 一致时自动恢复跟随）；已手动排序时新增库按其在 Emby 中的相对位置插入；列表底部通过 `safeAreaInset` 按 `ServerDockMetrics.contentBottomPadding` 避让 Dock 与 Home 指示条，不动态翻转 `serverDockPage(isVisible:)`；媒体管理打开时用 `serverDockPage(isDockHidden:)` 以透明度隐藏 Dock，宿主保留。（Build322 真机通过；隐藏 Dock 为 visual-polish 用户要求）
+
+- 海报外观（visual-polish，Build342 真机通过）：圆角 12、0.75pt 动态 hairline、标题年份居中；库页三列两侧留白 20（≈122pt），首页横排卡宽 110；设置页统一用 `OnePlayerSettingsRow`（单色线性图标、56pt 行高、20pt 圆角半透明卡片），不放说明文字。
 
 ## 详情页 🔒
 
@@ -69,4 +76,7 @@
 - 首页轮播：常驻页面，只有一个手势和运行时所有者。（D012、D019–D034，Build293）
 - 首页下拉刷新（Build325，用户真机通过）：`EmbyHomeScrollOffsetObserverV3` 始终按实际滚动位置计算位移（扣除刷新控件加的顶部留白），不在刷新期间钉住拉伸，这样大图和下方内容不会错位。首页自有的 `UIRefreshControl` 只负责触发刷新、始终不可见；转圈是一个固定在顶部安全区下方的 `UIActivityIndicatorView`，下拉时逐渐显现，刷新时旋转，结束后淡出。不要再尝试移动或改色系统转圈：沉浸式布局下它会被灵动岛挡住，也会被系统重新排版覆盖（Build319/321/323 已验证无效）。
 - Dock：统一的视口宿主负责安全区、键盘和内容避让；页面根视图只声明是否可见。（Build294）
+- Dock 外观（visual-polish，Build342 真机通过）：悬浮胶囊，左右留 16pt，底边距 `max(12, 安全区 - 12)`；内容避让一律走 `ServerDockMetrics.contentBottomPadding`；切换页签时高亮胶囊用弹簧动画从上一个页签滑过去（每页各自持有 Dock 实例，靠 `ServerDockHighlightMemory` 记住上一个页签）。
+- 首页关闭轮播（visual-polish，Build342 真机通过）：内容同样铺满到状态栏下，顶部是渐隐毛玻璃 + 悬浮的毛玻璃服务器按钮/关闭按钮。
+- 页面背景（visual-polish，Build342 真机通过）：轮播开启时所有页面沿用轮播当前已停稳页的底色（`OnePlayerBackdropTint`，只由轮播停稳时写入、轮播无条目时清空）；关闭轮播时用深/浅两套固定渐变 `OnePlayerBackdrop`。详情页、选集页保留按海报取色。
 - 搜索：首次加载 9 条 + 每次增量 6 条随机推荐（用 `ExcludeItemIds` 排除已有项）；搜索状态的生命周期跟随 Dock 页签。（Build256）

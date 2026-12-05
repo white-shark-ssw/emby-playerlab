@@ -240,7 +240,7 @@ struct V3EmbyGlobalSearchView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+            .onePlayerBackdrop()
             .serverDockPage()
             .background(directSearchLink)
             .systemNavigationBarVisible(false)
@@ -453,7 +453,7 @@ private struct V3GlobalSearchServerGridView: View {
         .navigationTitle(serverName)
         .navigationBarTitleDisplayMode(.inline)
         .systemNavigationBarVisible(true)
-        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .onePlayerBackdrop()
         .serverDockPage()
         .nativeInteractivePop()
         .onAppear { if !model.hasLoaded { Task { await model.loadNextPage() } } }

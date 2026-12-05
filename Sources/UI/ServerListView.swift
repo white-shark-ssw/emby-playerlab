@@ -40,8 +40,7 @@ struct ServerListView: View {
                 }
                 .padding(.horizontal, 13)
                 .frame(height: 44)
-                .background(Color(uiColor: .secondarySystemBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .onePlayerCard(cornerRadius: 11)
 
                 if filteredSessions.isEmpty {
                     emptyState
@@ -74,7 +73,7 @@ struct ServerListView: View {
             .padding(.top, 0)
             .padding(.bottom, 32)
         }
-        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .onePlayerBackdrop()
         .sheet(isPresented: $showingAddServer) {
             ServerEditorView()
                 .environmentObject(sessionStore)
@@ -194,7 +193,7 @@ private struct ServerEditorView: View {
                 .padding(.top, 18)
                 .padding(.bottom, 34)
             }
-            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+            .onePlayerBackdrop()
             .navigationTitle(editingSession == nil ? "添加服务器" : "编辑服务器")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -256,8 +255,7 @@ private struct ServerEditorView: View {
                 }
             }
         }
-        .background(Color(uiColor: .secondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .onePlayerCard(cornerRadius: 18)
     }
 
     private var pasteButton: some View {
@@ -318,8 +316,7 @@ private struct ServerEditorView: View {
             }
             .buttonStyle(.plain)
         }
-        .background(Color(uiColor: .secondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .onePlayerCard(cornerRadius: 18)
     }
 
     private var settingsCard: some View {
@@ -328,8 +325,7 @@ private struct ServerEditorView: View {
             Divider().padding(.leading, 54)
             settingRow(systemImage: "icloud.fill", title: "iCloud 同步", isOn: $iCloudSync)
         }
-        .background(Color(uiColor: .secondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .onePlayerCard(cornerRadius: 18)
     }
 
     private func sectionHeader(_ title: String) -> some View {

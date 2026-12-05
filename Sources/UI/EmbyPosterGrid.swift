@@ -3,7 +3,7 @@ import UIKit
 
 enum EmbyPosterGridMetrics {
     static let columnCount = 3
-    static let horizontalPadding: CGFloat = 14
+    static let horizontalPadding: CGFloat = 20
     static let columnSpacing: CGFloat = 12
     static let rowSpacing: CGFloat = 18
     static let loadAheadItemCount = 9

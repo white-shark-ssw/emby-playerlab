@@ -334,6 +334,7 @@ extension V3EmbyHomeView {
         carouselLogoResolvedIDs.formIntersection(idSet)
         refreshCarouselPresentationItems()
         resolveCarouselLogosIfNeeded()
+        if items.isEmpty { OnePlayerBackdropTint.shared.update(nil) }
         onCarouselActiveChanged(!items.isEmpty)
     }
 

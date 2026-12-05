@@ -350,7 +350,7 @@ private struct EmbyEpisodeSeriesDestinationView: View {
             }
         }
         .systemNavigationBarVisible(true)
-        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .onePlayerBackdrop()
         .task { if seriesItem == nil && errorMessage == nil { await loadSeries() } }
     }
 
