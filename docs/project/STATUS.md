@@ -16,6 +16,7 @@
 | 任务文件 | 分支 / PR | 负责人 / 工具 | 已占 Build | 状态 |
 |---|---|---|---|---|
 | BACKLOG #8 首页下拉刷新时大图错位 / 花屏 / 转圈被灵动岛挡住 | `fix/home-refresh-scroll`（PR #299） | 用户本人的 Claude | 316、318、319、321、323 | 316、318 已真机通过；319、321 移动系统转圈无效；323 改为刷新期间用固定在安全区下方的自绘转圈 |
+| `tasks/multi-server-home.md` 多服务器聚合首页 | `feat/multi-server-home` | Claude（项目线程） | — | 方案阶段，待用户确认，未写代码 |
 | `tasks/aether-multi-engine-comparison.md` | 见任务文件 | — | Build235（未出包） | 暂停中，自 2026-08 起未推进 |
 
 ## 模块状态一览
