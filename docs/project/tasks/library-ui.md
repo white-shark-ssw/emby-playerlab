@@ -9,7 +9,7 @@
 ## 方案
 - **BACKLOG #1（库排序）**：
   - `V3LibraryBrowserViewModel` 增加 `sortOrder`（`Ascending` / `Descending`），并在排序菜单中提供升序/降序切换；切换排序键时自动应用默认方向（`SortName` 升序，其余降序）。
-  - 改为复合排序键：`DateCreated,SortName`（剧集库和混合库在内容/收藏页使用 `DateLastContentAdded,SortName`），发行日期使用 `ProductionYear,PremiereDate,SortName`，其余可并列键追加 `,SortName` 防止分页重复/漏项。
+  - 改为复合排序键：所有库（含混合库）的「加入日期」统一用 `DateCreated,SortName`；剧集库（`tvshows`）额外提供「剧集更新日期」（`DateLastContentAdded,DateCreated,SortName`）；发行日期使用 `ProductionYear,PremiereDate,SortName`；其余可并列键追加 `,SortName` 防止分页重复/漏项。
   - 按契约 D017，将 `sortBy` 和 `sortOrder` 作为用户偏好按 `baseURL + userId + library.id` 持久化到 `UserDefaults`，磁盘快照恢复不再覆盖用户排序偏好（同步更新 `CONTRACTS.md` D017）。
 - **BACKLOG #2（顶部栏偶发异常）**：
   - 删除 `ImmersiveNavigationAppearanceViewController` 的上一页截图覆盖逻辑、外观 restore 竞争、每次 `updateUIViewController` 的异步刷新，以及 `topViewController` 回退（避免跨页面污染库页面 `navigationItem`）。
@@ -19,11 +19,12 @@
   - 删除 `Sources/UI/EmbyServerRootView.swift`、`Sources/UI/EmbyServerRootViewV2.swift` 及 `EmbyServerBrowseV3.swift` 中的 `V3EmbySearchView`（含 `V3SearchDefaults`、`V3SearchViewModel`），并同步更新 `Tests/PosterWallRegression/prepare.py`。
 
 ## 进展与结论
-- 2026-12-05：代码提交至 `fix/library-ui`（PR #298），在 `main` 的 `STATUS.md` 占号 `0.15.42 / Build309`。
-- 2026-12-05：GitHub Actions `Build IPA`（run `47540435188`）通过：`PosterWallRegression` 56/56、`DetailLoadingRegression` 10/10 全部通过，已产出未签名 IPA `OnePlayer-0.15.42-build309-library-ui`（commit `bc7b9c2`）。
+- 2026-12-05：Build309（`0.15.42`）出包并真机测试；顶部栏与其他项暂未发现问题，但混合库实测暴露根因：Emby 对混合库中的 `Movie`/`Video` 项 `DateLastContentAdded` 为空，把「加入日期」隐式映射为 `DateLastContentAdded,SortName` 会导致全部退化成按 `SortName` 排序，无法按真实 `DateCreated` 排序。
+- 2026-12-05：修正为所有库「加入日期」直走 `DateCreated,SortName`，仅剧集库（`tvshows`）在菜单中额外提供「剧集更新日期」（`DateLastContentAdded,DateCreated,SortName`）。
 
 ## 否决过的方案
 - 将根页面改为始终显示透明 44pt 导航栏：会增加顶部安全区 44pt 并遮挡首页轮播/自定义顶部栏按钮，破坏首页（Build293）与 Dock（Build294）已验收布局。
+- 将混合库的「加入日期」隐式改为 `DateLastContentAdded,SortName`：真机实测 Emby 混合库中的 `Movie`/`Video` 没有 `DateLastMediaAdded`，全部并列空值导致退化为按 `SortName` 排序。
 
 ## 下一步
-- 等待用户在真机（iPhone 15 Pro Max / iOS 17.0）上验收 `OnePlayer-0.15.42-build309-library-ui`：混合/剧集库排序与升降序偏好记忆、详情页/库页面反复 push/pop 与取消侧滑返回后的顶部栏表现。
+- 占新 Build 号并重出 IPA，请用户真机对比同一混合库的「加入日期 / 降序」排序结果。

@@ -212,6 +212,7 @@ struct V3LibraryBrowserView: View {
     private var sortMenu: some View {
         Menu {
             sortButton("加入日期", key: "DateCreated")
+            if model.supportsContentAddedSort { sortButton("剧集更新日期", key: "DateLastContentAdded") }
             sortButton("标题", key: "SortName")
             sortButton("发行日期", key: "PremiereDate")
             sortButton("播放日期", key: "DatePlayed")
@@ -409,15 +410,16 @@ private final class V3LibraryBrowserViewModel: ObservableObject {
         }
     }
 
-    private var usesContentAddedSort: Bool {
-        guard let type = library.collectionType?.lowercased(), !type.isEmpty else { return true }
-        return type == "tvshows" || type == "mixed"
+    var supportsContentAddedSort: Bool {
+        library.collectionType?.caseInsensitiveCompare("tvshows") == .orderedSame
     }
 
     private func resolvedSortBy(for key: String, tab: V3LibraryTab) -> String {
         switch key {
         case "DateCreated":
-            return usesContentAddedSort && (tab == .items || tab == .favorites) ? "DateLastContentAdded,SortName" : "DateCreated,SortName"
+            return "DateCreated,SortName"
+        case "DateLastContentAdded":
+            return supportsContentAddedSort && (tab == .items || tab == .favorites) ? "DateLastContentAdded,DateCreated,SortName" : "DateCreated,SortName"
         case "SortName":
             return "SortName"
         case "PremiereDate":

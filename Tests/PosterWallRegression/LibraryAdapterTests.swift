@@ -72,43 +72,61 @@ final class LibraryAdapterTests: XCTestCase {
     }
 
     func testMixedAndTVLibrariesUseCompoundSortKeysOrderDefaultsAndPreferencePersistence() async {
-        for collectionType in ["tvshows", "mixed", nil] as [String?] {
+        for collectionType in ["mixed", nil] as [String?] {
             let source = client()
             let library = item("lib-\(collectionType ?? "nil")", type: "CollectionFolder", collectionType: collectionType)
             let model = V3LibraryBrowserViewModel(library: library, client: source)
+            XCTAssertFalse(model.supportsContentAddedSort)
             let initial = Task { await model.load(tab: .items) }
             guard await wait(1, source) else { return }
-            XCTAssertEqual(source.requests[0].sort, "DateLastContentAdded,SortName")
+            XCTAssertEqual(source.requests[0].sort, "DateCreated,SortName")
             XCTAssertEqual(source.requests[0].order, "Descending")
             source.requests[0].continuation.resume(returning: page([item("a")], total: 1)); await initial.value
 
-            let collections = Task { await model.load(tab: .collections) }
-            guard await wait(2, source) else { return }
-            XCTAssertEqual(source.requests[1].sort, "DateCreated,SortName")
-            source.requests[1].continuation.resume(returning: page([item("b", type: "BoxSet")], total: 1)); await collections.value
-
             let premiere = Task { await model.changeSort(to: "PremiereDate", tab: .items) }
-            guard await wait(3, source) else { return }
-            XCTAssertEqual(source.requests[2].sort, "ProductionYear,PremiereDate,SortName")
-            XCTAssertEqual(source.requests[2].order, "Descending")
-            source.requests[2].continuation.resume(returning: page([item("c")], total: 1)); await premiere.value
+            guard await wait(2, source) else { return }
+            XCTAssertEqual(source.requests[1].sort, "ProductionYear,PremiereDate,SortName")
+            XCTAssertEqual(source.requests[1].order, "Descending")
+            source.requests[1].continuation.resume(returning: page([item("c")], total: 1)); await premiere.value
 
             let ascending = Task { await model.changeSortOrder(to: .ascending, tab: .items) }
-            guard await wait(4, source) else { return }
-            XCTAssertEqual(source.requests[3].sort, "ProductionYear,PremiereDate,SortName")
-            XCTAssertEqual(source.requests[3].order, "Ascending")
-            source.requests[3].continuation.resume(returning: page([item("d")], total: 1)); await ascending.value
+            guard await wait(3, source) else { return }
+            XCTAssertEqual(source.requests[2].sort, "ProductionYear,PremiereDate,SortName")
+            XCTAssertEqual(source.requests[2].order, "Ascending")
+            source.requests[2].continuation.resume(returning: page([item("d")], total: 1)); await ascending.value
 
             // D017: a new page owner restores the persisted user sort preference even when a disk snapshot exists.
             let reopened = V3LibraryBrowserViewModel(library: library, client: source)
             XCTAssertEqual(reopened.sortBy, "PremiereDate")
             XCTAssertEqual(reopened.sortOrder, .ascending)
             let reload = Task { await reopened.load(tab: .items) }
-            guard await wait(5, source) else { return }
-            XCTAssertEqual(source.requests[4].sort, "ProductionYear,PremiereDate,SortName")
-            XCTAssertEqual(source.requests[4].order, "Ascending")
-            source.requests[4].continuation.resume(returning: page([item("e")], total: 1)); await reload.value
+            guard await wait(4, source) else { return }
+            XCTAssertEqual(source.requests[3].sort, "ProductionYear,PremiereDate,SortName")
+            XCTAssertEqual(source.requests[3].order, "Ascending")
+            source.requests[3].continuation.resume(returning: page([item("e")], total: 1)); await reload.value
         }
+
+        // TV Shows libraries default to DateCreated,SortName and expose explicit DateLastContentAdded for series tabs.
+        let tvSource = client()
+        let tvLibrary = item("lib-tv", type: "CollectionFolder", collectionType: "tvshows")
+        let tvModel = V3LibraryBrowserViewModel(library: tvLibrary, client: tvSource)
+        XCTAssertTrue(tvModel.supportsContentAddedSort)
+        let tvInitial = Task { await tvModel.load(tab: .items) }
+        guard await wait(1, tvSource) else { return }
+        XCTAssertEqual(tvSource.requests[0].sort, "DateCreated,SortName")
+        XCTAssertEqual(tvSource.requests[0].order, "Descending")
+        tvSource.requests[0].continuation.resume(returning: page([item("s1", type: "Series")], total: 1)); await tvInitial.value
+
+        let episodeAdded = Task { await tvModel.changeSort(to: "DateLastContentAdded", tab: .items) }
+        guard await wait(2, tvSource) else { return }
+        XCTAssertEqual(tvSource.requests[1].sort, "DateLastContentAdded,DateCreated,SortName")
+        XCTAssertEqual(tvSource.requests[1].order, "Descending")
+        tvSource.requests[1].continuation.resume(returning: page([item("s2", type: "Series")], total: 1)); await episodeAdded.value
+
+        let tvCollections = Task { await tvModel.load(tab: .collections) }
+        guard await wait(3, tvSource) else { return }
+        XCTAssertEqual(tvSource.requests[2].sort, "DateCreated,SortName")
+        tvSource.requests[2].continuation.resume(returning: page([item("b", type: "BoxSet")], total: 1)); await tvCollections.value
     }
 
     func testImmersiveNavigationAppearanceConfiguresDestinationOnceWithoutSnapshotOrRestoreRace() {
