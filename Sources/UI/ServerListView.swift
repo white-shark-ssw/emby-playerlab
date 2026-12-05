@@ -12,32 +12,34 @@ struct ServerListView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .center) {
+                    Text("服务器")
+                        .font(.system(size: 28, weight: .bold))
                     Spacer()
                     Button { showingAddServer = true } label: {
                         Image(systemName: "plus")
-                            .font(.system(size: 24, weight: .light))
+                            .font(.system(size: 17, weight: .semibold))
+                            .frame(width: 34, height: 34)
+                            .background(Color(uiColor: .secondarySystemBackground))
+                            .clipShape(Circle())
                     }
                 }
-                .frame(height: 40)
+                .padding(.top, 6)
 
-                Text("服务器")
-                    .font(.largeTitle.weight(.bold))
-
-                HStack(spacing: 9) {
+                HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 17))
+                        .font(.system(size: 15))
                         .foregroundColor(.secondary)
                     TextField("搜索服务器", text: $searchText)
-                        .font(.body)
+                        .font(.subheadline)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }
-                .padding(.horizontal, 13)
-                .frame(height: 44)
+                .padding(.horizontal, 12)
+                .frame(height: 36)
                 .background(Color(uiColor: .secondarySystemBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                 if filteredSessions.isEmpty {
                     emptyState
@@ -81,6 +83,7 @@ struct ServerListView: View {
                 editingSession: stored,
                 initialRoutes: sessionStore.routes(for: stored),
                 initialICloudSync: sessionStore.iCloudSyncEnabled(for: stored),
+                initialDisplayName: sessionStore.displayName(for: stored),
                 initialPassword: sessionStore.password(for: stored)
             )
             .environmentObject(sessionStore)
@@ -115,10 +118,10 @@ struct ServerListView: View {
                 ZStack {
                     Circle().fill(Color.green.opacity(0.8))
                     Image(systemName: "play.fill")
-                        .font(.system(size: 17, weight: .bold))
+                        .font(.system(size: 14, weight: .bold))
                         .foregroundColor(.white)
                 }
-                .frame(width: 40, height: 40)
+                .frame(width: 32, height: 32)
                 Spacer()
                 Text(stored.serverVersion)
                     .font(.caption2)
@@ -146,10 +149,10 @@ struct ServerListView: View {
             .font(.subheadline)
             .foregroundColor(.secondary)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 132, alignment: .leading)
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 108, alignment: .leading)
         .background(Color.green.opacity(colorScheme == .dark ? 0.28 : 0.16))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 
@@ -159,6 +162,7 @@ struct ServerEditorView: View {
     let editingSession: EmbySession?
     let initialPassword: String?
     let allowsCancel: Bool
+    @State private var displayName: String
     @State private var server: String
     @State private var username: String
     @State private var password: String
@@ -168,11 +172,12 @@ struct ServerEditorView: View {
     @State private var routeProbes: [EmbyRouteProbe] = []
     @State private var isProbing = false
 
-    init(editingSession: EmbySession? = nil, initialRoutes: [URL] = [], initialICloudSync: Bool = true, initialPassword: String? = nil, allowsCancel: Bool = true) {
+    init(editingSession: EmbySession? = nil, initialRoutes: [URL] = [], initialICloudSync: Bool = true, initialDisplayName: String? = nil, initialPassword: String? = nil, allowsCancel: Bool = true) {
         self.editingSession = editingSession
         self.initialPassword = initialPassword
         self.allowsCancel = allowsCancel
         let routes = initialRoutes.isEmpty ? editingSession.map { [$0.serverURL] } ?? [] : initialRoutes
+        _displayName = State(initialValue: initialDisplayName ?? "")
         _server = State(initialValue: routes.first?.absoluteString ?? "")
         _username = State(initialValue: editingSession?.user.name ?? "")
         _password = State(initialValue: initialPassword ?? "")
@@ -222,6 +227,11 @@ struct ServerEditorView: View {
     private var serverInformationCard: some View {
         VStack(spacing: 0) {
             sectionHeader("服务器")
+            editorInputRow(systemImage: "tag", title: "名称") {
+                TextField("选填，留空则使用服务器自身名称", text: $displayName)
+                    .autocorrectionDisabled()
+            }
+            Divider().padding(.leading, 54)
             editorInputRow(systemImage: "globe", title: "服务器地址") {
                 TextField("https://example.com", text: $server)
                     .keyboardType(.URL)
@@ -231,7 +241,7 @@ struct ServerEditorView: View {
             Divider().padding(.leading, 54)
             editorInputRow(systemImage: "person", title: "用户名") {
                 if editingSession == nil {
-                    TextField("用户名", text: $username)
+                    TextField("Emby 用户名", text: $username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 } else {
@@ -243,8 +253,8 @@ struct ServerEditorView: View {
             editorInputRow(systemImage: "lock", title: "密码") {
                 HStack(spacing: 10) {
                     Group {
-                        if showsPassword { TextField("密码", text: $password) }
-                        else { SecureField("密码", text: $password) }
+                        if showsPassword { TextField(passwordPlaceholder, text: $password) }
+                        else { SecureField(passwordPlaceholder, text: $password) }
                     }
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -476,15 +486,22 @@ struct ServerEditorView: View {
         isProbing = false
     }
 
+    private var passwordPlaceholder: String { editingSession == nil ? "Emby 密码" : "不修改请留空" }
+
+    private var trimmedDisplayName: String? {
+        let value = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
     private func submit() async {
         if let editingSession {
             let passwordUpdate: String?
             if let initialPassword { passwordUpdate = password == initialPassword ? nil : password }
             else { passwordUpdate = password.isEmpty ? nil : password }
-            if await sessionStore.updateServer(editingSession, serverTexts: allRouteTexts, password: passwordUpdate, iCloudSync: iCloudSync) != nil {
+            if await sessionStore.updateServer(editingSession, serverTexts: allRouteTexts, password: passwordUpdate, iCloudSync: iCloudSync, displayName: trimmedDisplayName) != nil {
                 presentationMode.wrappedValue.dismiss()
             }
-        } else if await sessionStore.addServer(serverText: server, username: username, password: password, additionalServerTexts: additionalRoutes, iCloudSync: iCloudSync) != nil {
+        } else if await sessionStore.addServer(serverText: server, username: username, password: password, additionalServerTexts: additionalRoutes, iCloudSync: iCloudSync, displayName: trimmedDisplayName) != nil {
             presentationMode.wrappedValue.dismiss()
         }
     }

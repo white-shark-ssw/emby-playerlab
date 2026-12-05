@@ -6,6 +6,8 @@ struct EmbyServerConfiguration: Codable, Equatable {
     var serverURLs: [URL]
     var iCloudSyncEnabled: Bool
     var updatedAt: Date
+    /// User-chosen name; nil means the Emby server's own name.
+    var displayName: String? = nil
 }
 
 struct EmbyRouteProbe: Identifiable, Equatable {
@@ -71,7 +73,7 @@ final class SessionStore: ObservableObject {
     }
 
     @discardableResult
-    func addServer(serverText: String, username: String, password: String, activate: Bool = false, additionalServerTexts: [String] = [], iCloudSync: Bool = false) async -> EmbySession? {
+    func addServer(serverText: String, username: String, password: String, activate: Bool = false, additionalServerTexts: [String] = [], iCloudSync: Bool = false, displayName: String? = nil) async -> EmbySession? {
         errorMessage = nil
         isWorking = true
         defer { isWorking = false }
@@ -94,7 +96,7 @@ final class SessionStore: ObservableObject {
             let stored = EmbySession(
                 serverURL: baseURL,
                 serverId: serverId,
-                serverName: best.serverName ?? "Emby",
+                serverName: displayName ?? best.serverName ?? "Emby",
                 serverVersion: best.serverVersion ?? "未知",
                 user: auth.user,
                 tokenAccount: tokenAccount
@@ -103,7 +105,7 @@ final class SessionStore: ObservableObject {
             if let index = sessions.firstIndex(where: { $0.id == stored.id }) { sessions[index] = stored }
             else { sessions.append(stored) }
             sessions.sort { $0.serverName.localizedCaseInsensitiveCompare($1.serverName) == .orderedAscending }
-            configurations[stored.id] = EmbyServerConfiguration(sessionID: stored.id, serverURLs: routes, iCloudSyncEnabled: iCloudSync, updatedAt: Date())
+            configurations[stored.id] = EmbyServerConfiguration(sessionID: stored.id, serverURLs: routes, iCloudSyncEnabled: iCloudSync, updatedAt: Date(), displayName: displayName)
             if activate || session == nil {
                 session = stored
                 lastActiveSessionID = stored.id
@@ -119,7 +121,7 @@ final class SessionStore: ObservableObject {
     }
 
     @discardableResult
-    func updateServer(_ stored: EmbySession, serverTexts: [String], password: String? = nil, iCloudSync: Bool) async -> EmbySession? {
+    func updateServer(_ stored: EmbySession, serverTexts: [String], password: String? = nil, iCloudSync: Bool, displayName: String?) async -> EmbySession? {
         errorMessage = nil
         isWorking = true
         defer { isWorking = false }
@@ -144,14 +146,14 @@ final class SessionStore: ObservableObject {
             let updated = EmbySession(
                 serverURL: baseURL,
                 serverId: stored.serverId,
-                serverName: best.serverName ?? stored.serverName,
+                serverName: displayName ?? best.serverName ?? stored.serverName,
                 serverVersion: best.serverVersion ?? stored.serverVersion,
                 user: stored.user,
                 tokenAccount: stored.tokenAccount
             )
             guard let index = sessions.firstIndex(where: { $0.id == stored.id }) else { throw EmbyAPIError.missingSession }
             sessions[index] = updated
-            configurations[stored.id] = EmbyServerConfiguration(sessionID: stored.id, serverURLs: routes, iCloudSyncEnabled: iCloudSync, updatedAt: Date())
+            configurations[stored.id] = EmbyServerConfiguration(sessionID: stored.id, serverURLs: routes, iCloudSyncEnabled: iCloudSync, updatedAt: Date(), displayName: displayName)
             if session?.id == stored.id { session = updated }
             persistSessions()
             DiagnosticsLogger.shared.log("Session", "Server updated server=\(updated.serverName) routes=\(routes.count) iCloud=\(iCloudSync)")
@@ -168,6 +170,8 @@ final class SessionStore: ObservableObject {
         var seen = Set<String>()
         return saved.filter { seen.insert($0.absoluteString).inserted }
     }
+
+    func displayName(for stored: EmbySession) -> String? { configurations[stored.id]?.displayName }
 
     func iCloudSyncEnabled(for stored: EmbySession) -> Bool { configurations[stored.id]?.iCloudSyncEnabled ?? false }
 
