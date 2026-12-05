@@ -2,24 +2,6 @@
 
 本文是对 0.15.39 / Build306（`main` `9d39150`）源码的诊断，全部是“代码已读”级别：没有编译，也没有真机验证。开工时把对应条目复制到 `tasks/<slug>.md`，完成后从这里删除。
 
-## #5 横竖屏切换时画面短暂出屏
-
-- 代码位置：`Sources/UI/MPVPlayerSurface.swift` 中的 `layoutSubviews`，以及 `MPVMetalLayer`。
-- 根因（中等把握）：drawableSize 由 MoltenVK 管理，layout 时只改 layer frame。旋转时 frame 立即变化，但 swapchain 要等下一帧才重建（暂停时更慢），中间这段时间旧方向的画面被拉伸或错位。
-- 修法候选：
-  - 过渡期间设 `contentsGravity = .resizeAspect`，或在旋转时盖一层静帧遮罩。
-  - 契约 D006 规定不接管 drawable，所以不在 layout 里强行写 drawableSize。
-- 必须真机验证。
-
-## #6 PiP 不丝滑：回来黑屏，PiP 中快进卡住但有声音
-
-- 代码位置：`PlayerPiPSamplePipeline.swift`、`PlayerPiPSessionCoordinator.swift`，以及 `MPVPlayerEngine.suspendInlineRendererForPictureInPicture`。
-- 根因（架构问题）：进 PiP 时 MPV 设 `vid=no`，只保留音频；PiP 画面由另一条独立的 libavformat 解码管线生成。两个解码器、两个时钟。
-  - 回到 App 时，MPV 要重建视频解码器并等关键帧，所以黑屏。
-  - PiP 中 seek 时，两条管线各自 seek；PiP 管线读数据被阻塞时画面停住，而 MPV 的音频照常播放。
-- 方向：只用一个解码器。MPV 输出的帧（libmpv render API → IOSurface 支持的 CVPixelBuffer）始终送进同一个 AVSampleBufferDisplayLayer，内联播放和 PiP 共用这一层。属于大重构，会修改契约 D006 和 D008（已获用户授权）。
-- 必须真机验证。
-
 ## #7 媒体管理页：新增的库藏在列表底部之外，顺序也没有跟随 Emby
 
 - 现象（用户反馈，基于 Build311）：在 Emby 新增一个库后，从首页左上角进入“媒体管理”，新库排在列表最后，而且要把列表拉过边界才能看到；它的位置也没有按 Emby 里设置的库顺序排列。

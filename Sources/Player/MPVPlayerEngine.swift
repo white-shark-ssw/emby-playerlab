@@ -58,6 +58,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
     private var keyframeIndex: OnePlayerKeyframeIndex?
     private static let keyframeIndexRetryDelays: [TimeInterval] = [1, 2, 4, 8, 16]
     private static let keyframeLookupBudgetMs: Double = 20
+    private static let pictureInPictureKeyframeLookupBudgetMs: Double = 150
     /// 智能模式下关键帧落点允许的偏差；在此范围内不再精确校准。
     private static let smartSeekTolerance: Double = 1.0
     private let sharedTransportSession: TransportDataSession?
@@ -77,6 +78,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
     private var pictureInPictureResumeTimeout: DispatchWorkItem?
     private var pictureInPictureResumePoll: DispatchWorkItem?
     private var pictureInPictureResumeSawPlaybackRestart = false
+    private var pictureInPictureResumeAwaitingResyncSeek = false
 
     private struct Configuration {
         let url: URL
@@ -271,6 +273,14 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
                     return
                 }
                 DiagnosticsLogger.shared.log("MPVPiP", "video restore configured restoreVID=\(restoreVID) observedVID=\(observedVID) currentVO=\(self.getStringProperty(handle: handle, name: "current-vo") ?? "unknown") target=\(String(format: "%.3f", targetPosition)) handoff=await-fresh-video-frame")
+                // Re-enabling vid while playing restarts the decoder behind the audio clock; MPV then drops frames and keeps an A/V offset (Build308 log). An exact seek to the audio position restarts both streams together.
+                var audioPosition = Double.nan
+                if self.pictureInPictureResumePlaybackAdvancing, self.getProperty(handle: handle, name: "time-pos", format: MPV_FORMAT_DOUBLE, value: &audioPosition) >= 0, audioPosition.isFinite {
+                    self.pictureInPictureResumeTargetPosition = max(0, audioPosition)
+                    self.pictureInPictureResumeAwaitingResyncSeek = true
+                    DiagnosticsLogger.shared.log("MPVPiP", "video restore resync seek target=\(String(format: "%.3f", audioPosition)) mode=absolute+exact handoff=await-playback-restart")
+                    self.command(handle, ["seek", String(format: "%.6f", audioPosition), "absolute+exact"])
+                }
                 self.beginPictureInPictureRendererResumePolling(handle: handle)
             }
         }
@@ -310,6 +320,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         pictureInPictureResumePoll?.cancel()
         pictureInPictureResumePoll = nil
         pictureInPictureResumeSawPlaybackRestart = false
+        pictureInPictureResumeAwaitingResyncSeek = false
         pictureInPictureResumeCompletion = nil
         pictureInPictureResumeTargetPosition = nil
         pictureInPictureResumeStartedAt = nil
@@ -332,6 +343,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         pictureInPictureResumePoll?.cancel()
         pictureInPictureResumePoll = nil
         pictureInPictureResumeSawPlaybackRestart = false
+        pictureInPictureResumeAwaitingResyncSeek = false
         pictureInPictureResumeCompletion = nil
         let target = pictureInPictureResumeTargetPosition
         pictureInPictureResumeTargetPosition = nil
@@ -364,7 +376,8 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         let videoPTSAdvanced = hasVideoPTS && (baselineVideoPTS == nil || abs(videoPTS - (baselineVideoPTS ?? videoPTS)) >= 0.020)
         let playingFrameSignal = pictureInPictureResumePlaybackAdvancing && videoPTSAdvanced
         let freshSignal = pictureInPictureResumeSawPlaybackRestart || pausedFrameSignal || playingFrameSignal
-        let ready = freshSignal && videoEnabled && currentVO.contains("gpu-next") && viewport != nil && positionMatched
+        let resyncSatisfied = !pictureInPictureResumeAwaitingResyncSeek || pictureInPictureResumeSawPlaybackRestart
+        let ready = freshSignal && resyncSatisfied && videoEnabled && currentVO.contains("gpu-next") && viewport != nil && positionMatched
         DiagnosticsLogger.shared.log("MPVPiP", "fresh-frame probe reason=\(reason) restartSeen=\(pictureInPictureResumeSawPlaybackRestart) pausedFrameSignal=\(pausedFrameSignal) playingFrameSignal=\(playingFrameSignal) videoPTSAdvanced=\(videoPTSAdvanced) baselineVideoPTS=\(baselineVideoPTS.map { String(format: "%.3f", $0) } ?? "none") videoEnabled=\(videoEnabled) currentVID=\(currentVID) currentVO=\(currentVO) viewportReady=\(viewport != nil) source=\(hasVideoPTS ? "video-pts" : "time-pos") actual=\(String(format: "%.3f", actualPosition)) target=\(target.map { String(format: "%.3f", $0) } ?? "unknown") expected=\(expected.map { String(format: "%.3f", $0) } ?? "unknown") delta=\(delta.map { String(format: "%.3f", $0) } ?? "unknown") advancing=\(pictureInPictureResumePlaybackAdvancing) ready=\(ready)")
         if ready { finishPictureInPictureRendererResume(success: true, actualPosition: actualPosition, reason: "fresh-video-frame"); return true }
         return false
@@ -611,6 +624,8 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         // 拖动进度条（.absolute）和 PiP 中的 seek 保持原有关键帧路径（PiP 的 seek 由 PiP 任务单独处理）；其余双击按用户选择的精度模式走。
         let precision: SeekPrecisionMode = direction == .absolute || pictureInPictureVideoTrackSuspended ? .fast : SeekPrecisionMode.current
         let mode = precision == .exact ? "absolute+exact" : "absolute+keyframes"
+        // In PiP a missed keyframe lookup costs a whole-GOP preroll in the PiP layer (Build317 log: picture stuck while audio moved), which is far slower than waiting for the lookup.
+        let keyframeLookupBudgetMs = pictureInPictureVideoTrackSuspended ? Self.pictureInPictureKeyframeLookupBudgetMs : Self.keyframeLookupBudgetMs
         seekGeneration &+= 1
         let seekID = seekGeneration
         let requestedAt = CACurrentMediaTime()
@@ -646,7 +661,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
                 } else { keyframeAction = "session-gap-nearest-previous-no-change" }
             } else if let index = self.claimKeyframeLookupIndex() {
                 let preflightStartedAt = CACurrentMediaTime()
-                let race = await self.runKeyframeLookup(index: index, target: target)
+                let race = await self.runKeyframeLookup(index: index, target: target, budgetMs: keyframeLookupBudgetMs)
                 keyframeLookupMs = (CACurrentMediaTime() - preflightStartedAt) * 1000
                 switch race {
                 case .timeout: keyframeAction = "fallback-time-budget"
@@ -685,6 +700,11 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
                         finalKeyframeAction = "dispatch-recheck-nearest-next"
                     } else { finalKeyframeAction = "dispatch-recheck-nearest-previous-no-change" }
                 }
+                // In PiP MPV runs with vid=no, so a keyframes seek lands exactly on the audio target instead of the previous video keyframe; the PiP layer then has to decode a whole GOP before the target frame (Build315 log). Snap to the previous keyframe so both land on it.
+                if self.pictureInPictureVideoTrackSuspended, finalKeyframeAction.hasSuffix("previous-no-change"), let previous = finalPreviousKeyframe {
+                    finalDispatchTarget = previous
+                    finalKeyframeAction += "+pip-snap-previous"
+                }
                 pending.dispatchTarget = finalDispatchTarget
                 pending.keyframeLookupMs = keyframeLookupMs
                 pending.keyframeAction = finalKeyframeAction
@@ -698,7 +718,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
                 let previousText = finalPreviousKeyframe.map { String(format: "%.3f", $0) } ?? "none"
                 let nextText = finalNextKeyframe.map { String(format: "%.3f", $0) } ?? "none"
                 let nearestText = finalNearestKeyframe.map { String(format: "%.3f", $0) } ?? "none"
-                DiagnosticsLogger.shared.log("MPVFastSeek", "id=\(seekID) phase=preflight requestedTarget=\(String(format: "%.3f", target)) dispatchTarget=\(String(format: "%.6f", finalDispatchTarget)) previous=\(previousText) next=\(nextText) nearest=\(nearestText) keyframeLookupMs=\(String(format: "%.1f", keyframeLookupMs)) budgetMs=\(String(format: "%.0f", Self.keyframeLookupBudgetMs)) action=\(finalKeyframeAction)")
+                DiagnosticsLogger.shared.log("MPVFastSeek", "id=\(seekID) phase=preflight requestedTarget=\(String(format: "%.3f", target)) dispatchTarget=\(String(format: "%.6f", finalDispatchTarget)) previous=\(previousText) next=\(nextText) nearest=\(nearestText) keyframeLookupMs=\(String(format: "%.1f", keyframeLookupMs)) budgetMs=\(String(format: "%.0f", keyframeLookupBudgetMs)) action=\(finalKeyframeAction)")
                 DiagnosticsLogger.shared.log("MPVSeekFence", "id=\(seekID) phase=native-dispatch owner=awaiting-mpv-event-seek")
                 DiagnosticsLogger.shared.log("MPVSeek", "id=\(seekID) target=\(String(format: "%.3f", target)) dispatchTarget=\(String(format: "%.6f", finalDispatchTarget)) phase=native-dispatch prioritizeMs=\(String(format: "%.1f", (prioritizedAt - requestedAt) * 1000)) dispatchMs=\(String(format: "%.1f", (dispatchAt - requestedAt) * 1000)) keyframeLookupMs=\(String(format: "%.1f", keyframeLookupMs)) intent=\(intent) mode=\(mode) bufferHit=\(bufferHit) enginePosition=\(String(format: "%.3f", self.snapshot.position))")
                 let dispatchInfo = PlayerPiPSeekDispatchInfo(seekID: seekID, requestedTarget: target, dispatchTarget: finalDispatchTarget, previousKeyframe: finalPreviousKeyframe, nextKeyframe: finalNextKeyframe)
@@ -796,7 +816,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         return queue.sync(execute: claim)
     }
 
-    private func runKeyframeLookup(index: OnePlayerKeyframeIndex, target: Double) async -> KeyframeLookupRaceResult {
+    private func runKeyframeLookup(index: OnePlayerKeyframeIndex, target: Double, budgetMs: Double = MPVPlayerEngine.keyframeLookupBudgetMs) async -> KeyframeLookupRaceResult {
         await withCheckedContinuation { continuation in
             let gate = KeyframeLookupGate(continuation: continuation)
             Task { [weak self] in
@@ -805,7 +825,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
                 if case .ready(let neighbors) = result, let self { _ = self.sessionKeyframeMap.record(neighbors) }
                 self?.queue.async { [weak self] in self?.keyframeLookupBusy = false }
             }
-            queue.asyncAfter(deadline: .now() + Self.keyframeLookupBudgetMs / 1000) { gate.finish(.timeout) }
+            queue.asyncAfter(deadline: .now() + budgetMs / 1000) { gate.finish(.timeout) }
         }
     }
 
@@ -1118,6 +1138,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
                 }
             } else { DiagnosticsLogger.shared.log("MPVSeekLanding", "id=none actual=\(String(format: "%.3f", actualPosition)) event=playback-restart-without-pending") }
             if pictureInPictureResumeCompletion != nil {
+                if pictureInPictureResumeAwaitingResyncSeek, !pictureInPictureResumeSawPlaybackRestart { pictureInPictureResumeStartedAt = CACurrentMediaTime() }
                 pictureInPictureResumeSawPlaybackRestart = true
                 _ = evaluatePictureInPictureRendererResume(handle: handle, fallbackPosition: actualPosition, reason: "playback-restart")
             }

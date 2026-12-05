@@ -20,7 +20,8 @@ struct PlayerPiPBehaviorState: Equatable {
         func suppressesSystemPause(at now: CFTimeInterval) -> Bool {
             switch self {
             case .idle: return false
-            case .waitingForLanding(_, let until): return now < until
+            // AVKit can send setPlaying(false) when the skip completion is delivered, before MPV lands (Build312 log); treat it as part of the skip.
+            case .waitingForLanding: return true
             case .waitingForVisualCommit: return true
             case .settling(_, let until): return now < until
             }
