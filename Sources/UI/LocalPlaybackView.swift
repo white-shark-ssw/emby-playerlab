@@ -183,6 +183,7 @@ struct LocalPlaybackView: View {
         .padding()
         .navigationTitle("本地播放")
         .navigationBarTitleDisplayMode(.inline)
+        .systemNavigationBarVisible(true)
         .sheet(isPresented: $model.isPresentingPicker) {
             LocalVideoDocumentPicker { url in
                 model.isPresentingPicker = false
@@ -236,7 +237,7 @@ private struct LocalVideoDocumentPicker: UIViewControllerRepresentable {
 
 struct LocalPlaybackView: View {
     var body: some View {
-        List { Text("当前构建未包含 MDK 本地播放能力。") }.navigationTitle("本地播放")
+        List { Text("当前构建未包含 MDK 本地播放能力。") }.navigationTitle("本地播放").systemNavigationBarVisible(true)
     }
 }
 

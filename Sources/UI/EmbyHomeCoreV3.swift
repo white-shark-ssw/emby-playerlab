@@ -124,7 +124,7 @@ struct V3EmbyHomeView: View {
                 }
             }
             .serverDockPage()
-            .navigationBarHidden(true)
+            .systemNavigationBarVisible(false)
         }
         .navigationViewStyle(StackNavigationViewStyle())
     }

@@ -2,31 +2,6 @@
 
 本文是对 0.15.39 / Build306（`main` `9d39150`）源码的诊断，全部是“代码已读”级别：没有编译，也没有真机验证。开工时把对应条目复制到 `tasks/<slug>.md`，完成后从这里删除。
 
-## #1 混合库排序不对
-
-- 代码位置：`Sources/UI/EmbyServerBrowseV3.swift` 中的 `fetchPage` / `changeSort`，以及 `Sources/Networking/EmbyLibraryHubAPI.swift` 中的 `libraryHubItemsPage`。
-- 根因：
-  - 从不传 `sortOrder`，所有排序都固定为 `Descending`，所以标题排序是 Z→A，菜单里也没有升序/降序切换。
-  - 只有一个排序键。STRM 批量入库时，`DateCreated` 大量相同，服务器返回顺序不稳定，分页会重复或漏项。
-  - 剧集按 Series 自身的 `DateCreated` 排序，有新集更新的剧不会上浮。
-- 修法：
-  - 改为复合排序键：`DateCreated,SortName`；剧集和混合库考虑 `DateLastContentAdded,SortName`；发行日期用 `ProductionYear,PremiereDate,SortName`。
-  - 增加升序/降序状态，并按排序键给默认方向。
-  - 契约 D017 规定 `sortBy` 是用户偏好，排序方向也一并按偏好处理。
-- 可以用模拟器验证。
-
-## #2 详情页 / 库页面顶部栏偶发异常
-
-- 代码位置：`Sources/UI/ImmersiveUIComponents.swift` 中的 `ImmersiveNavigationAppearanceViewController`。
-- 根因：
-  - 根页面用 `.navigationBarHidden(true)`，详情页用 `.navigationBarHidden(false)`，两者作用在同一个 UINavigationController 上，push/pop 动画过程中（尤其是取消的侧滑返回）会来回翻转。
-  - 桥接 VC 在 appear 时和每次 `updateUIViewController` 时，都会异步修改宿主的 `navigationItem` 外观；还会给上一页截图并盖在上一页上，只在 `viewDidDisappear` 或 dismantle 时移除。SwiftUI background 子 VC 的生命周期回调并不可靠，回调没配对时，旧截图就残留在库页面上。
-- 修法：
-  - 删除截图方案。
-  - 外观在创建时一次性静态声明，不再做 restore 竞争。
-  - 统一导航栏的显示/隐藏策略，侧滑返回仍归系统所有（契约 D007）。
-- 基本可以用模拟器复现。
-
 ## #5 横竖屏切换时画面短暂出屏
 
 - 代码位置：`Sources/UI/MPVPlayerSurface.swift` 中的 `layoutSubviews`，以及 `MPVMetalLayer`。
@@ -69,7 +44,6 @@
 
 ## 仓库清理
 
-- 删除没有被引用的旧视图：`Sources/UI/EmbyServerRootView.swift`、`EmbyServerRootViewV2.swift`，以及 `EmbyServerBrowseV3.swift` 中的 `V3EmbySearchView`。
 - README 改为只写现状，历史版本记录移到 `docs/changelog/`。
 - `project.mdklab.yml`、`project.kslab.yml` 的版本号仍是旧值，实验版本出包前要对齐。
 - 约 500 个历史 `ci/buildNNN` 远端分支可以清理（只删 CI 控制分支，产品分支保留）。
