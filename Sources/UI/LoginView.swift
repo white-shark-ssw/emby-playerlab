@@ -50,6 +50,7 @@ struct LoginView: View {
                         .font(.footnote)
                 }
             }
+            .onePlayerFormBackdrop()
             .navigationTitle("Emby 播放实验室")
             .navigationViewStyle(StackNavigationViewStyle())
         }
