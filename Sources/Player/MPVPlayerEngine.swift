@@ -42,6 +42,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
     private var isStopping = false
     private var lastPositionEmission: TimeInterval = 0
     private var playbackRateGeneration: UInt64 = 0
+    private var frameHealthChain: UInt64 = 0
     private var seekGeneration: UInt64 = 0
     private var latestNativeSeekDispatchID: UInt64?
     private var activeSeekEventOwnerID: UInt64?
@@ -1156,6 +1157,8 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             if !externalSubtitles.isEmpty { DiagnosticsLogger.shared.log("MPVSubtitle", "external added count=\(externalSubtitles.count) titles=\(externalSubtitles.map(\.title).joined(separator: "|"))") }
             setProperty(handle: handle, name: MPVAdjustableProperty.subtitleScale.rawValue, value: MPVAdjustableProperty.subtitleScale.format(subtitleStyle.scale))
             setProperty(handle: handle, name: MPVAdjustableProperty.subtitlePosition.rawValue, value: MPVAdjustableProperty.subtitlePosition.format(subtitleStyle.mpvPosition))
+            frameHealthChain &+= 1
+            scheduleFrameHealthSample(handle: handle, chain: frameHealthChain, previous: nil)
             if let session = sharedTransportSession, let bridge = streamBridge { startKeyframeIndexSupport(session: session, contentLength: bridge.contentLength) }
             emitOnMain()
         case MPV_EVENT_VIDEO_RECONFIG:
@@ -1489,6 +1492,46 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         let hwdec = getStringProperty(handle: handle, name: "hwdec-current") ?? "nil"
         let params = getStringProperty(handle: handle, name: "video-out-params") ?? getStringProperty(handle: handle, name: "video-params") ?? "nil"
         DiagnosticsLogger.shared.log("MPVVideoState", "reason=\(reason) size=\(width)x\(height) display=\(dwidth)x\(dheight) rotate=\(rotate) aspect=\(aspect) hwdec=\(hwdec) params=\(params)")
+    }
+
+    private struct FrameHealthSample {
+        let at: TimeInterval
+        let position: Double
+        let voDrops: Int64
+        let decoderDrops: Int64
+    }
+
+    // 诊断（4K 掉帧排查）：每 5 秒记录真实推进速率、丢帧和每帧渲染耗时，首个样本附带解码后的视频参数。只写日志，不改播放行为。
+    private func scheduleFrameHealthSample(handle: OpaquePointer, chain: UInt64, previous: FrameHealthSample?) {
+        queue.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self, self.frameHealthChain == chain, let current = self.mpv, current == handle, !self.isStopping else { return }
+            var position = Double(0)
+            _ = self.getProperty(handle: handle, name: "time-pos", format: MPV_FORMAT_DOUBLE, value: &position)
+            let sample = FrameHealthSample(at: CACurrentMediaTime(), position: position, voDrops: self.integerProperty(handle: handle, name: "frame-drop-count"), decoderDrops: self.integerProperty(handle: handle, name: "decoder-frame-drop-count"))
+            let value = { (name: String) in self.getStringProperty(handle: handle, name: name) ?? "nil" }
+            if previous == nil {
+                DiagnosticsLogger.shared.log("MPVVideoParams", "hwdec=\(value("hwdec-current")) containerFPS=\(value("container-fps")) estimatedFPS=\(value("estimated-vf-fps")) dec=\(value("video-dec-params")) out=\(value("video-out-params"))")
+            }
+            if let previous, value("pause") == "no", value("seeking") == "no" {
+                let wall = max(0.001, sample.at - previous.at)
+                DiagnosticsLogger.shared.log("MPVFrameHealth", "speed=\(value("speed")) advance=\(String(format: "%.2f", (sample.position - previous.position) / wall)) wall=\(String(format: "%.1f", wall))s voDrops=\(sample.voDrops - previous.voDrops) decoderDrops=\(sample.decoderDrops - previous.decoderDrops) delayed=\(value("vo-delayed-frame-count")) avsync=\(value("avsync")) estimatedFPS=\(value("estimated-vf-fps")) displayFPS=\(value("display-fps")) render=\(self.renderPassSummary(handle: handle))")
+            }
+            self.scheduleFrameHealthSample(handle: handle, chain: chain, previous: sample)
+        }
+    }
+
+    /// gpu-next 每帧着色器耗时（vo-passes，纳秒）：总平均 / 峰值，以及最重的三个 pass。
+    private func renderPassSummary(handle: OpaquePointer) -> String {
+        guard let json = getStringProperty(handle: handle, name: "vo-passes"), let data = json.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let fresh = root["fresh"] as? [[String: Any]], !fresh.isEmpty else { return "nil" }
+        let number = { (pass: [String: Any], key: String) in (pass[key] as? NSNumber)?.doubleValue ?? 0 }
+        let avgMs = fresh.reduce(0) { $0 + number($1, "avg") } / 1_000_000
+        let peakMs = fresh.reduce(0) { $0 + number($1, "peak") } / 1_000_000
+        let heaviest = fresh.sorted { number($0, "avg") > number($1, "avg") }.prefix(3).map { pass in
+            "\((pass["desc"] as? String) ?? "?"):\(String(format: "%.2f", number(pass, "avg") / 1_000_000))"
+        }
+        return String(format: "passes=%d avgMs=%.2f peakMs=%.2f", fresh.count, avgMs, peakMs) + " top=[\(heaviest.joined(separator: "|"))]"
     }
 
     private func schedulePlaybackRateHealth(handle: OpaquePointer, generation: UInt64, requested: Double, plannedSourceFPS: Double?, startedAt: TimeInterval, startPosition: Double, startVODrops: Int64, startDecoderDrops: Int64, delay: TimeInterval) {
