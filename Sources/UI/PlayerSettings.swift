@@ -33,8 +33,8 @@ enum SeekPrecisionMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .fast: return "快速（关键帧）"
-        case .smart: return "智能（停手后校准）"
+        case .fast: return "快速"
+        case .smart: return "智能"
         case .exact: return "精确"
         }
     }

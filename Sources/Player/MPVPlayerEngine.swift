@@ -59,7 +59,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
     private static let keyframeIndexRetryDelays: [TimeInterval] = [1, 2, 4, 8, 16]
     private static let keyframeLookupBudgetMs: Double = 20
     /// 智能模式下关键帧落点允许的偏差；在此范围内不再精确校准。
-    private static let smartSeekTolerance: Double = 0.35
+    private static let smartSeekTolerance: Double = 0.5
     private let sharedTransportSession: TransportDataSession?
     private var streamBridge: MPVUnifiedStreamBridge?
     private var streamPrepareTask: Task<Void, Never>?
@@ -708,18 +708,42 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         }
     }
 
-    /// 智能 / 精确模式：不等待关键帧探测和传输层优先级，立即把 seek 交给 MPV。
+    /// 智能 / 精确模式：不等待传输层优先级，立即把 seek 交给 MPV。
     /// 传输层优先级照常发出但不等待；MPV 的真实读取仍是字节需求的唯一依据。
     private func dispatchImmediateSeek(seekID: UInt64, target: Double, duration: Double, precision: SeekPrecisionMode, requestedAt: CFTimeInterval) {
         if let session = sharedTransportSession { Task { await session.prioritizeSeek(position: target, duration: duration) } }
+        guard precision == .smart else {
+            sendImmediateSeek(seekID: seekID, target: target, precision: precision, requestedAt: requestedAt, neighbors: nil, keyframeLookupMs: 0)
+            return
+        }
+        // 智能模式要跳到离目标最近的关键帧，校准时的跳动才会小；关键帧表里没有时，用与快速模式相同的 20ms 限时探测补一次。
+        // claimKeyframeLookupIndex 内部会 queue.sync，不能放在主线程上调用。
+        Task { [weak self] in
+            guard let self else { return }
+            if let neighbors = self.sessionKeyframeMap.neighbors(around: target) {
+                self.sendImmediateSeek(seekID: seekID, target: target, precision: precision, requestedAt: requestedAt, neighbors: neighbors, keyframeLookupMs: 0)
+            } else if let index = self.claimKeyframeLookupIndex() {
+                let startedAt = CACurrentMediaTime()
+                let race = await self.runKeyframeLookup(index: index, target: target)
+                var probed: OnePlayerKeyframeNeighbors?
+                if case .probe(.ready(let neighbors)) = race { probed = neighbors }
+                self.sendImmediateSeek(seekID: seekID, target: target, precision: precision, requestedAt: requestedAt, neighbors: probed ?? self.sessionKeyframeMap.neighbors(around: target), keyframeLookupMs: (CACurrentMediaTime() - startedAt) * 1000)
+            } else {
+                self.sendImmediateSeek(seekID: seekID, target: target, precision: precision, requestedAt: requestedAt, neighbors: nil, keyframeLookupMs: 0)
+            }
+        }
+    }
+
+    private func sendImmediateSeek(seekID: UInt64, target: Double, precision: SeekPrecisionMode, requestedAt: CFTimeInterval, neighbors: OnePlayerKeyframeNeighbors?, keyframeLookupMs: Double) {
         var dispatchTarget = target
-        var action = precision == .exact ? "exact-direct" : "smart-keyframe-refine-pending"
-        let neighbors = precision == .smart ? sessionKeyframeMap.neighbors(around: target) : nil
         var refineTarget: Double? = precision == .smart ? target : nil
-        if let nearest = neighbors?.nearest, abs(nearest - target) <= Self.smartSeekTolerance {
+        var action = precision == .exact ? "exact-direct" : "smart-no-keyframe-info-refine-at-landing"
+        if precision == .smart, let nearest = neighbors?.nearest {
             dispatchTarget = nearest
-            refineTarget = nil
-            action = "smart-nearest-keyframe-within-tolerance"
+            if abs(nearest - target) <= Self.smartSeekTolerance {
+                refineTarget = nil
+                action = "smart-nearest-keyframe-within-tolerance"
+            } else { action = "smart-nearest-keyframe-refine" }
         }
         queue.async { [weak self] in
             guard let self, let handle = self.mpv else { return }
@@ -729,6 +753,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             }
             pending.dispatchTarget = dispatchTarget
             pending.keyframeAction = action
+            pending.keyframeLookupMs = keyframeLookupMs
             pending.previousKeyframe = neighbors?.previous
             pending.nextKeyframe = neighbors?.next
             pending.nearestKeyframe = neighbors?.nearest
@@ -736,7 +761,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             self.pendingSeek = pending
             self.latestNativeSeekDispatchID = seekID
             self.activeSeekEventOwnerID = nil
-            DiagnosticsLogger.shared.log("MPVSeek", "id=\(seekID) target=\(String(format: "%.3f", target)) dispatchTarget=\(String(format: "%.6f", dispatchTarget)) phase=native-dispatch precision=\(precision.rawValue) dispatchMs=\(String(format: "%.1f", (CACurrentMediaTime() - requestedAt) * 1000)) action=\(action) mode=\(pending.mode) bufferHit=\(pending.bufferHit) enginePosition=\(String(format: "%.3f", self.snapshot.position))")
+            DiagnosticsLogger.shared.log("MPVSeek", "id=\(seekID) target=\(String(format: "%.3f", target)) dispatchTarget=\(String(format: "%.6f", dispatchTarget)) phase=native-dispatch precision=\(precision.rawValue) dispatchMs=\(String(format: "%.1f", (CACurrentMediaTime() - requestedAt) * 1000)) action=\(action) keyframeLookupMs=\(String(format: "%.1f", keyframeLookupMs)) mode=\(pending.mode) bufferHit=\(pending.bufferHit) enginePosition=\(String(format: "%.3f", self.snapshot.position))")
             let dispatchInfo = PlayerPiPSeekDispatchInfo(seekID: seekID, requestedTarget: target, dispatchTarget: dispatchTarget, previousKeyframe: neighbors?.previous, nextKeyframe: neighbors?.next)
             DispatchQueue.main.async { [weak self] in self?.pictureInPictureSeekDispatchHandler?(dispatchInfo) }
             self.command(handle, ["seek", String(format: "%.6f", dispatchTarget), pending.mode])
