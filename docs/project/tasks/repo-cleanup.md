@@ -16,10 +16,13 @@
    - 备注：`.github/workflows/build-ksplayer-lab.yml`（L152/L153/L193）仍有旧版 `0.13.3` / `69` 硬编码，本任务按最小改动原则未触碰 workflow，后续若需跑 KSPlayer 实验包前需同步更新。
 3. **`docs/history/chat-exports` 敏感信息只读排查**
    - 只读扫描全部 19 份导出（`v01.md`–`v19.md`），不删除也不修改任何文件，结果直接以清单报告给用户。
+4. **远端 `ci/` 历史分支清理（按 `docs/project/ci-branch-cleanup.md`）**
+   - B 组 29 个含未合入源码的分支已全部推送 `archive/ci/<name>` 存档标签并删除远端分支；A 组 92 个分支已直接删除。
+   - 校验结果：远端剩余 `ci/*` 分支 `0` 个，`archive/ci/*` 存档标签 `29` 个；已删除 `docs/project/ci-branch-cleanup.md` 并更新 `docs/project/BACKLOG.md`。
 
 ## 进展与结论
 
-- 已完成 `README.md` 重写、历史记录迁移、两个实验 spec 版本号对齐及 `docs/history/chat-exports` 全量只读扫描（未发现真实私有服务器地址、账号密码、Emby/GitHub Token、115 Cookie、Bark Key 或带签名 115 直链；仅存在 ChatGPT 附件签名 URL、ChatGPT GitHub Connector 内部连接路径 ID 与附件文件名引用）。
+- 已完成 `README.md` 重写、历史记录迁移、两个实验 spec 版本号对齐、`docs/history/chat-exports` 全量只读扫描（未发现真实私有服务器地址、账号密码、Emby/GitHub Token、115 Cookie、Bark Key 或带签名 115 直链；仅存在 ChatGPT 附件签名 URL、ChatGPT GitHub Connector 内部连接路径 ID 与附件文件名引用），以及 121 个历史 `ci/` 远端分支清理（29 个存档后删，92 个直删）。
 
 ## 否决过的方案
 
@@ -27,4 +30,4 @@
 
 ## 下一步
 
-- 提交 PR，等用户确认后合并并更新 `BACKLOG.md` 与 `STATUS.md`（以及按用户决定处理 `docs/history/chat-exports`）。
+- 等待用户确认后合并 PR #304，删除本任务文件并更新 `main` 上的 `STATUS.md`。

@@ -14,10 +14,7 @@
 
 ## 仓库清理
 
-- README 改为只写现状，历史版本记录移到 `docs/changelog/`。
-- `project.mdklab.yml`、`project.kslab.yml` 的版本号仍是旧值，实验版本出包前要对齐。
-- 清理 121 个历史 `ci/` 远端分支，用户已同意。清单和命令见 `docs/project/ci-branch-cleanup.md`，需要由有 GitHub 写权限的工具在本地执行。
-- `docs/history/chat-exports`（12 MB）建议移出仓库；如果仓库是公开的，先检查其中有没有敏感信息。
+- `docs/history/chat-exports`（12 MB）建议移出仓库（已完成只读敏感信息排查，未发现私有服务器/账号/Token，含 ChatGPT 附件签名链接与 Connector 路径 ID，待决定是否移出）。
 
 ## 产品方向（之后再做）
 
