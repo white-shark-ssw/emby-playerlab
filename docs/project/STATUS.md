@@ -14,7 +14,7 @@
 | 任务文件 | 分支 / PR | 负责人 / 工具 | 已占 Build | 状态 |
 |---|---|---|---|---|
 | `tasks/pip-rotation.md`（BACKLOG #6 #5） | `feat/pip-rotation` | 用户本人的 Claude | 308、312、315、317、320（0.15.48） | 开工中：Build320 修切回 App 偶发 5 秒卡住、PiP 快进偶发画面不动 |
-| BACKLOG #7 媒体管理页新库顺序 / 可见性 | `fix/media-management` | Antigravity (Gemini) | — | 待开工：从最新 main 开分支 |
+| `tasks/media-management.md`（BACKLOG #7 媒体管理页新库顺序 / 可见性） | `fix/media-management` | Antigravity (Gemini) | — | 开工中 |
 | BACKLOG #8 首页下拉刷新时大图错位 / 花屏 | `fix/home-refresh-scroll`（PR #299） | 用户本人的 Claude | 316、318、319、321 | 316 真机通过（刷新中往上滑）；318 修松手后片名与“我的媒体”错位；319 把下拉刷新转圈移出灵动岛；321 转圈改为每次排版后重新下移 |
 | `tasks/aether-multi-engine-comparison.md` | 见任务文件 | — | Build235（未出包） | 暂停中，自 2026-08 起未推进 |
 
