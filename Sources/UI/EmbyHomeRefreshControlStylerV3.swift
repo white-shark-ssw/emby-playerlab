@@ -127,11 +127,20 @@ struct V3HomeOwnedRefreshControl: UIViewRepresentable {
         var onRefresh: (@escaping () -> Void) -> Void
         private weak var scrollView: UIScrollView?
         private let refreshControl = UIRefreshControl()
+        /// 首页沉浸式布局下，系统转圈会落到灵动岛后面，刷新时还会被系统重新排版。
+        /// 这里系统控件只负责触发刷新、始终不可见；从下拉到刷新结束都只显示这一个固定在安全区下方的转圈。
+        private let indicator = UIActivityIndicatorView(style: .medium)
+        private var contentOffsetObservation: NSKeyValueObservation?
+        private var restingTopInset: CGFloat = 0
 
         init(onRefresh: @escaping (@escaping () -> Void) -> Void) {
             self.onRefresh = onRefresh
             super.init()
             refreshControl.addTarget(self, action: #selector(refreshTriggered), for: .valueChanged)
+            indicator.color = UIColor.white.withAlphaComponent(0.96)
+            indicator.hidesWhenStopped = false
+            indicator.isUserInteractionEnabled = false
+            indicator.alpha = 0
         }
 
         func attach(from probe: UIView) {
@@ -139,29 +148,63 @@ struct V3HomeOwnedRefreshControl: UIViewRepresentable {
             if self.scrollView !== scrollView {
                 if let old = self.scrollView, old.refreshControl === refreshControl { old.refreshControl = nil }
                 self.scrollView = scrollView
+                contentOffsetObservation = scrollView.observe(\.contentOffset, options: [.new]) { [weak self] scrollView, _ in self?.updatePullProgress(scrollView) }
             }
             if scrollView.refreshControl !== refreshControl { scrollView.refreshControl = refreshControl }
-            refreshControl.tintColor = UIColor.white.withAlphaComponent(0.96)
-            refreshControl.backgroundColor = .clear
-            refreshControl.alpha = 1
-            refreshControl.isHidden = false
-            refreshControl.layer.zPosition = 1000
-            scrollView.bringSubviewToFront(refreshControl)
+            refreshControl.alpha = 0
+            placeIndicator(over: scrollView)
         }
 
         func detach() {
+            contentOffsetObservation?.invalidate()
+            contentOffsetObservation = nil
             if let scrollView, scrollView.refreshControl === refreshControl { scrollView.refreshControl = nil }
             self.scrollView = nil
             refreshControl.endRefreshing()
+            indicator.stopAnimating()
+            indicator.removeFromSuperview()
         }
 
         @objc private func refreshTriggered() {
             let feedback = UIImpactFeedbackGenerator(style: .light)
             feedback.prepare()
             feedback.impactOccurred(intensity: 0.55)
-            onRefresh { [weak refreshControl] in
-                DispatchQueue.main.async { refreshControl?.endRefreshing() }
+            indicator.transform = .identity
+            indicator.alpha = 1
+            indicator.startAnimating()
+            DiagnosticsLogger.shared.log("HomeRefresh", "spinner start center=\(indicator.center)")
+            onRefresh { [weak self] in
+                DispatchQueue.main.async { self?.finishRefresh() }
             }
+        }
+
+        private func finishRefresh() {
+            refreshControl.endRefreshing()
+            UIView.animate(withDuration: 0.25, animations: { self.indicator.alpha = 0 }, completion: { _ in
+                guard !self.refreshControl.isRefreshing else { return }
+                self.indicator.stopAnimating()
+            })
+            DiagnosticsLogger.shared.log("HomeRefresh", "spinner finish")
+        }
+
+        /// 下拉阶段：转圈随下拉距离逐渐显现并跟着转动，到触发刷新时直接开始旋转，中间不切换控件。
+        private func updatePullProgress(_ scrollView: UIScrollView) {
+            guard !refreshControl.isRefreshing, !indicator.isAnimating else { return }
+            if !scrollView.isDragging, !scrollView.isDecelerating { restingTopInset = scrollView.adjustedContentInset.top }
+            let pull = -(scrollView.contentOffset.y + restingTopInset)
+            let progress = min(1, max(0, (pull - 10) / 60))
+            indicator.alpha = progress
+            indicator.transform = CGAffineTransform(rotationAngle: max(0, pull) / 60 * .pi)
+        }
+
+        /// 转圈放在滚动视图的父视图里（不随内容滚动），位置在顶部安全区下方，与服务器按钮同一行。
+        private func placeIndicator(over scrollView: UIScrollView) {
+            guard let host = scrollView.superview else { return }
+            if indicator.superview !== host { indicator.removeFromSuperview(); host.addSubview(indicator) }
+            let safeTop = host.window?.safeAreaInsets.top ?? host.safeAreaInsets.top
+            indicator.center = CGPoint(x: scrollView.frame.midX, y: scrollView.frame.minY + safeTop + 18)
+            indicator.layer.zPosition = 1001
+            host.bringSubviewToFront(indicator)
         }
 
         private func ancestorVerticalScrollView(from probe: UIView) -> UIScrollView? {
