@@ -175,13 +175,13 @@ final class PosterWallTests: XCTestCase {
         source.automaticLibraryPages = true
         await model.load(tab: .items)
         XCTAssertEqual(source.requests.count, 7)
-        XCTAssertEqual(source.requests.last?.sort, "Runtime")
+        XCTAssertEqual(source.requests.last?.sort, "Runtime,SortName")
         await model.load(tab: .items); XCTAssertEqual(source.requests.count, 7)
         // The sort key is shared by paged tabs; another tab's successful query is not Library.items data.
         await model.changeSort(to: "DatePlayed", tab: .trailers)
         await model.load(tab: .items)
         XCTAssertEqual(source.requests.count, 9)
-        XCTAssertEqual(source.requests.last?.sort, "DatePlayed")
+        XCTAssertEqual(source.requests.last?.sort, "DatePlayed,SortName")
         await model.load(tab: .items); XCTAssertEqual(source.requests.count, 9)
     }
 

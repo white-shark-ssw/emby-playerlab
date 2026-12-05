@@ -71,7 +71,6 @@ struct EmbyUserDataChange {
     static let notification = Notification.Name("TestUserData")
     static let itemIDKey = "itemID"
 }
-extension View { func nativeInteractivePop() -> some View { self } }
 struct EmbyPosterGrid<Content: View>: View {
     let items: [LibraryItem]
     var onApproachingEnd: (() -> Void)? = nil

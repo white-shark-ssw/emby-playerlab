@@ -86,7 +86,7 @@ struct GlobalSettingsView: View {
                 .padding(.bottom, 30)
             }
             .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
-            .navigationBarHidden(true)
+            .systemNavigationBarVisible(false)
             .sheet(isPresented: Binding(get: { shareURL != nil }, set: { if !$0 { shareURL = nil } })) {
                 if let shareURL { ActivityView(items: [shareURL]) }
             }
@@ -134,6 +134,7 @@ private struct GeneralSettingsView: View {
             }
         }
         .navigationTitle("通用")
+        .systemNavigationBarVisible(true)
     }
 }
 
@@ -148,6 +149,7 @@ private struct PlaceholderSettingsView: View {
             }
         }
         .navigationTitle(title)
+        .systemNavigationBarVisible(true)
     }
 }
 
@@ -174,5 +176,6 @@ private struct AboutOnePlayerView: View {
             }
         }
         .navigationTitle("关于 OnePlayer")
+        .systemNavigationBarVisible(true)
     }
 }

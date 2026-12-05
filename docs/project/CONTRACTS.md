@@ -32,7 +32,8 @@
 ## 导航 🔒
 
 - push/pop 和侧滑返回归系统所有。沉浸式外观只能适配导航，不能取代它。（D007）
-- 详情页保持 Build286/288 的静帧查看器顺序；不做“先 dismiss 再清绑定”的顺序。（D007 补充）BACKLOG #2 修顶部栏时可重新评估。
+- 详情页 / 选集页在挂载到所属 destination controller 时一次性静态配置透明 `UINavigationBarAppearance`，不做上一页截图覆盖、外观 restore 或 `topViewController` 回退；根页与 push 子页统一通过 `systemNavigationBarVisible(_:)` 声明显隐。（Build313 真机通过）
+- 详情页保持 Build286/288 的静帧查看器顺序；不做“先 dismiss 再清绑定”的顺序。（D007 补充）
 
 ## 剧集与选集 🔒
 
@@ -46,7 +47,8 @@
 
 - 递归的库内容请求，在没有指定类型时默认只取 `Movie,Series,Video`；调用方明确指定的类型优先；文件夹浏览保持非递归，不做限制。（D011A）
 - 页面临时挂起（push 离开）时，保留已显示的海报图片和卡片绑定；只有真正的行或单元格复用才释放。（D011B）
-- 收藏页和库页面的磁盘快照只用于展示：在线刷新始终是权威数据，刷新失败时保留旧快照；快照不保存播放、进度或 CDN 等实时状态。缓存按 `baseURL + userId + scope (+ library.id)` 区分。排序方式 `sortBy` 属于用户偏好，不放在页面快照里。（D017）
+- 收藏页和库页面的磁盘快照只用于展示：在线刷新始终是权威数据，刷新失败时保留旧快照；快照不保存播放、进度或 CDN 等实时状态。缓存按 `baseURL + userId + scope (+ library.id)` 区分。排序方式 `sortBy` 与排序方向 `sortOrder` 属于用户偏好，不放在页面快照里。（D017）
+- 库内容排序使用复合键防分页重复/漏项：所有库（含混合库）的“加入日期”走 `DateCreated,SortName`，发行日期走 `ProductionYear,PremiereDate,SortName`，其余可并列键追加 `,SortName`；Emby 混合库中 `Movie`/`Video` 的 `DateLastContentAdded` 为空，不得隐式替换 `DateCreated`，仅纯剧集库（`tvshows`）额外提供“剧集更新日期”（`DateLastContentAdded,DateCreated,SortName`）。（Build313 真机通过）
 
 ## 详情页 🔒
 

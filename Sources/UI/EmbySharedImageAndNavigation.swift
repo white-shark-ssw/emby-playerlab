@@ -349,6 +349,7 @@ private struct EmbyEpisodeSeriesDestinationView: View {
                 ProgressView("正在打开剧集…").frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .systemNavigationBarVisible(true)
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .task { if seriesItem == nil && errorMessage == nil { await loadSeries() } }
     }

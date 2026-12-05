@@ -78,7 +78,7 @@ struct EmbyMediaDetailView: View {
             .ignoresSafeArea(edges: [.top, .bottom])
             .onAppear { DiagnosticsLogger.shared.log("ImmersiveViewport", "page=detail geometry=\(geometry.size) safe=\(geometry.safeAreaInsets) viewportHeight=\(viewportHeight)") }
         }
-        .navigationBarHidden(false)
+        .systemNavigationBarVisible(true)
         .navigationBarTitleDisplayMode(.inline)
         .navigationTitle("")
         .immersiveSystemNavigationAppearance()
@@ -965,7 +965,7 @@ private struct EmbyDetailFilterResultsView: View {
             guard model.hasMore else { return }
             Task { await model.loadNextPage() }
         })
-        .navigationBarHidden(false)
+        .systemNavigationBarVisible(true)
         .navigationTitle(filter.name)
         .navigationBarTitleDisplayMode(.inline)
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())

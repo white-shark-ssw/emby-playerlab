@@ -425,7 +425,7 @@ struct V3MediaManagementView: View {
                 .listStyle(InsetGroupedListStyle())
                 .environment(\.editMode, .constant(.active))
             }
-            .navigationBarHidden(true)
+            .systemNavigationBarVisible(false)
             .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         }
         .navigationViewStyle(StackNavigationViewStyle())
