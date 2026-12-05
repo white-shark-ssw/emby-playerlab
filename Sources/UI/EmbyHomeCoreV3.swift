@@ -215,7 +215,7 @@ struct V3EmbyHomeView: View {
 // Owns the SessionStore observation so server-list changes do not re-render the home itself.
 private struct V3ServerSwitchMenuItems: View {
     @EnvironmentObject private var sessionStore: SessionStore
-    @Environment(\.openServerManagement) private var openServerManagement
+    @Environment(\.serverDockConfiguration) private var dockConfiguration
     let currentSessionID: String
 
     var body: some View {
@@ -225,7 +225,7 @@ private struct V3ServerSwitchMenuItems: View {
                 else { Text(title(for: stored)) }
             }
         }
-        Button { openServerManagement() } label: { Label("服务器管理", systemImage: "server.rack") }
+        Button { dockConfiguration?.onSelect(.servers) } label: { Label("服务器管理", systemImage: "externaldrive.connected.to.line.below") }
     }
 
     private func switchServer(to stored: EmbySession) {

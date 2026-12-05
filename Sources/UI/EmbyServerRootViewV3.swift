@@ -33,6 +33,7 @@ struct EmbyServerRootViewV3: View {
                             .accessibilityHidden(selectedTab != .home)
 
                         if selectedTab == .favorites { V3EmbyFavoritesView(client: client) }
+                        if selectedTab == .servers { ServerListView(onOpenServer: switchServer) }
                         if selectedTab == .search, let searchModel { V3EmbyGlobalSearchView(currentSession: session, currentClient: client, model: searchModel) }
                         if selectedTab == .settings { OnePlayerServerSettingsView(session: session) }
                     }
@@ -61,6 +62,12 @@ struct EmbyServerRootViewV3: View {
             // The stored-route client stays in place; the home shows its own load error and the server can be switched from the menu.
             DiagnosticsLogger.shared.log("Session", "Route selection failed server=\(session.serverName): \(error.localizedDescription)")
         }
+    }
+
+    private func switchServer(_ stored: EmbySession) {
+        guard stored.id != session.id else { return }
+        DiagnosticsLogger.shared.log("NavigationRace", "event=switch-server server=\(stored.serverName)")
+        sessionStore.activate(stored)
     }
 
     private func selectTab(_ tab: V3ServerTab) {

@@ -74,7 +74,6 @@ struct AppearanceSettingsView: View {
 }
 
 struct OnePlayerServerSettingsView: View {
-    @Environment(\.openServerManagement) private var openServerManagement
     let session: EmbySession
 
     var body: some View {
@@ -88,9 +87,6 @@ struct OnePlayerServerSettingsView: View {
                         settingsRow("用户", value: session.user.name, systemImage: "person", showsChevron: false)
                         Divider().padding(.leading, 46)
                         settingsRow("版本", value: session.serverVersion, systemImage: "info.circle", showsChevron: false)
-                        Divider().padding(.leading, 46)
-                        Button { openServerManagement() } label: { settingsRow("服务器管理", value: nil, systemImage: "server.rack", showsChevron: true) }
-                            .buttonStyle(.plain)
                     }
                     settingsCard {
                         NavigationLink(destination: AppearanceSettingsView()) { settingsRow("外观设置", value: nil, systemImage: "paintpalette", showsChevron: true) }

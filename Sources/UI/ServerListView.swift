@@ -7,7 +7,6 @@ struct ServerListView: View {
     @State private var showingAddServer = false
     @State private var editingSession: EmbySession?
     let onOpenServer: (EmbySession) -> Void
-    let onDone: () -> Void
 
     private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
@@ -20,11 +19,8 @@ struct ServerListView: View {
                         Image(systemName: "plus")
                             .font(.system(size: 24, weight: .light))
                     }
-                    Button("完成", action: onDone)
-                        .font(.body.weight(.semibold))
-                        .frame(height: 40)
-                        .padding(.leading, 12)
                 }
+                .frame(height: 40)
 
                 Text("服务器")
                     .font(.largeTitle.weight(.bold))
@@ -72,9 +68,10 @@ struct ServerListView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 0)
-            .padding(.bottom, 32)
+            .serverDockContentPadding()
         }
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .serverDockPage()
         .sheet(isPresented: $showingAddServer) {
             ServerEditorView()
                 .environmentObject(sessionStore)

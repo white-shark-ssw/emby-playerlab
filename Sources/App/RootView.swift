@@ -4,7 +4,6 @@ struct RootView: View {
     @EnvironmentObject private var sessionStore: SessionStore
     @Environment(\.scenePhase) private var scenePhase
     @State private var startupResolved = false
-    @State private var showsServerManagement = false
 
     var body: some View {
         Group {
@@ -20,15 +19,6 @@ struct RootView: View {
             } else {
                 ServerEditorView(allowsCancel: false)
             }
-        }
-        .environment(\.openServerManagement, OpenServerManagementAction { showsServerManagement = true })
-        .sheet(isPresented: $showsServerManagement) {
-            ServerListView(onOpenServer: { stored in
-                DiagnosticsLogger.shared.log("NavigationRace", "event=switch-server server=\(stored.serverName)")
-                sessionStore.activate(stored)
-                showsServerManagement = false
-            }, onDone: { showsServerManagement = false })
-            .environmentObject(sessionStore)
         }
         .onAppear {
             guard !startupResolved else { return }
@@ -47,21 +37,5 @@ struct RootView: View {
         case .background: return "background"
         @unknown default: return "unknown"
         }
-    }
-}
-
-struct OpenServerManagementAction {
-    let action: () -> Void
-    func callAsFunction() { action() }
-}
-
-private struct OpenServerManagementKey: EnvironmentKey {
-    static let defaultValue = OpenServerManagementAction {}
-}
-
-extension EnvironmentValues {
-    var openServerManagement: OpenServerManagementAction {
-        get { self[OpenServerManagementKey.self] }
-        set { self[OpenServerManagementKey.self] = newValue }
     }
 }
