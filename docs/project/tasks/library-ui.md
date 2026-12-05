@@ -3,7 +3,7 @@
 - 目标：修复混合/剧集库排序（BACKLOG #1）、修复详情页/库页面顶部栏偶发异常（BACKLOG #2），并删除未引用的旧视图死代码；交付可测 IPA 与 PR，待真机验收。
 - 分支 / PR：`fix/library-ui` / PR #298
 - Build / 版本：0.15.42 / Build309（已在 STATUS.md 占号）
-- 证据等级：代码已写
+- 证据等级：IPA 已出（待真机验收）
 - 负责人 / 工具：Antigravity (Gemini)
 
 ## 方案
@@ -19,10 +19,11 @@
   - 删除 `Sources/UI/EmbyServerRootView.swift`、`Sources/UI/EmbyServerRootViewV2.swift` 及 `EmbyServerBrowseV3.swift` 中的 `V3EmbySearchView`（含 `V3SearchDefaults`、`V3SearchViewModel`），并同步更新 `Tests/PosterWallRegression/prepare.py`。
 
 ## 进展与结论
-- 2026-12-05：完成代码改动与 `PosterWallRegression` 单元测试（覆盖复合排序键、混合/剧集库、D017 偏好持久化、沉浸式导航栏静态配置与无截图/无 restore 竞争）。
+- 2026-12-05：代码提交至 `fix/library-ui`（PR #298），在 `main` 的 `STATUS.md` 占号 `0.15.42 / Build309`。
+- 2026-12-05：GitHub Actions `Build IPA`（run `47540435188`）通过：`PosterWallRegression` 56/56、`DetailLoadingRegression` 10/10 全部通过，已产出未签名 IPA `OnePlayer-0.15.42-build309-library-ui`（commit `bc7b9c2`）。
 
 ## 否决过的方案
 - 将根页面改为始终显示透明 44pt 导航栏：会增加顶部安全区 44pt 并遮挡首页轮播/自定义顶部栏按钮，破坏首页（Build293）与 Dock（Build294）已验收布局。
 
 ## 下一步
-- 占 Build 号，同步 `project.yml` 与 `AppIdentity.swift`，提 PR 并触发 GitHub Actions `Build IPA`（开启回归测试）。
+- 等待用户在真机（iPhone 15 Pro Max / iOS 17.0）上验收 `OnePlayer-0.15.42-build309-library-ui`：混合/剧集库排序与升降序偏好记忆、详情页/库页面反复 push/pop 与取消侧滑返回后的顶部栏表现。
