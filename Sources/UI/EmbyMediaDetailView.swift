@@ -46,12 +46,12 @@ struct EmbyMediaDetailView: View {
                             }
                             VStack(alignment: .leading, spacing: 24) {
                                 overview
+                                mediaResourceSection
                                 if model.isSeries { seriesContent }
                                 castSection
                                 tagSection
                                 stillsSection
                                 similarSection
-                                mediaResourceSection
                                 mediaStreamInfoSection
                                 mediaSourceSummarySection
                                 if let error = model.errorMessage { errorView(error) }
@@ -760,56 +760,93 @@ struct EmbyMediaDetailView: View {
 
     @ViewBuilder
     private var mediaResourceSection: some View {
-        if let source = model.selectedMediaSource {
-            let hasChoices = model.mediaSources.count > 1
+        if let selectedSource = model.selectedMediaSource {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
                     Text("播放资源").font(.system(size: 19, weight: .bold)).foregroundColor(.primary)
-                    if let resolution = mediaResolutionLabel(source) {
+                    if let resolution = mediaResolutionLabel(selectedSource) {
                         Text(resolution)
                             .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 14)
                             .frame(height: 30)
                             .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.07)))
                     }
-                }
-                Button {
-                    DetailHaptics.selection()
-                    showsMediaSourceSheet = true
-                } label: {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 4) {
-                            Text(mediaRangeLabel(source)).font(.headline.weight(.bold))
-                            if hasChoices { Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold)) }
+                    Spacer(minLength: 8)
+                    if model.mediaSources.count > 1 {
+                        Button {
+                            DetailHaptics.selection()
+                            showsMediaSourceSheet = true
+                        } label: {
+                            HStack(spacing: 2) {
+                                Text("更多")
+                                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                            }
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                            .frame(minHeight: 30)
+                            .contentShape(Rectangle())
                         }
-                        HStack(spacing: 16) {
-                            if let size = source.size, size > 0 { Label(formatMediaSize(size), systemImage: "film") }
-                            if let bitrate = mediaBitRate(source) { Label(formatMediaBitRate(bitrate), systemImage: "waveform") }
-                        }
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                        HStack(spacing: 6) {
-                            Image(systemName: "server.rack").font(.footnote).foregroundColor(.green)
-                            Text(client.serverName ?? client.baseURL.host ?? "Emby").font(.subheadline)
-                            Spacer(minLength: 8)
-                            Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
-                        }
+                        .buttonStyle(.plain)
                     }
-                    .lineLimit(1)
-                    .foregroundColor(.primary)
-                    .padding(14)
-                    .frame(width: 230, alignment: .leading)
-                    .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.035))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.09), lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
-                .buttonStyle(.plain)
-                .disabled(!hasChoices)
+                .padding(.horizontal, 20)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(model.mediaSources) { source in mediaResourceCard(source, selected: source.id == selectedSource.id) }
+                    }
+                    .padding(.horizontal, 20)
+                }
             }
-            .padding(.horizontal, 20)
-            .sheet(isPresented: $showsMediaSourceSheet) { mediaSourceSheet }
+            .sheet(isPresented: $showsMediaSourceSheet) {
+                if #available(iOS 16.0, *) {
+                    mediaSourceSheet.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+                } else {
+                    mediaSourceSheet
+                }
+            }
         }
+    }
+
+    private func mediaResourceCard(_ source: MediaSource, selected: Bool) -> some View {
+        Button {
+            guard !selected else { return }
+            selectMediaSource(source)
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Text(mediaRangeLabel(source)).font(.headline.weight(.bold))
+                    if let resolution = mediaResolutionLabel(source) { Text(resolution).font(.subheadline.weight(.semibold)).foregroundColor(.secondary) }
+                }
+                HStack(spacing: 16) {
+                    if let size = source.size, size > 0 { Label(formatMediaSize(size), systemImage: "film") }
+                    if let bitrate = mediaBitRate(source) { Label(formatMediaBitRate(bitrate), systemImage: "waveform") }
+                }
+                .font(.footnote)
+                .foregroundColor(.secondary)
+                HStack(spacing: 6) {
+                    Image(systemName: "server.rack").font(.footnote).foregroundColor(.green)
+                    Text(client.serverName ?? client.baseURL.host ?? "Emby").font(.subheadline)
+                    Spacer(minLength: 8)
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .foregroundColor(selected ? .green : .secondary.opacity(0.6))
+                }
+            }
+            .lineLimit(1)
+            .foregroundColor(.primary)
+            .padding(14)
+            .frame(width: 230, alignment: .leading)
+            .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.035))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(selected ? Color.green.opacity(0.7) : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.09), lineWidth: selected ? 1.5 : 1))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func selectMediaSource(_ source: MediaSource) {
+        DetailHaptics.selection()
+        showRawMediaPath = false
+        model.selectedMediaSourceID = source.id
     }
 
     private var mediaSourceSheet: some View {
@@ -842,11 +879,7 @@ struct EmbyMediaDetailView: View {
     private func mediaSourceSheetRow(_ source: MediaSource) -> some View {
         let selected = source.id == model.selectedMediaSource?.id
         return Button {
-            if !selected {
-                DetailHaptics.selection()
-                showRawMediaPath = false
-                model.selectedMediaSourceID = source.id
-            }
+            if !selected { selectMediaSource(source) }
             showsMediaSourceSheet = false
         } label: {
             HStack(alignment: .top, spacing: 12) {
