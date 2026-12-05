@@ -55,12 +55,13 @@ extension PlayerController {
             // 内嵌轨道按容器流序号（ff-index）对应 Emby 的 MediaStream，优先用 Emby 的显示名。
             let embyType = track.kind == .audio ? "Audio" : "Subtitle"
             let emby = track.isExternal ? nil : embyStreams.first { $0.type?.caseInsensitiveCompare(embyType) == .orderedSame && $0.isExternal != true && $0.index == track.ffIndex }
-            let title = emby?.displayTitle ?? track.title ?? Self.languageName(track.language) ?? "\(track.kind.title) \(ordinal)"
+            let language = Self.languageName(track.language)
+            let title = emby?.displayTitle ?? track.title ?? language ?? "\(track.kind.title) \(ordinal)"
+            // 副标题放轨道自己的名字（如“1998 公映国配”），和菜单主标题互补。
             var detail: [String] = []
-            if let language = Self.languageName(track.language), !title.contains(language) { detail.append(language) }
-            if let codec = track.codec, !codec.isEmpty, !title.localizedCaseInsensitiveContains(codec) { detail.append(codec.uppercased()) }
+            if let name = emby?.title ?? track.title, !name.isEmpty, name != title { detail.append(name) }
+            else if let language, !title.contains(language) { detail.append(language) }
             if track.isExternal { detail.append("外挂") }
-            if track.isDefault { detail.append("默认") }
             if track.isForced { detail.append("强制") }
             return PlayerSelectableTrack(kind: track.kind, optionIndex: track.id, title: title, detail: detail.isEmpty ? nil : detail.joined(separator: " · "), isSelected: track.isSelected)
         }
@@ -84,5 +85,44 @@ extension PlayerController {
     private static func languageName(_ code: String?) -> String? {
         guard let code, !code.isEmpty, code.lowercased() != "und" else { return nil }
         return Locale(identifier: "zh-Hans").localizedString(forLanguageCode: code) ?? code
+    }
+}
+
+/// 播放中可调的 MPV 数值属性。延迟只在本次播放生效；字幕大小和位置会记住。
+enum MPVAdjustableProperty: String {
+    case audioDelay = "audio-delay"
+    case subtitleDelay = "sub-delay"
+    case subtitleScale = "sub-scale"
+    case subtitlePosition = "sub-pos"
+
+    // 旧版 MPV 的 sub-pos 是整数选项，带小数会被拒绝。
+    func format(_ value: Double) -> String { self == .subtitlePosition ? String(format: "%.0f", value) : String(format: "%.3f", value) }
+}
+
+struct PlayerSubtitleStyle {
+    static let scaleKey = "player.subtitle.scale"
+    static let positionOffsetKey = "player.subtitle.positionOffset"
+
+    var scale: Double
+    /// 相对屏幕底部向上抬高的百分比，0 为 MPV 默认位置。
+    var positionOffset: Double
+    var mpvPosition: Double { 100 - positionOffset }
+
+    static var stored: PlayerSubtitleStyle {
+        let defaults = UserDefaults.standard
+        return PlayerSubtitleStyle(scale: defaults.object(forKey: scaleKey) as? Double ?? 1, positionOffset: defaults.double(forKey: positionOffsetKey))
+    }
+}
+
+@MainActor
+extension PlayerController {
+    var supportsPlaybackAdjustments: Bool { mpvTrackEngine != nil }
+
+    func playbackAdjustment(_ property: MPVAdjustableProperty) -> Double? { mpvTrackEngine?.adjustableValue(property) }
+
+    func setPlaybackAdjustment(_ property: MPVAdjustableProperty, _ value: Double) {
+        guard let mpv = mpvTrackEngine else { return }
+        mpv.setAdjustableValue(property, value)
+        DiagnosticsLogger.shared.playback("PlayerAdjust", "engine=mpv \(property.rawValue)=\(property.format(value))")
     }
 }

@@ -70,6 +70,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
     private var pictureInPictureSuspendedVideoID: String?
     /// Emby 外挂字幕；在 prepare 之前设置，文件加载完成后挂到 MPV。
     var externalSubtitles: [EmbyExternalSubtitle] = []
+    var subtitleStyle = PlayerSubtitleStyle.stored
     var pictureInPictureSeekDispatchHandler: ((PlayerPiPSeekDispatchInfo) -> Void)?
     var pictureInPictureSeekLandingHandler: ((SeekResult) -> Void)?
     private var pictureInPictureResumeCompletion: ((Bool, Double?) -> Void)?
@@ -827,6 +828,22 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         return queue.sync(execute: apply)
     }
 
+    func adjustableValue(_ property: MPVAdjustableProperty) -> Double? {
+        let read = { () -> Double? in
+            guard let handle = self.mpv else { return nil }
+            return self.getStringProperty(handle: handle, name: property.rawValue).flatMap(Double.init)
+        }
+        if DispatchQueue.getSpecific(key: queueKey) != nil { return read() }
+        return queue.sync(execute: read)
+    }
+
+    func setAdjustableValue(_ property: MPVAdjustableProperty, _ value: Double) {
+        queue.async { [weak self] in
+            guard let self, let handle = self.mpv else { return }
+            self.setProperty(handle: handle, name: property.rawValue, value: property.format(value))
+        }
+    }
+
     private func readTracks() -> [MPVTrackInfo] {
         guard let handle = mpv else { return [] }
         let count = Int(integerProperty(handle: handle, name: "track-list/count"))
@@ -1137,6 +1154,8 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             logVideoState(handle: handle, reason: "file-loaded")
             for subtitle in externalSubtitles { command(handle, ["sub-add", subtitle.url.absoluteString, "auto", subtitle.title, subtitle.language ?? ""]) }
             if !externalSubtitles.isEmpty { DiagnosticsLogger.shared.log("MPVSubtitle", "external added count=\(externalSubtitles.count) titles=\(externalSubtitles.map(\.title).joined(separator: "|"))") }
+            setProperty(handle: handle, name: MPVAdjustableProperty.subtitleScale.rawValue, value: MPVAdjustableProperty.subtitleScale.format(subtitleStyle.scale))
+            setProperty(handle: handle, name: MPVAdjustableProperty.subtitlePosition.rawValue, value: MPVAdjustableProperty.subtitlePosition.format(subtitleStyle.mpvPosition))
             if let session = sharedTransportSession, let bridge = streamBridge { startKeyframeIndexSupport(session: session, contentLength: bridge.contentLength) }
             emitOnMain()
         case MPV_EVENT_VIDEO_RECONFIG:
@@ -1587,6 +1606,9 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
     var externalSubtitles: [EmbyExternalSubtitle] = []
     func currentTracks() -> [MPVTrackInfo] { [] }
     func selectTrack(kind: PlayerSelectableTrackKind, id: Int?) -> Bool { false }
+    var subtitleStyle = PlayerSubtitleStyle.stored
+    func adjustableValue(_ property: MPVAdjustableProperty) -> Double? { nil }
+    func setAdjustableValue(_ property: MPVAdjustableProperty, _ value: Double) {}
     let kind: PlayerEngineKind = .mpv
     var onSnapshot: ((PlayerSnapshot) -> Void)?
     var onSeekCompleted: ((SeekResult) -> Void)?

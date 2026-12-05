@@ -7,6 +7,8 @@ struct PlayerFloatingPanelOverlay: View {
     let source: ResolvedPlaybackSource
     let currentRate: Double
     let onRateSelected: (Double) -> Void
+    let adjustmentValue: (MPVAdjustableProperty) -> Double?
+    let onAdjustmentChanged: (MPVAdjustableProperty, Double) -> Void
     let onDismiss: () -> Void
 
     var body: some View {
@@ -31,7 +33,16 @@ struct PlayerFloatingPanelOverlay: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     .padding(.trailing, floatingHorizontalInset(width: geometry.size.width))
                     .padding(.bottom, 40)
-                case .tracks, .episodes:
+                case .audioDelay:
+                    PlayerAudioDelayFloatingPanel(read: adjustmentValue, write: onAdjustmentChanged)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                        .padding(.trailing, floatingHorizontalInset(width: geometry.size.width))
+                case .subtitleSettings:
+                    PlayerSubtitleSettingsFloatingPanel(read: adjustmentValue, write: onAdjustmentChanged)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                        .padding(.trailing, floatingHorizontalInset(width: geometry.size.width))
+                        .padding(.vertical, 20)
+                case .episodes:
                     EmptyView()
                 }
             }
@@ -250,4 +261,138 @@ private struct PlayerInfoField: Identifiable {
     let title: String
     let value: String
     var id: String { title + "=" + value }
+}
+
+private struct PlayerAudioDelayFloatingPanel: View {
+    let read: (MPVAdjustableProperty) -> Double?
+    let write: (MPVAdjustableProperty, Double) -> Void
+
+    @State private var delay = 0.0
+
+    var body: some View {
+        PlayerFloatingPanelChrome(width: 340) {
+            VStack(alignment: .leading, spacing: 16) {
+                PlayerAdjustmentPanelTitle(title: "音频延迟")
+                PlayerAdjustmentRow(title: "音频延迟", value: $delay, range: -5...5, step: 0.1, format: { String(format: "%.1fs", $0) }) { write(.audioDelay, $0) }
+                Text("正值：声音推后；负值：声音提前").font(.footnote).foregroundColor(.white.opacity(0.55))
+                PlayerAdjustmentResetButton {
+                    delay = 0
+                    write(.audioDelay, 0)
+                }
+            }
+            .padding(18)
+        }
+        .onAppear { delay = read(.audioDelay) ?? 0 }
+    }
+}
+
+private struct PlayerSubtitleSettingsFloatingPanel: View {
+    let read: (MPVAdjustableProperty) -> Double?
+    let write: (MPVAdjustableProperty, Double) -> Void
+
+    @AppStorage(PlayerSubtitleStyle.scaleKey) private var scale = 1.0
+    @AppStorage(PlayerSubtitleStyle.positionOffsetKey) private var positionOffset = 0.0
+    @State private var delay = 0.0
+
+    var body: some View {
+        PlayerFloatingPanelChrome(width: 340) {
+            VStack(spacing: 0) {
+                PlayerAdjustmentPanelTitle(title: "字幕设置").padding(.top, 18).padding(.bottom, 6)
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 18) {
+                        PlayerAdjustmentRow(title: "字幕延迟", value: $delay, range: -10...10, step: 0.1, format: { String(format: "%.1fs", $0) }) { write(.subtitleDelay, $0) }
+                        PlayerAdjustmentRow(title: "字幕大小", value: $scale, range: 0.5...2.5, step: 0.05, format: { String(format: "%.2f", $0) }) { write(.subtitleScale, $0) }
+                        PlayerAdjustmentRow(title: "垂直位置", value: $positionOffset, range: -10...50, step: 1, format: { String(format: "%.0f", $0) }) {
+                            write(.subtitlePosition, PlayerSubtitleStyle(scale: scale, positionOffset: $0).mpvPosition)
+                        }
+                        Text("延迟只对本次播放生效；大小和位置会记住。").font(.footnote).foregroundColor(.white.opacity(0.55))
+                        PlayerAdjustmentResetButton {
+                            delay = 0
+                            scale = 1
+                            positionOffset = 0
+                            write(.subtitleDelay, 0)
+                            write(.subtitleScale, 1)
+                            write(.subtitlePosition, PlayerSubtitleStyle(scale: 1, positionOffset: 0).mpvPosition)
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+                }
+            }
+        }
+        .onAppear { delay = read(.subtitleDelay) ?? 0 }
+    }
+}
+
+private struct PlayerAdjustmentPanelTitle: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundColor(.white)
+            .frame(maxWidth: .infinity)
+    }
+}
+
+private struct PlayerAdjustmentResetButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text("重置")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(Color(red: 1, green: 0.36, blue: 0.32))
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 标题 + 当前值，下面是 − / 滑杆 / + 。值按步长取整，只在真正变化时写入播放器。
+private struct PlayerAdjustmentRow: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+    let format: (Double) -> String
+    let onChange: (Double) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(title).font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Text(format(value)).font(.system(size: 15).monospacedDigit()).foregroundColor(.white.opacity(0.6))
+            }
+            .foregroundColor(.white)
+            HStack(spacing: 12) {
+                stepButton(systemName: "minus", delta: -step)
+                Slider(value: Binding(get: { value }, set: update), in: range).tint(.white)
+                stepButton(systemName: "plus", delta: step)
+            }
+        }
+    }
+
+    private func stepButton(systemName: String, delta: Double) -> some View {
+        let atLimit = delta < 0 ? value <= range.lowerBound + step / 2 : value >= range.upperBound - step / 2
+        return Button { update(value + delta) } label: {
+            Image(systemName: systemName)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(Color.white.opacity(0.14)))
+        }
+        .buttonStyle(.plain)
+        .disabled(atLimit)
+        .opacity(atLimit ? 0.4 : 1)
+    }
+
+    private func update(_ raw: Double) {
+        let snapped = min(range.upperBound, max(range.lowerBound, (raw / step).rounded() * step))
+        guard abs(snapped - value) >= step / 2 else { return }
+        value = snapped
+        onChange(snapped)
+    }
 }

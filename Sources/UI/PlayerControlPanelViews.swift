@@ -2,23 +2,29 @@ import SwiftUI
 
 enum PlayerControlPanel: String, Identifiable {
     case info
-    case tracks
     case episodes
     case speed
+    case audioDelay
+    case subtitleSettings
 
     var id: String { rawValue }
     var title: String {
         switch self {
         case .info: return "播放信息"
-        case .tracks: return "音轨字幕"
         case .episodes: return "选集"
         case .speed: return "倍速"
+        case .audioDelay: return "音频延迟"
+        case .subtitleSettings: return "字幕设置"
         }
     }
 }
 
 struct PlayerBottomFunctionBar: View {
     let tracksEnabled: Bool
+    let adjustmentsAvailable: Bool
+    let trackProvider: () -> [PlayerSelectableTrack]
+    let onTrackSelected: (PlayerSelectableTrack) -> Void
+    let onTrackMenuVisibilityChanged: (Bool) -> Void
     let showsEpisodes: Bool
     let currentRate: Double
     let settingsPresented: Bool
@@ -28,12 +34,26 @@ struct PlayerBottomFunctionBar: View {
     var body: some View {
         HStack(spacing: 4) {
             functionButton(accessibilityTitle: "播放信息", systemImage: "info.circle", enabled: true) { onSelect(.info) }
-            functionButton(accessibilityTitle: "音轨字幕", systemImage: "captions.bubble", enabled: tracksEnabled) { onSelect(.tracks) }
+            trackMenuButton(.audio, systemImage: "waveform", extra: PlayerTrackMenuAction(title: "音频延迟", systemImage: "timer") { onSelect(.audioDelay) })
+            trackMenuButton(.subtitle, systemImage: "captions.bubble", extra: PlayerTrackMenuAction(title: "字幕设置", systemImage: "gearshape") { onSelect(.subtitleSettings) })
             if showsEpisodes { functionButton(accessibilityTitle: "选集", systemImage: "rectangle.stack", enabled: true) { onSelect(.episodes) } }
             functionButton(accessibilityTitle: currentRate == 1 ? "倍速" : String(format: "倍速 %.2gx", currentRate), systemImage: "speedometer", enabled: true) { onSelect(.speed) }
             settingsButton
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private func trackMenuButton(_ kind: PlayerSelectableTrackKind, systemImage: String, extra: PlayerTrackMenuAction) -> some View {
+        PlayerTrackMenuButton(
+            kind: kind,
+            systemImage: systemImage,
+            enabled: tracksEnabled,
+            trackProvider: trackProvider,
+            onSelect: onTrackSelected,
+            extraActions: adjustmentsAvailable ? [extra] : [],
+            onMenuVisibilityChanged: onTrackMenuVisibilityChanged
+        )
+        .frame(maxWidth: .infinity, minHeight: 34)
     }
 
     private var settingsButton: some View {
@@ -71,157 +91,40 @@ struct PlayerControlPanelSheet: View {
     let source: ResolvedPlaybackSource
     let currentRate: Double
     let onRateSelected: (Double) -> Void
-    let trackProvider: () -> [PlayerSelectableTrack]
-    let onTrackSelected: (PlayerSelectableTrack) -> Bool
+    let adjustmentValue: (MPVAdjustableProperty) -> Double?
+    let onAdjustmentChanged: (MPVAdjustableProperty, Double) -> Void
 
     @Environment(\.presentationMode) private var presentationMode
-
-    init(
-        panel: PlayerControlPanel,
-        source: ResolvedPlaybackSource,
-        currentRate: Double,
-        onRateSelected: @escaping (Double) -> Void,
-        trackProvider: @escaping () -> [PlayerSelectableTrack] = { [] },
-        onTrackSelected: @escaping (PlayerSelectableTrack) -> Bool = { _ in false }
-    ) {
-        self.panel = panel
-        self.source = source
-        self.currentRate = currentRate
-        self.onRateSelected = onRateSelected
-        self.trackProvider = trackProvider
-        self.onTrackSelected = onTrackSelected
-    }
 
     @ViewBuilder
     var body: some View {
         switch panel {
-        case .info, .speed:
+        case .info, .speed, .audioDelay, .subtitleSettings:
             PlayerFloatingPanelOverlay(
                 panel: panel,
                 source: source,
                 currentRate: currentRate,
                 onRateSelected: onRateSelected,
+                adjustmentValue: adjustmentValue,
+                onAdjustmentChanged: onAdjustmentChanged,
                 onDismiss: dismiss
             )
             .playerFloatingPanelPresentation()
-        case .tracks, .episodes:
-            legacyPanel
-        }
-    }
-
-    private var legacyPanel: some View {
-        NavigationView {
-            Group {
-                switch panel {
-                case .tracks:
-                    PlayerTrackSelectionView(source: source, trackProvider: trackProvider, onSelect: onTrackSelected)
-                case .episodes:
-                    PlayerUnavailablePanelView(message: "选集使用播放器内底部横向面板。")
-                case .info, .speed:
-                    EmptyView()
-                }
+        case .episodes:
+            NavigationView {
+                PlayerUnavailablePanelView(message: "选集使用播放器内底部横向面板。")
+                    .navigationTitle(panel.title)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("完成", action: dismiss) }
+                    }
             }
-            .navigationTitle(panel.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("完成", action: dismiss) }
-            }
+            .navigationViewStyle(StackNavigationViewStyle())
         }
-        .navigationViewStyle(StackNavigationViewStyle())
     }
 
     private func dismiss() {
         presentationMode.wrappedValue.dismiss()
-    }
-}
-
-private struct PlayerTrackSelectionView: View {
-    let source: ResolvedPlaybackSource
-    let trackProvider: () -> [PlayerSelectableTrack]
-    let onSelect: (PlayerSelectableTrack) -> Bool
-
-    @State private var tracks: [PlayerSelectableTrack] = []
-    @State private var selectionError: String?
-
-    var body: some View {
-        Form {
-            if !audioTracks.isEmpty {
-                Section(header: Text("音轨")) {
-                    ForEach(audioTracks) { track in selectableRow(track) }
-                }
-            }
-
-            if !subtitleTracks.isEmpty {
-                Section(header: Text("字幕")) {
-                    ForEach(subtitleTracks) { track in selectableRow(track) }
-                }
-            }
-
-            if tracks.isEmpty {
-                Section(footer: Text("当前播放器尚未暴露可确认的实时轨道选择。这里仅展示 Emby 返回的信息，不会伪装成已切换成功。")) {
-                    ForEach(Array(embyTracks.enumerated()), id: \.offset) { index, stream in
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(embyTrackTitle(stream, fallbackIndex: index)).font(.body)
-                            Text(embyTrackDetail(stream)).font(.caption).foregroundColor(.secondary)
-                        }
-                    }
-                    if embyTracks.isEmpty { Text("没有可用的音轨或字幕信息").foregroundColor(.secondary) }
-                }
-            }
-
-            if let selectionError {
-                Section {
-                    Text(selectionError).font(.footnote).foregroundColor(.red)
-                }
-            }
-        }
-        .onAppear(perform: reload)
-    }
-
-    private var audioTracks: [PlayerSelectableTrack] { tracks.filter { $0.kind == .audio } }
-    private var subtitleTracks: [PlayerSelectableTrack] { tracks.filter { $0.kind == .subtitle } }
-    private var embyTracks: [MediaStream] {
-        (source.mediaSource.mediaStreams ?? []).filter {
-            $0.type?.caseInsensitiveCompare("Audio") == .orderedSame || $0.type?.caseInsensitiveCompare("Subtitle") == .orderedSame
-        }
-    }
-
-    private func selectableRow(_ track: PlayerSelectableTrack) -> some View {
-        Button {
-            if onSelect(track) {
-                selectionError = nil
-                reload()
-            } else {
-                selectionError = "播放器没有确认这次轨道切换，当前选择未改变。"
-                reload()
-            }
-        } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(track.title).foregroundColor(.primary)
-                    if let detail = track.detail, !detail.isEmpty { Text(detail).font(.caption).foregroundColor(.secondary) }
-                }
-                Spacer()
-                if track.isSelected { Image(systemName: "checkmark").foregroundColor(.accentColor) }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func reload() {
-        tracks = trackProvider()
-    }
-
-    private func embyTrackTitle(_ stream: MediaStream, fallbackIndex: Int) -> String {
-        let type = stream.type?.caseInsensitiveCompare("Subtitle") == .orderedSame ? "字幕" : "音轨"
-        return stream.displayTitle ?? stream.title ?? "\(type) \(stream.index ?? fallbackIndex)"
-    }
-
-    private func embyTrackDetail(_ stream: MediaStream) -> String {
-        [stream.codec?.uppercased(), stream.language, stream.isDefault == true ? "默认" : nil, stream.isForced == true ? "强制" : nil, stream.isExternal == true ? "外挂" : nil]
-            .compactMap { $0 }
-            .joined(separator: " · ")
     }
 }
 

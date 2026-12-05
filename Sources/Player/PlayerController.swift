@@ -202,6 +202,7 @@ final class PlayerController: ObservableObject {
         suppressStallWatchdog(for: engineKind == .mpv ? 12 : 6)
         if engineKind == .mpv { DiagnosticsLogger.shared.log("MPVLifecycle", "prepare begin item=\(source.itemId)") }
         (engine as? MPVPlayerEngine)?.externalSubtitles = source.externalSubtitles
+        (engine as? MPVPlayerEngine)?.subtitleStyle = .stored
         engine.prepare(url: source.url, headers: source.headers, preferredForwardBuffer: preferredForwardBuffer, startPosition: position)
         if engineKind == .mpv { DiagnosticsLogger.shared.log("MPVLifecycle", "prepare returned item=\(source.itemId)") }
         engine.play()
@@ -474,6 +475,7 @@ final class PlayerController: ObservableObject {
             EngineTransitionBreadcrumb.record(stage: "new-engine-created", from: previousKind, to: kind, position: resumePosition, reason: reason)
 
             (nextEngine as? MPVPlayerEngine)?.externalSubtitles = self.source.externalSubtitles
+            (nextEngine as? MPVPlayerEngine)?.subtitleStyle = .stored
             nextEngine.prepare(url: self.source.url, headers: self.source.headers, preferredForwardBuffer: self.preferredForwardBuffer, startPosition: resumePosition)
             if shouldPlay { nextEngine.play() }
             EngineTransitionBreadcrumb.record(stage: "prepare-called", from: previousKind, to: kind, position: resumePosition, reason: reason)
