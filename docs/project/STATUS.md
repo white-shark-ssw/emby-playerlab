@@ -18,7 +18,7 @@
 | 任务文件 | 分支 / PR | 负责人 / 工具 | 已占 Build | 状态 |
 |---|---|---|---|---|
 | `tasks/detail-multi-source.md` 详情页多来源（跨服务器 / 多版本） | `feat/detail-multi-source`（PR #305，草稿） | Claude（项目线程） | 326 | 方案已确认；阶段 1（同服务器多版本选择）出包中 |
-| `tasks/single-server-launch.md` 取消服务器列表一级界面，启动直进当前服务器首页 | `feat/single-server-launch` | Claude（项目线程） | 328 | 方案已确认，实现中 |
+| `tasks/single-server-launch.md` 取消服务器列表一级界面，启动直进当前服务器首页 | `feat/single-server-launch` | Claude（项目线程） | 328 | IPA 已出，待真机（PR #308） |
 | `tasks/visual-polish.md` 海报墙质感 + 库页沉浸式 + 全局多彩背景 | `feat/visual-polish` | Claude（项目线程） | 327 | 方案已确认，实现中 |
 | `tasks/aether-multi-engine-comparison.md` | 见任务文件 | — | Build235（未出包） | 暂停中，自 2026-08 起未推进 |
 
