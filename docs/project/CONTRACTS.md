@@ -25,9 +25,12 @@
 - 已知限制：在关键帧间隔长的片源上（例如 4K HEVC，间隔可达约 9 秒），智能模式停手后会有 1–3 秒的可见回跳。这是“立即出画面 + 落点准确”的固有代价，换播放引擎也无法消除。`vd-lavc-framedrop=nonref` 在 VideoToolbox 硬解下对校准提速无可见效果，已撤回，不要重试。
 - 音量手势松手时上报最后写入的目标值，不读取尚未生效的 `outputVolume`。（Build307 真机通过）
 
-## PiP 🔒（BACKLOG #6 将重做）
+## PiP 🔒（Build320）
 
-- 当前是 Build173 架构：SampleBuffer 视觉桥接，MPV 持有播放、音频和时钟；进 PiP 时设 `vid=no`；PiP 的 X 按钮等于 `pauseAndSuspend`。（D008）用户已要求重做，由 BACKLOG #6 的任务修改本条。
+- 保持 Build173 架构：SampleBuffer 视觉桥接，MPV 持有播放、音频和时钟；进 PiP 时设 `vid=no`；PiP 的 X 按钮等于 `pauseAndSuspend`。（D008）单解码器方案（libmpv render API）已否决：render API 只有 OpenGL/SW，且后台不能用 GPU。
+- 切回 App：恢复 `vid` 后对音频位置做一次 `absolute+exact` seek，等 playback-restart 再交接；期间桥接画面冻结；MPV 就绪 0.4 秒后 gate 仍未释放就 replay surface 重试。
+- PiP 快进：MPV 落到关键帧（前一关键帧更近时也 snap），PiP 不做整 GOP 预解码；关键帧查询预算 150 ms。等待 MPV 落地期间忽略 AVKit 的 setPlaying(false)，其余系统暂停延后 150 ms，被 skip 取消。
+- 旋转：`CAMetalLayer.contentsGravity = .resizeAspect`，drawable 滞后时不拉伸。
 
 ## 导航 🔒
 

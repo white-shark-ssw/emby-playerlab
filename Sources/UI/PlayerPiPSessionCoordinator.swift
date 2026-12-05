@@ -433,6 +433,8 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
     private func beginReturnRendererRestore(targetPosition: Double) {
         guard !returnRendererReady, !returnRendererRestoreInProgress else { return }
         returnRendererRestoreInProgress = true
+        // MPV's resync seek mutes audio until it restarts (0.4-1.4 s in Build315 logs); hold the bridge frame meanwhile so it does not run ahead silently and jump back at handoff.
+        setReturnBridgeFrozen(behavior.exitIntent == .returnToPlayer && behavior.playback == .playing)
         restoreInlineRendererWhenForeground(targetPosition: targetPosition) { [weak self] success, actualPosition in
             guard let self else { return }
             self.returnRendererRestoreInProgress = false
@@ -498,6 +500,7 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
         if behavior.exitIntent == .returnToPlayer, returnSystemStopped, returnRendererReady, gateReleased {
             if let measurement = returnBridgeHandoffMeasurement() {
                 if abs(measurement.drift) <= 0.12 {
+                    setReturnBridgeFrozen(false)
                     DiagnosticsLogger.shared.playback("PiPState", "visual bridge handoff aligned driftMs=\(String(format: "%.1f", measurement.drift * 1000)) authority=\(String(format: "%.3f", measurement.authority)) bridge=\(String(format: "%.3f", measurement.bridge)) policy=no-periodic-sync action=crossfade")
                     beginVisualBridgeCrossfade(reason: "return-to-player") { [weak self] in self?.completeReturnAfterSystemStop() }
                     return
@@ -518,6 +521,13 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
 
         if behavior.exitIntent == .pauseAndSuspend, returnRendererReady, gateReleased {
             beginVisualBridgeCrossfade(reason: "paused-foreground") { [weak self] in self?.completePausedForegroundRestore() }
+            return
+        }
+
+        // Build317 log: MPV was ready but its drawable still had the pre-PiP orientation, the layout ack timed out and the gate held until the 4 s barrier timeout. A surface replay (what the retry does) fixes it at once.
+        if behavior.exitIntent == .returnToPlayer, returnRendererReady, !gateReleased, let readyHost = returnRendererReadyHostTime, CACurrentMediaTime() - readyHost > 0.4 {
+            DiagnosticsLogger.shared.playback("PiPState", "return presentation still held after renderer ready heldMs=\(String(format: "%.0f", (CACurrentMediaTime() - readyHost) * 1000)) action=replay-surface")
+            failReturnBarrier(reason: "presentation-held-after-renderer-ready")
             return
         }
 
@@ -554,6 +564,7 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
 
         if behavior.exitIntent == .returnToPlayer, returnSystemRestoreAccepted || returnSystemStopped {
             guard returnPostStopRetryCount < 3 else {
+                setReturnBridgeFrozen(false)
                 DiagnosticsLogger.shared.playback("PiPState", "return renderer unresolved reason=\(reason) retries=\(returnPostStopRetryCount) action=keep-live-samplebuffer-bridge")
                 return
             }
@@ -579,6 +590,7 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
         if controller?.isPictureInPictureActive == true {
             behavior.presentation = .active
             behavior.exitIntent = .none
+            setReturnBridgeFrozen(false)
             DiagnosticsLogger.shared.playback("PiPState", "return cancelled reason=\(reason) action=keep-pip")
         }
     }
@@ -719,6 +731,12 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
     private func syncTimebase(_ timebase: CMTimebase, to position: Double, playing: Bool) {
         CMTimebaseSetTime(timebase, time: CMTime(seconds: max(0, position), preferredTimescale: 60000))
         CMTimebaseSetRate(timebase, rate: playing ? 1 : 0)
+    }
+
+    private func setReturnBridgeFrozen(_ frozen: Bool) {
+        clock.setPlaying(!frozen && behavior.playback == .playing)
+        guard let timebase = controlTimebase else { return }
+        syncTimebase(timebase, to: clock.position(), playing: !frozen && behavior.playback == .playing)
     }
 
     private func syncTimebaseToClock() {
@@ -1103,6 +1121,7 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
         let now = CACurrentMediaTime()
         if behavior.seek.suppressesSystemPause(at: now) {
             DiagnosticsLogger.shared.playback("PiPState", "system-pause ignored reason=seek-transaction seek=\(String(describing: behavior.seek))")
+            controller?.invalidatePlaybackState()
             return
         }
         guard behavior.presentation == .active, behavior.exitIntent == .none else {
@@ -1116,8 +1135,9 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
             self.applyPlaybackState(.paused, reason: "system-pause")
         }
         pendingSystemPauseWorkItem = work
-        DispatchQueue.main.async(execute: work)
-        DiagnosticsLogger.shared.playback("PiPState", "system-pause arbitration=next-main-turn")
+        // AVKit sends setPlaying(false) ahead of each skip; on fast repeated skips it arrived ~100 ms before skipByInterval (Build308 log) and froze PiP. The skip callback cancels this item.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+        DiagnosticsLogger.shared.playback("PiPState", "system-pause arbitration=deferred-150ms")
     }
 
     func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {
