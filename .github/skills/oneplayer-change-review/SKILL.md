@@ -10,7 +10,7 @@ Use this workflow before and after changing source code.
 ## A. Preflight
 
 1. Resolve the task's exact Build / PR / branch / commit and relevant real-device evidence.
-2. Read `AGENTS.md`, `docs/project/START_HERE.md`, and the relevant module status/technical decisions.
+2. Read `AGENTS.md`, `docs/project/STATUS.md`, and the relevant sections of `docs/project/CONTRACTS.md` / `docs/project/BACKLOG.md`.
 3. Inspect the actual source definitions, callers, state owners, and logs/tests involved.
 4. Write down the invariant that is failing or the explicit behavior that must change.
 5. Decide the smallest code surface that can satisfy the requirement.

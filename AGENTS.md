@@ -1,220 +1,50 @@
-# OnePlayer AI Coding Rules
+# OnePlayer 协作规则
 
-This file is the repository-wide standing instruction for AI coding agents. It applies to all source changes unless a nearer, more specific instruction file explicitly overrides it.
+适用于所有参与本仓库的 AI 工具（Claude、Gemini/Antigravity、ChatGPT、Copilot 等）和人。本文件是唯一的规则入口，保持一页以内。
 
-## 0. Every final reply must trigger ChatGPT-Notify
+OnePlayer（仓库名 emby-playerlab）是 TrollStore 自用的原生 iOS Emby 播放器。媒体链路：Emby / STRM → HTTP 302 → 115/CDN → iPhone 直连。主力引擎是 MPV（MPVKit）。没有 Mac，构建全部走 GitHub Actions 出未签名 IPA，由用户在 iPhone 15 Pro Max / iOS 17.0 上真机验收。
 
-Every new OnePlayer session must read `docs/automation/CHATGPT_NOTIFY_RULES.md` before doing project work.
+## 1. 开工前只读这些
 
-**Every user-facing final reply must trigger exactly one completion notification before the final reply is emitted.** Do not filter by task importance, elapsed time, code changes, answer length, question type, CI/IPA activity, or whether the reply is only a greeting / simple fact / short clarification.
+1. 本文件。
+2. `docs/project/STATUS.md`：当前基线、进行中任务、已占用的 Build 号。
+3. 与任务相关时再读：`docs/project/CONTRACTS.md` 里对应模块那一段、`docs/project/BACKLOG.md` 里对应条目、自己的任务文件 `docs/project/tasks/<slug>.md`。
 
-Only non-final process messages are excluded: commentary, tool-progress updates, and incomplete “working/checking” messages do not trigger separate notifications.
+除非要追溯旧实验，不要读 `docs/archive/` 和 `docs/history/`，它们很大，只会浪费额度。
 
-The notification sequence is mandatory:
+## 2. 硬约束（任何任务都不能破坏）
 
-1. finish all work, validation, and required project-document updates;
-2. prepare the final answer;
-3. follow `docs/automation/CHATGPT_NOTIFY_RULES.md` to create the `BARK_NOTIFY_V1` top-level comment in `white-shark-ssw/ChatGPT-Notify` PR `#1`;
-4. immediately redact that same comment using the returned comment id;
-5. only then emit the final reply.
+- Deployment Target 保持 iOS 15.0；确有依赖要求时可以提高，但不得超过 iOS 17.0。
+- NAS 不得中转媒体字节。
+- 传输层以播放器的真实字节需求为准，禁止用 `目标时间 / 时长 × 文件大小` 推算 seek 字节位置。
+- Player / Transport / Cache / Emby Session 的生命周期不依赖 SwiftUI View。
+- 仓库里不写任何密码、Token、Bark Key、私有服务器地址或私有下载直链。
 
-Notification failure must not be fabricated as success. Follow the detailed failure/privacy rules in `docs/automation/CHATGPT_NOTIFY_RULES.md`.
+## 3. 改代码的纪律
 
-Repository-rule changes do not retroactively inject themselves into already-open conversations. An existing conversation that predates this rule must re-read `AGENTS.md` and `docs/automation/CHATGPT_NOTIFY_RULES.md` once before this guarantee can apply to subsequent replies in that conversation.
+- 先读真实源码和调用点，再动手；不编造 API、属性或框架行为。
+- 只做解决问题所需的最小改动，不顺手重构无关代码，不做纯格式化 diff。
+- 不为“以防万一”添加重试、兜底、定时器、看门狗或第二个状态所有者。每一个防御分支都要能说出它处理的是哪个具体失败。
+- `CONTRACTS.md` 中标 🔒 的是已验收的行为契约。改动前要说明原因；用户明确提出要改，就视为已授权。契约变了，要在同一个 PR 里更新 `CONTRACTS.md`。
+- 短语句保持在一行内。注释只写不显然的原因或契约。
 
-## 1. Read and route before changing code
+## 4. 任务流程
 
-Before editing:
+- 用户说做什么就做什么；只有确实无法判断对应哪个任务时才问。规则修改和功能开发不需要先声明“会话类型”。
+- 一个任务对应一个分支（`fix/<slug>`、`feat/<slug>`、`rules/<slug>` 等）、一个任务文件 `docs/project/tasks/<slug>.md`（模板见 `tasks/README.md`）和一个 PR。
+- 多人或多工具并行时，开工前先看 `STATUS.md` 的“进行中任务”。要改同一个文件或同一个状态所有者时，先向用户说明冲突风险。
+- 文档只改自己的任务文件。`STATUS.md` 只在三个时间点各改一行：开工登记、占用 Build 号、合并更新基线。
+- Build 号全局递增。准备出包前先在 `STATUS.md` 占号，避免并行时撞号。版本号和 Build 号要同时写进 `project.yml` 和 `Sources/Core/AppIdentity.swift`。
+- 任务明确后连续推进到可测 IPA 再交给用户。只有以下情况才中途停下：需要用户决定、需要用户提供信息或权限、需要真机测试、证据不足以支撑下一步改动、遇到外部阻塞。
+- 任务文件只在有续接价值的节点更新（分支/PR 确定、方案定了、出 IPA、拿到真机结果），不必每一步都写。
 
-1. Read `docs/project/START_HERE.md`.
-2. Read `docs/project/CURRENT_WORK.md` and route the session type first.
-3. Explicit routing aliases: `当前为规则会话` means Rules; `当前为开发会话` or `当前为功能会话` means Development/Feature. Clear equivalent wording has the same effect.
-4. A bare, concrete feature name such as `详情页优化` may identify both a Development/Feature session and an existing feature task, but only when it uniquely and strongly matches one Active development checkpoint through its Work ID, Task name, or explicit `Routing aliases / keywords`.
-5. If the user's current message does not clearly identify Rules vs Development/Feature, stop and ask the user to choose. Do not guess, activate a task, switch a branch, or start work until the user chooses.
-6. Session/task `Active` state is not sufficient routing evidence. Do not infer intent from prior-chat topic, recency, urgency, or model preference.
-7. Rules work uses `docs/project/CURRENT_WORK_RULES.md`.
-8. Development work first reads `docs/project/CURRENT_WORK_DEV.md`, then selects one concrete task under `docs/project/current/dev/<Work-ID>.md`.
-9. For an existing development task, selection priority is: exact Work ID → clear Task name → explicit `Routing aliases / keywords` → one uniquely explainable strong keyword match. If zero or multiple Active tasks match, or the match is only fuzzy semantic similarity, list candidates and ask the user to choose. Never create a new task merely because no existing task matched.
-10. Even one Active task is not enough to assume continuation when the user's message does not uniquely identify it.
-11. Before a concrete development task is selected, do not create or modify a development checkpoint and do not create, switch to, or reuse a feature branch.
-12. After a development task is selected, perform a resume identity guard before editing code: verify the checkpoint's branch / PR / head identity and any allocated Build/version/IPA candidate against current GitHub facts and other Active checkpoints. If there is a mismatch or duplicate branch/Build identity, stop and report it instead of guessing which record is correct.
-13. If the selected task is Active and the identity guard passes, resume from its recorded baseline and `Next exact action` instead of restarting from scratch. Do not modify another task's checkpoint.
-14. Read the current task's relevant entries in `docs/project/PROJECT_STATE.md`, `MODULE_STATUS.md`, and `TECHNICAL_DECISIONS.md`.
-15. Resolve the actual functional test baseline: Build / PR / branch / commit. Do not assume `main` is the latest runtime baseline.
-16. Inspect the real source definitions, call sites, state owners, and existing tests/logging before proposing a change.
-17. If the source contradicts the initial hypothesis, change the hypothesis instead of forcing the planned patch.
+## 5. 证据等级
 
-Do not invent API names, variables, functions, framework behavior, or source structure.
+代码已写 → CI 通过 → IPA 已出 → 真机通过 → 已合并 / 冻结。
 
-## 2. Evidence-first, minimal-change rule
+各级不得混用。CI 通过不代表运行时问题已解决；没有用户的真机反馈，不得写“已修复”或“稳定”。
 
-Only change code when there is a concrete reason supported by source, logs, a reproducible failure, an explicit requirement, or a verified compatibility constraint.
+## 6. 文档
 
-Prefer the smallest change that fixes the identified problem while preserving established behavior.
-
-Do not:
-
-- refactor unrelated code while fixing one issue;
-- add abstraction "for future use" without a current need;
-- add fallback paths, retries, timers, watchdogs, recovery loops, or duplicate state "just in case";
-- catch or suppress errors merely to make logs quiet;
-- preserve obsolete behavior through compatibility shims unless compatibility is actually required;
-- add a second owner for state already owned by another component;
-- rewrite stable code only because another style looks cleaner;
-- change public behavior without identifying which contract is intentionally changing.
-
-If no justified code change is found, report that conclusion instead of manufacturing a patch.
-
-## 3. Avoid over-defensive code
-
-Defensive behavior must correspond to a specific failure mode.
-
-For each new retry, fallback, timeout, guard, recovery branch, or state cache, be able to answer:
-
-- What concrete failure does this handle?
-- Which component owns the state?
-- What proves the normal path is insufficient?
-- How does the fallback terminate?
-- Could it hide the real bug or create a second authority?
-
-Prefer fixing the violated invariant at its owner rather than layering reconciliation around the symptom.
-
-## 4. Frozen OnePlayer contracts
-
-Check `docs/project/MODULE_STATUS.md` before touching a frozen module.
-
-Unless the current task genuinely requires it, do not change:
-
-- MPV fast Seek: one native `absolute+keyframes` seek;
-- no hidden `absolute+exact` corrective seek;
-- UnifiedTransport / Cache core semantics;
-- real player byte demand as transport authority;
-- iOS native Push/Pop and interactive-pop ownership;
-- PiP Build173 architecture and its known accepted return-tail limitation.
-
-Never reintroduce `targetTime / duration × fileSize` as a time-to-byte seek heuristic.
-
-Never make the NAS relay actual media bytes. Normal media flow remains Emby/STRM → HTTP 302 → 115/CDN → iPhone.
-
-## 5. Compatibility
-
-Target device: iPhone 15 Pro Max / iOS 17.0.
-
-Deployment Target should remain iOS 15.0 unless a required dependency or core API has a verified incompatibility. Explain the reason and attempted lower-version alternatives before raising it. Never raise the minimum above iOS 17.0.
-
-Prefer mature lower-version APIs, UIKit / AVFoundation equivalents, `if #available`, and conditional degradation for non-core features.
-
-Player, transport, cache, and Emby session lifecycles must not depend on SwiftUI view lifetime.
-
-## 6. P0 playback invariants
-
-Unrelated development must not regress:
-
-- immediate left/right double-tap rewind/forward;
-- rapid repeated double-tap response without debounce accumulation;
-- configurable jump duration;
-- STRM / HTTP 302;
-- 115/CDN direct client playback;
-- Range / 206;
-- session cache;
-- Emby progress / Resume sync;
-- abnormal short-media / premature-EOF tolerance;
-- playback diagnostics;
-- MPV main playback path.
-
-## 7. Source and style discipline
-
-- Preserve existing real API names and state ownership.
-- Keep naturally short Swift statements/calls on one line; do not fragment them needlessly.
-- Avoid broad formatting-only diffs.
-- Do not silently change unrelated behavior while solving the requested task.
-- Comments should explain non-obvious reasons or contracts, not restate obvious code.
-
-## 8. Parallel development discipline
-
-Multiple feature-development sessions are allowed only with task isolation.
-
-Each Active feature task must have:
-
-- a unique Work ID;
-- its own `docs/project/current/dev/<Work-ID>.md` checkpoint;
-- stable `Routing aliases / keywords` for safe human-friendly task selection;
-- its own development branch;
-- its own PR once it reaches review/test stage;
-- a unique Build/version candidate identity when a test build is allocated.
-
-Two Active feature tasks must never share the same development branch.
-
-Before creating a new parallel feature task, inspect every other Active development checkpoint for overlap in files/modules, state owners, Frozen contracts, or dependencies.
-
-If two tasks may modify the same source file, the same state owner, a shared Frozen/P0 core path, or one depends on another unmerged task, do not silently proceed in parallel. Tell the user there is a conflict risk. Prefer serial work; if dependency work is intentional, record it explicitly as stacked/dependent work.
-
-Git mergeability is not proof that parallel architectural state ownership is safe.
-
-Before assigning a test Build/version candidate, inspect `docs/project/BUILD_TEST_INDEX.md`, other Active development checkpoints, and existing CI/IPA candidates. Do not reuse a Build number or IPA candidate name already allocated to another Active task. Once an Active task records a candidate, treat that identity as reserved until the task explicitly releases/completes it and project state is updated.
-
-Before final CI/IPA/merge, check whether the target branch advanced due to another parallel task. If synchronization materially changes the code or dependencies, rerun affected validation. Old CI does not prove the synchronized code passes.
-
-## 9. Validation discipline
-
-Before claiming success:
-
-1. Review the diff for unintended scope expansion.
-2. Check availability/minimum-iOS implications for any new API or dependency.
-3. Run the narrowest meaningful validation first.
-4. Do not spend GitHub Actions builds on every tiny intermediate edit when static/source validation is sufficient.
-5. Run the necessary final CI/IPA workflow when the task reaches a testable baseline.
-
-### Continuous execution to a testable artifact
-
-Once a development task is unambiguous and all necessary routing, resume-identity, branch/Build collision, source/state-owner, Frozen/P0, evidence, and other pre-change checks have passed, **continue autonomously within the current environment's real execution capabilities until a user-testable Artifact/IPA exists and the applicable version, Build, Candidate, source, and Artifact identities have been verified.**
-
-Do not stop merely because code is written, a check passed, a commit/push was completed, a PR exists or advanced, CI was started or passed, a checkpoint was refreshed, or packaging is being prepared, and then wait for the user to say `继续`. These are ordinary intermediate states. A checkpoint preserves recoverability; it is not a normal handoff gate.
-
-A development task may stop before Artifact/IPA handoff only when at least one of these is real and material:
-
-- a decision, information, authorization, credential, permission, test input, or real-device operation must genuinely come from the user;
-- the current evidence contains a real conflict or ambiguity that cannot be resolved safely from repository facts;
-- evidence is insufficient to justify the next code change, select between materially different directions, or claim a testable candidate without guessing;
-- an external blocker such as unavailable CI/infrastructure, a failed required service, or an unresolvable dependency prevents further progress;
-- the current environment genuinely lacks a capability required for the next step.
-
-When evidence is insufficient, do not manufacture a patch merely to preserve forward motion. Record what is known, what is missing, and the exact evidence or user/runtime action needed next.
-
-Otherwise, continue through the applicable implementation, validation, commit/push, PR, CI, Artifact/IPA generation, artifact retrieval/inspection, and identity checks without asking for an intermediate `continue`. Before handing the build to the user, verify the applicable product version, Build number, Candidate identity, branch/PR/head or tested source commit, Artifact identity/digest, IPA/package identity, and MinOS. The normal handoff point is then **Runtime/real-device testing**.
-
-This rule does not authorize bypassing evidence, minimal-change, Frozen/P0, compatibility, or parallel-task guards. A generated and identity-verified Artifact/IPA is still only `IPA produced`; it must never be described as `Real-device tested` or `Stable / frozen` until the required user/runtime evidence exists.
-
-Always distinguish:
-
-- Code written
-- CI passed
-- IPA produced
-- Real-device tested
-- Stable / frozen
-
-Never describe CI success as proof that a runtime bug is solved.
-
-## 10. Documentation and handoff are part of the change
-
-For every important implementation, CI/IPA baseline, real-device result, architectural decision, rejection, freeze, or compatibility change, update the relevant files in `docs/project/` in the same work cycle.
-
-For any multi-step task, create the correct checkpoint early enough to survive an unexpected conversation/context or execution limit. Do not wait until CI, packaging, a final conclusion, the user predicting a limit, or an explicit handoff request.
-
-- Rules work uses only `docs/project/CURRENT_WORK_RULES.md`.
-- Each development task uses only its own `docs/project/current/dev/<Work-ID>.md`.
-- Rules and multiple development tasks may all be Active at the same time.
-- Never overwrite, reset, merge, or repurpose another task's checkpoint because the current task finishes.
-- Never create/activate a checkpoint until session type and concrete task identity are unambiguous.
-
-As soon as the task goal and a usable real baseline/working direction are known, create the first checkpoint. Continuous autonomous execution does **not** permit delaying checkpoint creation until CI, Artifact/IPA production, or the final conclusion.
-
-Refresh the selected checkpoint only at substantive milestones that have independent continuation value. At minimum, keep the checkpoint sufficiently current to recover the task's branch/head/candidate identity, `Completed`, `Validation state`, `Pending`, and `Next exact action`. Useful refresh points include a confirmed baseline/branch/head/candidate, the first effective patch or rule decision, a material direction/evidence change, CI/Artifact state that changes the next action, or a new user real-device result.
-
-Prefer to piggyback checkpoint updates on GitHub writes that are already necessary for the task when the checkpoint state has materially changed. Do not create a separate GitHub write for every tiny edit, command, check, or micro-step. Pace checkpoints so that an unexpected context/execution cutoff should lose at most one small meaningful milestone rather than the whole implementation-to-CI/packaging span.
-
-For non-atomic GitHub write chains such as blob → tree → commit → ref, do not checkpoint each individual write. Treat the chain as one potential resumable group: only after a set of steps has produced reusable persistent identity such as blob/tree/commit SHA, a confirmed branch head, Build/Candidate, or Artifact ID **and** that durable state materially changes `Next exact action` should the group's partial completion be batched into one checkpoint update. Do not write one checkpoint per blob/tree/commit/ref operation, and do not leave an already reusable durable identity unrecorded across multiple independently resumable stages. Any new session should be able to continue directly from the latest GitHub checkpoint's recorded identities and `Next exact action` without relying on transient state from the prior conversation.
-
-When a development task finishes, move durable conclusions into the long-term project documents and remove only that task's current checkpoint. When a rules task finishes, move durable rules into permanent rule files and reset only `CURRENT_WORK_RULES.md` to Idle.
-
-Do not wait for the user to request documentation maintenance or session handoff.
+- 任务文件保持简短：目标、分支/PR、当前状态、下一步、关键结论和否决过的方案。长日志、校验和细节放在 PR 或 CI 里，不要堆进文档。
+- 任务完成合并后，把需要长期保留的结论压缩成 1–3 行写进 `CONTRACTS.md`，在 `STATUS.md` 更新基线，然后删除任务文件。

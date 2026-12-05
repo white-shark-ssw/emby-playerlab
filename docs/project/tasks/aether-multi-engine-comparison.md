@@ -1,6 +1,6 @@
 # DEV-aether-multi-engine-comparison
 
-- **Status:** Active
+- **Status:** 暂停（自 2026-08 起未推进；Build235 占号未出包）。2026-12 规则精简后迁移到 `docs/project/tasks/`，正文保持原样，其中对旧文档的引用见 `docs/archive/project-2026-10/`。
 - **Work ID:** `DEV-aether-multi-engine-comparison`
 - **Routing aliases / keywords:** `Aether内核 / Aether引擎 / Aether接入 / 播放引擎选择 / 多引擎对比 / Aether`
 - **Task:** 将 AetherEngine 接入正常 OnePlayer App，并继续使用现有“播放设置 → 播放器引擎”入口人工选择 Aether，与 MPV 做真机对比。**MDK 按用户最新要求暂缓，本阶段不处理。**
