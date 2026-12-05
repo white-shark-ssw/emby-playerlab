@@ -25,7 +25,8 @@ struct ServerListView: View {
                             .clipShape(Circle())
                     }
                 }
-                .padding(.top, 6)
+                .padding(.top, 26)
+                .padding(.bottom, 4)
 
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
