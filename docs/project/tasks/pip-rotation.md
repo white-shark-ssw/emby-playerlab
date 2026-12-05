@@ -3,7 +3,7 @@
 - 目标：#5 横竖屏切换时画面不再短暂出屏；#6 从 PiP 回到 App 不黑屏，PiP 中快进时画面与声音同步。以真机验收为准。
 - 分支 / PR：`feat/pip-rotation`
 - Build / 版本：Build308（#5）、Build312（#6 第一轮）/ 0.15.41
-- 证据等级：IPA 已出（#5，Build308，Actions run 47538377032）
+- 证据等级：IPA 已出（#5 Build308 run 47538377032；#6 Build312 run 47541421734）
 - 负责人 / 工具：用户本人的 Claude
 
 ## 方案
