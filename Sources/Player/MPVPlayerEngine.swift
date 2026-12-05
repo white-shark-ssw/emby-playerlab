@@ -138,7 +138,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
     ]
     private var renderBudgetBaseline: [String: String]?
     private var renderBudgetDisplayFPS = Double(max(60, UIScreen.main.maximumFramesPerSecond))
-    private var renderBudgetEnhancementRequested = false
+    private var requestedEnhancementFeatures: [VideoEnhancementFeature] = []
 
     private struct EnhancementBaseline {
         let scale: String
@@ -442,10 +442,9 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             )
 
             if self.lastPresentationTimingSignature == timingSignature {
-                self.renderBudgetEnhancementRequested = !plan.requestedEnhancementFeatures.isEmpty
-                self.refreshRenderBudget(handle: handle)
+                self.requestedEnhancementFeatures = plan.requestedEnhancementFeatures
                 let enhancementStartedAt = CACurrentMediaTime()
-                let activeEnhancementFeatures = self.applyVideoEnhancement(handle: handle, requested: plan.requestedEnhancementFeatures)
+                let activeEnhancementFeatures = self.refreshRenderBudget(handle: handle).activeEnhancementFeatures
                 let enhancementApplyMs = (CACurrentMediaTime() - enhancementStartedAt) * 1000
                 let actualSync = self.getStringProperty(handle: handle, name: "video-sync") ?? "unknown"
                 let actualInterpolation = self.getStringProperty(handle: handle, name: "interpolation") ?? "no"
@@ -503,11 +502,9 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             self.lastPresentationTimingSignature = timingSignature
 
             self.renderBudgetDisplayFPS = displayFPS
-            self.renderBudgetEnhancementRequested = !plan.requestedEnhancementFeatures.isEmpty
-            let renderBudgeted = self.refreshRenderBudget(handle: handle)
-
+            self.requestedEnhancementFeatures = plan.requestedEnhancementFeatures
             let enhancementStartedAt = CACurrentMediaTime()
-            let activeEnhancementFeatures = self.applyVideoEnhancement(handle: handle, requested: plan.requestedEnhancementFeatures)
+            let (renderBudgeted, activeEnhancementFeatures) = self.refreshRenderBudget(handle: handle)
             let enhancementApplyMs = (CACurrentMediaTime() - enhancementStartedAt) * 1000
             let actualSync = self.getStringProperty(handle: handle, name: "video-sync") ?? "unknown"
             let actualInterpolation = self.getStringProperty(handle: handle, name: "interpolation") ?? "no"
@@ -542,13 +539,20 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
     }
 
     /// 按 MPV 实测的分辨率、容器帧率和当前倍速决定是否省算力渲染。文件加载和每次换倍速时都要重新判断：续播起步不一定会走倍速计划。
+    /// 超预算时省算力渲染优先于画质增强：增强在 4K120 上每帧 16 ms（Build355），开着只会丢帧。
+    /// 两套设置都改 scale/cscale，所以先撤掉要关的一方再开另一方，各自记下的原值才是真的原值。
     @discardableResult
-    private func refreshRenderBudget(handle: OpaquePointer) -> Bool {
+    private func refreshRenderBudget(handle: OpaquePointer) -> (renderBudgeted: Bool, activeEnhancementFeatures: [VideoEnhancementFeature]) {
         let pixels = Double(integerProperty(handle: handle, name: "width") * integerProperty(handle: handle, name: "height"))
         let sourceFPS = Double(getStringProperty(handle: handle, name: "container-fps") ?? "") ?? Double(getStringProperty(handle: handle, name: "estimated-vf-fps") ?? "") ?? 0
         let speed = Double(getStringProperty(handle: handle, name: "speed") ?? "") ?? 1
         let renderedFPS = min(sourceFPS * speed, renderBudgetDisplayFPS)
-        return applyRenderBudget(handle: handle, enabled: !renderBudgetEnhancementRequested && pixels * renderedFPS > Self.fullQualityPixelRate)
+        if pixels * renderedFPS > Self.fullQualityPixelRate {
+            _ = applyVideoEnhancement(handle: handle, requested: [])
+            return (applyRenderBudget(handle: handle, enabled: true), [])
+        }
+        _ = applyRenderBudget(handle: handle, enabled: false)
+        return (false, applyVideoEnhancement(handle: handle, requested: requestedEnhancementFeatures))
     }
 
     /// 返回是否处于省算力渲染。进入时记下原值，退出时恢复。
@@ -1018,6 +1022,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         snapshot = PlayerSnapshot()
         enhancementBaseline = nil
         renderBudgetBaseline = nil
+        requestedEnhancementFeatures = []
         lastPresentationTimingSignature = nil
         pictureInPictureVideoTrackSuspended = false
         pictureInPictureSeekLandingHandler = nil
@@ -1051,6 +1056,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         isStopping = false
         enhancementBaseline = nil
         renderBudgetBaseline = nil
+        requestedEnhancementFeatures = []
         lastPresentationTimingSignature = nil
         pictureInPictureVideoTrackSuspended = false
         pictureInPictureSuspendedVideoID = nil
@@ -1214,8 +1220,8 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             if !externalSubtitles.isEmpty { DiagnosticsLogger.shared.log("MPVSubtitle", "external added count=\(externalSubtitles.count) titles=\(externalSubtitles.map(\.title).joined(separator: "|"))") }
             setProperty(handle: handle, name: MPVAdjustableProperty.subtitleScale.rawValue, value: MPVAdjustableProperty.subtitleScale.format(subtitleStyle.scale))
             setProperty(handle: handle, name: MPVAdjustableProperty.subtitlePosition.rawValue, value: MPVAdjustableProperty.subtitlePosition.format(subtitleStyle.mpvPosition))
-            let renderBudgeted = refreshRenderBudget(handle: handle)
-            DiagnosticsLogger.shared.log("MPVRenderBudget", "reason=file-loaded active=\(renderBudgeted) size=\(integerProperty(handle: handle, name: "width"))x\(integerProperty(handle: handle, name: "height")) containerFPS=\(getStringProperty(handle: handle, name: "container-fps") ?? "nil")")
+            let renderBudgeted = refreshRenderBudget(handle: handle).renderBudgeted
+            DiagnosticsLogger.shared.log("MPVRenderBudget", "reason=file-loaded active=\(renderBudgeted) enhancementRequested=\(requestedEnhancementFeatures.map(\.rawValue).joined(separator: ",")) size=\(integerProperty(handle: handle, name: "width"))x\(integerProperty(handle: handle, name: "height")) containerFPS=\(getStringProperty(handle: handle, name: "container-fps") ?? "nil")")
             frameHealthChain &+= 1
             scheduleFrameHealthSample(handle: handle, chain: frameHealthChain, previous: nil)
             if let session = sharedTransportSession, let bridge = streamBridge { startKeyframeIndexSupport(session: session, contentLength: bridge.contentLength) }
