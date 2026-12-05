@@ -33,7 +33,7 @@ OnePlayer（仓库名 emby-playerlab）是 TrollStore 自用的原生 iOS Emby �
 - 用户说做什么就做什么；只有确实无法判断对应哪个任务时才问。规则修改和功能开发不需要先声明“会话类型”。
 - 一个任务对应一个分支（`fix/<slug>`、`feat/<slug>`、`rules/<slug>` 等）、一个任务文件 `docs/project/tasks/<slug>.md`（模板见 `tasks/README.md`）和一个 PR。
 - 多人或多工具并行时，开工前先看 `STATUS.md` 的“进行中任务”。要改同一个文件或同一个状态所有者时，先向用户说明冲突风险。
-- 文档只改自己的任务文件。`STATUS.md` 只在三个时间点各改一行：开工登记、占用 Build 号、合并更新基线。
+- 文档只改自己的任务文件。`STATUS.md` 只在三个时间点各改一行：开工登记、占用 Build 号、合并更新基线。这三种修改**直接提交到 `main`**（提交前先拉取最新的 `main`），不要放在功能分支里，这样其他人能立刻看到。
 - Build 号全局递增。准备出包前先在 `STATUS.md` 占号，避免并行时撞号。版本号和 Build 号要同时写进 `project.yml` 和 `Sources/Core/AppIdentity.swift`。
 - 出包：在 GitHub Actions 手动运行 **Build IPA**，`ref` 填自己的分支。命令行写法：`gh api repos/white-shark-ssw/emby-playerlab/actions/workflows/build-ipa.yml/dispatches -f ref=main -f 'inputs[ref]=<分支>'`。产物名为 `OnePlayer-<版本>-build<N>-<分支>`。不要再新建 `ci/buildNNN` 分支或一次性 workflow。
 - 任务明确后连续推进到可测 IPA 再交给用户。只有以下情况才中途停下：需要用户决定、需要用户提供信息或权限、需要真机测试、证据不足以支撑下一步改动、遇到外部阻塞。
