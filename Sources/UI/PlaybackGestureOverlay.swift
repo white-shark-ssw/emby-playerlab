@@ -135,6 +135,8 @@ struct PlaybackGestureOverlay: UIViewRepresentable {
         private var adjustmentStartValue: Double = 0
         private var lastAppliedAdjustmentTick = -1
         private var lastVolumeTick = -1
+        /// 本次手势最后写入的音量。MPVolumeView 异步生效，松手时读 outputVolume 可能还是旧值。
+        private var lastAppliedVolume: Double?
         private let adjustmentStep = 0.01
         private let volumeTickHaptics = PlaybackVolumeTickHaptics()
 
@@ -300,6 +302,7 @@ struct PlaybackGestureOverlay: UIViewRepresentable {
             case .volume:
                 volumeSlider?.setValue(Float(value), animated: false)
                 volumeSlider?.sendActions(for: .valueChanged)
+                lastAppliedVolume = value
                 guard volumeHapticsEnabled else { return }
                 let tick = Int((value / adjustmentStep).rounded())
                 if tick != lastVolumeTick {
@@ -314,7 +317,17 @@ struct PlaybackGestureOverlay: UIViewRepresentable {
             let value: Double
             switch activeAdjustment {
             case .brightness: value = quantized(Double(UIScreen.main.brightness))
-            case .volume: value = quantized(Double(AVAudioSession.sharedInstance().outputVolume))
+            case .volume:
+                let systemVolume = Double(AVAudioSession.sharedInstance().outputVolume)
+                value = lastAppliedVolume ?? quantized(systemVolume)
+                if let target = lastAppliedVolume {
+                    // 诊断：确认系统是否接受 1% 级别的音量，还是会量化到整档。
+                    DiagnosticsLogger.shared.log("VolumeGesture", "end target=\(String(format: "%.3f", target)) systemAtEnd=\(String(format: "%.3f", systemVolume))")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        DiagnosticsLogger.shared.log("VolumeGesture", "settled target=\(String(format: "%.3f", target)) system=\(String(format: "%.3f", AVAudioSession.sharedInstance().outputVolume))")
+                    }
+                }
+                lastAppliedVolume = nil
             }
             onAdjustmentEnded(activeAdjustment, value)
             self.activeAdjustment = nil

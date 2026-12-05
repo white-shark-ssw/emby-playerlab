@@ -4,6 +4,7 @@ struct PlayerSettingsView: View {
     @AppStorage(PlayerPreferenceKeys.enginePreference) private var enginePreference = PlayerEnginePreference.defaultPreference.rawValue
     @AppStorage(PlayerPreferenceKeys.backwardSeconds) private var backwardSeconds = 10
     @AppStorage(PlayerPreferenceKeys.forwardSeconds) private var forwardSeconds = 10
+    @AppStorage(PlayerPreferenceKeys.seekPrecision) private var seekPrecision = SeekPrecisionMode.defaultMode.rawValue
     @AppStorage(PlayerPreferenceKeys.bufferPreset) private var bufferPreset = BufferPreset.balanced.rawValue
     @AppStorage(PlayerPreferenceKeys.orientationPolicy) private var orientationPolicy = PlaybackOrientationPolicy.adaptive.rawValue
     @AppStorage(PlayerPreferenceKeys.temporaryPlaybackRate) private var temporaryPlaybackRate = 2.0
@@ -44,6 +45,9 @@ struct PlayerSettingsView: View {
                     }
                     Picker("双击快进", selection: $forwardSeconds) {
                         ForEach(seekIntervals, id: \.self) { Text("\($0) 秒").tag($0) }
+                    }
+                    Picker("双击跳转精度", selection: $seekPrecision) {
+                        ForEach(SeekPrecisionMode.allCases) { Text($0.title).tag($0.rawValue) }
                     }
                     Picker("长按临时倍速", selection: $temporaryPlaybackRate) {
                         ForEach(temporaryRates, id: \.self) { Text(rateTitle($0)).tag($0) }
