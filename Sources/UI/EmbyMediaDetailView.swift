@@ -715,7 +715,9 @@ struct EmbyMediaDetailView: View {
 
     @ViewBuilder
     private var mediaSourceSummarySection: some View {
-        if let source = model.primaryMediaSource, let mediaItem = model.mediaMetadataItem {
+        if let source = model.selectedMediaSource, let mediaItem = model.mediaMetadataItem {
+            VStack(spacing: 10) {
+            if model.mediaSources.count > 1 { mediaVersionPicker }
             Button {
                 guard let path = source.path, !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
                 withAnimation(.easeInOut(duration: 0.20)) { showRawMediaPath.toggle() }
@@ -752,8 +754,55 @@ struct EmbyMediaDetailView: View {
                 .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
             .buttonStyle(.plain)
+            }
             .padding(.horizontal, 20)
         }
+    }
+
+    private var mediaVersionPicker: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(model.mediaSources) { source in
+                    let selected = source.id == model.selectedMediaSource?.id
+                    Button {
+                        guard !selected else { return }
+                        DetailHaptics.selection()
+                        showRawMediaPath = false
+                        model.selectedMediaSourceID = source.id
+                    } label: {
+                        Text(mediaVersionLabel(source))
+                            .font(.footnote.weight(selected ? .semibold : .regular))
+                            .foregroundColor(selected ? .white : .primary.opacity(0.86))
+                            .lineLimit(1)
+                            .padding(.horizontal, 14)
+                            .frame(height: 34)
+                            .background(Capsule().fill(selected ? Color.accentColor : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06)))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func mediaVersionLabel(_ source: MediaSource) -> String {
+        let video = source.mediaStreams?.first(where: { $0.type?.caseInsensitiveCompare("Video") == .orderedSame })
+        var parts: [String] = []
+        if let width = video?.width, let height = video?.height {
+            switch max(width, height * 16 / 9) {
+            case 3200...: parts.append("4K")
+            case 2200..<3200: parts.append("2K")
+            case 1700..<2200: parts.append("1080p")
+            case 1100..<1700: parts.append("720p")
+            default: parts.append("\(height)p")
+            }
+        }
+        if let range = video?.videoRangeType ?? video?.videoRange, !range.isEmpty, range.caseInsensitiveCompare("SDR") != .orderedSame {
+            parts.append(range.uppercased().contains("DOVI") ? "DV" : "HDR")
+        }
+        if let codec = video?.codec, !codec.isEmpty { parts.append(codec.uppercased()) }
+        if let bitrate = source.bitrate ?? video?.bitRate, bitrate > 0 { parts.append(formatMediaBitRate(bitrate)) }
+        if let size = source.size, size > 0 { parts.append(formatMediaSize(size)) }
+        return parts.isEmpty ? (source.name ?? source.container?.uppercased() ?? "版本") : parts.joined(separator: " · ")
     }
 
     private func mediaSourceDisplayName(_ source: MediaSource, item: LibraryItem) -> String {
@@ -1052,6 +1101,7 @@ final class EmbyMediaDetailViewModel: ObservableObject {
     @Published var selectedSource: ResolvedPlaybackSource?
     @Published var mediaSources: [MediaSource] = []
     @Published var mediaMetadataItem: LibraryItem?
+    @Published var selectedMediaSourceID: String?
     private var mediaPlaySessionId: String?
     private var mediaPlaybackInfoLoadedAt: Date?
     @Published private var desiredFavorite: Bool
@@ -1094,8 +1144,9 @@ final class EmbyMediaDetailViewModel: ObservableObject {
     var displayedPlayed: Bool { desiredPlayed }
     var normalizedOverview: String? { normalizedOverview(for: item) }
     var primaryMediaSource: MediaSource? { mediaSources.first(where: { $0.supportsDirectPlay == true }) ?? mediaSources.first }
+    var selectedMediaSource: MediaSource? { mediaSources.first(where: { $0.id == selectedMediaSourceID }) ?? primaryMediaSource }
     var mediaStreams: [MediaStream] {
-        let streams = primaryMediaSource?.mediaStreams ?? []
+        let streams = selectedMediaSource?.mediaStreams ?? []
         func priority(_ stream: MediaStream) -> Int {
             switch stream.type?.lowercased() {
             case "video": return 0
@@ -1463,6 +1514,7 @@ final class EmbyMediaDetailViewModel: ObservableObject {
         try Task.checkCancellation()
         guard let mediaItem else {
             mediaSources = []
+            selectedMediaSourceID = nil
             mediaMetadataItem = nil
             mediaPlaySessionId = nil
             mediaPlaybackInfoLoadedAt = nil
@@ -1471,6 +1523,7 @@ final class EmbyMediaDetailViewModel: ObservableObject {
         do {
             let info = try await client.playbackInfo(itemId: mediaItem.id)
             try Task.checkCancellation()
+            if mediaMetadataItem?.id != mediaItem.id { selectedMediaSourceID = nil }
             mediaSources = info.mediaSources
             mediaMetadataItem = mediaItem
             mediaPlaySessionId = info.playSessionId
@@ -1601,15 +1654,17 @@ final class EmbyMediaDetailViewModel: ObservableObject {
             }()
 
             let resolved: ResolvedPlaybackSource
+            // 用户在详情页选过版本时播放该版本；只对当前已加载的条目生效。
+            let chosenSourceID = mediaMetadataItem?.id == mediaItem.id ? selectedMediaSourceID : nil
             if mediaMetadataItem?.id == mediaItem.id,
-               let cachedSource = mediaSources.first(where: { $0.supportsDirectPlay == true }) ?? mediaSources.first,
+               let cachedSource = selectedMediaSource,
                let loadedAt = mediaPlaybackInfoLoadedAt,
                Date().timeIntervalSince(loadedAt) <= 60 {
                 resolved = try client.resolvePlaybackSource(itemId: mediaItem.id, itemName: mediaItem.name, mediaSource: cachedSource, playSessionId: mediaPlaySessionId, initialPlaybackPositionTicks: initialTicks)
                 DiagnosticsLogger.shared.playback("StartupFastPath", "click source reused item=\(mediaItem.id) playbackInfoAgeMs=\(Int(Date().timeIntervalSince(loadedAt) * 1000)) resumeTicks=\(initialTicks)")
             } else {
                 let info = try await client.playbackInfo(itemId: mediaItem.id)
-                guard let source = info.mediaSources.first(where: { $0.supportsDirectPlay == true }) ?? info.mediaSources.first else { throw EmbyAPIError.noMediaSource }
+                guard let source = info.mediaSources.first(where: { $0.id == chosenSourceID }) ?? info.mediaSources.first(where: { $0.supportsDirectPlay == true }) ?? info.mediaSources.first else { throw EmbyAPIError.noMediaSource }
                 resolved = try client.resolvePlaybackSource(itemId: mediaItem.id, itemName: mediaItem.name, mediaSource: source, playSessionId: info.playSessionId, initialPlaybackPositionTicks: initialTicks)
                 DiagnosticsLogger.shared.playback("StartupFastPath", "click source refreshed item=\(mediaItem.id) resumeTicks=\(initialTicks)")
             }
