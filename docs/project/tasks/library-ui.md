@@ -3,7 +3,7 @@
 - 目标：修复混合/剧集库排序（BACKLOG #1）、修复详情页/库页面顶部栏偶发异常（BACKLOG #2），并删除未引用的旧视图死代码；交付可测 IPA 与 PR，待真机验收。
 - 分支 / PR：`fix/library-ui` / PR #298
 - Build / 版本：0.15.42 / Build313（前序 Build309；已在 STATUS.md 占号）
-- 证据等级：代码已写（待 Build313 出包与真机验收）
+- 证据等级：IPA 已出（待真机验收）
 - 负责人 / 工具：Antigravity (Gemini)
 
 ## 方案
@@ -20,11 +20,11 @@
 
 ## 进展与结论
 - 2026-12-05：Build309（`0.15.42`）出包并真机测试；顶部栏与其他项暂未发现问题，但混合库实测暴露根因：Emby 对混合库中的 `Movie`/`Video` 项 `DateLastContentAdded` 为空，把「加入日期」隐式映射为 `DateLastContentAdded,SortName` 会导致全部退化成按 `SortName` 排序，无法按真实 `DateCreated` 排序。
-- 2026-12-05：修正为所有库「加入日期」直走 `DateCreated,SortName`，仅剧集库（`tvshows`）在菜单中额外提供「剧集更新日期」（`DateLastContentAdded,DateCreated,SortName`）。
+- 2026-12-05：Build313（`0.15.42`，commit `4dacd1b`，run `47543829155`）出包通过：`PosterWallRegression` 56/56、`DetailLoadingRegression` 10/10 全部通过，已产出 `OnePlayer-0.15.42-build313-library-ui`；所有库「加入日期」直走 `DateCreated,SortName`，仅剧集库（`tvshows`）额外提供「剧集更新日期」。
 
 ## 否决过的方案
 - 将根页面改为始终显示透明 44pt 导航栏：会增加顶部安全区 44pt 并遮挡首页轮播/自定义顶部栏按钮，破坏首页（Build293）与 Dock（Build294）已验收布局。
 - 将混合库的「加入日期」隐式改为 `DateLastContentAdded,SortName`：真机实测 Emby 混合库中的 `Movie`/`Video` 没有 `DateLastMediaAdded`，全部并列空值导致退化为按 `SortName` 排序。
 
 ## 下一步
-- 占新 Build 号并重出 IPA，请用户真机对比同一混合库的「加入日期 / 降序」排序结果。
+- 等待用户在真机上验收 Build313（重点核对同一混合库「加入日期 / 降序」与对比 App 一致）。
