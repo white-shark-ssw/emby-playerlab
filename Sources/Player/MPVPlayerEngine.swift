@@ -58,6 +58,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
     private var keyframeIndex: OnePlayerKeyframeIndex?
     private static let keyframeIndexRetryDelays: [TimeInterval] = [1, 2, 4, 8, 16]
     private static let keyframeLookupBudgetMs: Double = 20
+    private static let pictureInPictureKeyframeLookupBudgetMs: Double = 150
     /// 智能模式下关键帧落点允许的偏差；在此范围内不再精确校准。
     private static let smartSeekTolerance: Double = 1.0
     private let sharedTransportSession: TransportDataSession?
@@ -623,6 +624,8 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         // 拖动进度条（.absolute）和 PiP 中的 seek 保持原有关键帧路径（PiP 的 seek 由 PiP 任务单独处理）；其余双击按用户选择的精度模式走。
         let precision: SeekPrecisionMode = direction == .absolute || pictureInPictureVideoTrackSuspended ? .fast : SeekPrecisionMode.current
         let mode = precision == .exact ? "absolute+exact" : "absolute+keyframes"
+        // In PiP a missed keyframe lookup costs a whole-GOP preroll in the PiP layer (Build317 log: picture stuck while audio moved), which is far slower than waiting for the lookup.
+        let keyframeLookupBudgetMs = pictureInPictureVideoTrackSuspended ? Self.pictureInPictureKeyframeLookupBudgetMs : Self.keyframeLookupBudgetMs
         seekGeneration &+= 1
         let seekID = seekGeneration
         let requestedAt = CACurrentMediaTime()
@@ -658,7 +661,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
                 } else { keyframeAction = "session-gap-nearest-previous-no-change" }
             } else if let index = self.claimKeyframeLookupIndex() {
                 let preflightStartedAt = CACurrentMediaTime()
-                let race = await self.runKeyframeLookup(index: index, target: target)
+                let race = await self.runKeyframeLookup(index: index, target: target, budgetMs: keyframeLookupBudgetMs)
                 keyframeLookupMs = (CACurrentMediaTime() - preflightStartedAt) * 1000
                 switch race {
                 case .timeout: keyframeAction = "fallback-time-budget"
@@ -715,7 +718,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
                 let previousText = finalPreviousKeyframe.map { String(format: "%.3f", $0) } ?? "none"
                 let nextText = finalNextKeyframe.map { String(format: "%.3f", $0) } ?? "none"
                 let nearestText = finalNearestKeyframe.map { String(format: "%.3f", $0) } ?? "none"
-                DiagnosticsLogger.shared.log("MPVFastSeek", "id=\(seekID) phase=preflight requestedTarget=\(String(format: "%.3f", target)) dispatchTarget=\(String(format: "%.6f", finalDispatchTarget)) previous=\(previousText) next=\(nextText) nearest=\(nearestText) keyframeLookupMs=\(String(format: "%.1f", keyframeLookupMs)) budgetMs=\(String(format: "%.0f", Self.keyframeLookupBudgetMs)) action=\(finalKeyframeAction)")
+                DiagnosticsLogger.shared.log("MPVFastSeek", "id=\(seekID) phase=preflight requestedTarget=\(String(format: "%.3f", target)) dispatchTarget=\(String(format: "%.6f", finalDispatchTarget)) previous=\(previousText) next=\(nextText) nearest=\(nearestText) keyframeLookupMs=\(String(format: "%.1f", keyframeLookupMs)) budgetMs=\(String(format: "%.0f", keyframeLookupBudgetMs)) action=\(finalKeyframeAction)")
                 DiagnosticsLogger.shared.log("MPVSeekFence", "id=\(seekID) phase=native-dispatch owner=awaiting-mpv-event-seek")
                 DiagnosticsLogger.shared.log("MPVSeek", "id=\(seekID) target=\(String(format: "%.3f", target)) dispatchTarget=\(String(format: "%.6f", finalDispatchTarget)) phase=native-dispatch prioritizeMs=\(String(format: "%.1f", (prioritizedAt - requestedAt) * 1000)) dispatchMs=\(String(format: "%.1f", (dispatchAt - requestedAt) * 1000)) keyframeLookupMs=\(String(format: "%.1f", keyframeLookupMs)) intent=\(intent) mode=\(mode) bufferHit=\(bufferHit) enginePosition=\(String(format: "%.3f", self.snapshot.position))")
                 let dispatchInfo = PlayerPiPSeekDispatchInfo(seekID: seekID, requestedTarget: target, dispatchTarget: finalDispatchTarget, previousKeyframe: finalPreviousKeyframe, nextKeyframe: finalNextKeyframe)
@@ -813,7 +816,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         return queue.sync(execute: claim)
     }
 
-    private func runKeyframeLookup(index: OnePlayerKeyframeIndex, target: Double) async -> KeyframeLookupRaceResult {
+    private func runKeyframeLookup(index: OnePlayerKeyframeIndex, target: Double, budgetMs: Double = MPVPlayerEngine.keyframeLookupBudgetMs) async -> KeyframeLookupRaceResult {
         await withCheckedContinuation { continuation in
             let gate = KeyframeLookupGate(continuation: continuation)
             Task { [weak self] in
@@ -822,7 +825,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
                 if case .ready(let neighbors) = result, let self { _ = self.sessionKeyframeMap.record(neighbors) }
                 self?.queue.async { [weak self] in self?.keyframeLookupBusy = false }
             }
-            queue.asyncAfter(deadline: .now() + Self.keyframeLookupBudgetMs / 1000) { gate.finish(.timeout) }
+            queue.asyncAfter(deadline: .now() + budgetMs / 1000) { gate.finish(.timeout) }
         }
     }
 

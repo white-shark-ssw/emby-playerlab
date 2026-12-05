@@ -524,6 +524,13 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
             return
         }
 
+        // Build317 log: MPV was ready but its drawable still had the pre-PiP orientation, the layout ack timed out and the gate held until the 4 s barrier timeout. A surface replay (what the retry does) fixes it at once.
+        if behavior.exitIntent == .returnToPlayer, returnRendererReady, !gateReleased, let readyHost = returnRendererReadyHostTime, CACurrentMediaTime() - readyHost > 0.4 {
+            DiagnosticsLogger.shared.playback("PiPState", "return presentation still held after renderer ready heldMs=\(String(format: "%.0f", (CACurrentMediaTime() - readyHost) * 1000)) action=replay-surface")
+            failReturnBarrier(reason: "presentation-held-after-renderer-ready")
+            return
+        }
+
         if attempt >= 240 {
             DiagnosticsLogger.shared.playback("PiPState", "return barrier timeout renderer=\(returnRendererReady) gateReleased=\(gateReleased) appReady=\(appReady) orientationReady=\(orientationReady) hostReady=\(hostReady) systemAccepted=\(returnSystemRestoreAccepted) systemStopped=\(returnSystemStopped) exit=\(behavior.exitIntent.rawValue) visualBridge=kept")
             failReturnBarrier(reason: "barrier-timeout")
