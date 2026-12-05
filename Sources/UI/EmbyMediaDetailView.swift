@@ -26,6 +26,7 @@ struct EmbyMediaDetailView: View {
     @State private var mediaInfoExpanded = false
     @State private var showRawMediaPath = false
     @State private var showsMediaSourceSheet = false
+    @State private var failedLogoURL: URL?
 
     init(item: LibraryItem, client: EmbyAPIClient, initialEpisodeID: String? = nil) {
         self.item = item
@@ -237,8 +238,9 @@ struct EmbyMediaDetailView: View {
 
     @ViewBuilder
     private func heroIdentity(width: CGFloat) -> some View {
-        if let logoURL = logoImageURL {
-            EmbyCachedRemoteImage(url: logoURL, contentMode: .fit)
+        // Emby 列出了 Logo 但取图失败（服务器 404 等）时退回文字标题，加载中不画灰色占位框。
+        if let logoURL = logoImageURL, failedLogoURL != logoURL {
+            EmbyCachedRemoteImage(url: logoURL, contentMode: .fit, showsPlaceholder: false, onLoadFailed: { failedLogoURL = logoURL })
                 .frame(width: min(270, width), height: 82)
                 .frame(width: width, height: 82)
         } else {
@@ -563,7 +565,10 @@ struct EmbyMediaDetailView: View {
 
     private func personCard(_ person: EmbyPerson) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            EmbyDetailRemoteImage(url: personImageURL(person), contentMode: .fill)
+            Group {
+                if let url = personImageURL(person) { EmbyDetailRemoteImage(url: url, contentMode: .fill) }
+                else { personInitialPlaceholder(person) }
+            }
                 .frame(width: 108, height: 136)
                 .clipped()
                 .background(Color(uiColor: .secondarySystemBackground))
@@ -574,9 +579,17 @@ struct EmbyMediaDetailView: View {
         }
     }
 
+    private func personInitialPlaceholder(_ person: EmbyPerson) -> some View {
+        Text(person.name.first.map { String($0) } ?? "")
+            .font(.system(size: 34, weight: .semibold, design: .rounded))
+            .foregroundColor(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // 没有 PrimaryImageTag 的人物在 Emby 上没有头像，不发请求，直接显示首字。
     private func personImageURL(_ person: EmbyPerson) -> URL? {
-        guard let itemId = person.itemId, !itemId.isEmpty else { return nil }
-        return client.imageURL(itemId: itemId, maxWidth: 360, tag: person.primaryImageTag)
+        guard let itemId = person.itemId, !itemId.isEmpty, let tag = person.primaryImageTag, !tag.isEmpty else { return nil }
+        return client.imageURL(itemId: itemId, maxWidth: 360, tag: tag)
     }
 
     @ViewBuilder
