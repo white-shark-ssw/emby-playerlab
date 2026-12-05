@@ -25,6 +25,7 @@ struct EmbyMediaDetailView: View {
     @StateObject private var episodeScrollController = EmbyDetailEpisodeScrollController()
     @State private var mediaInfoExpanded = false
     @State private var showRawMediaPath = false
+    @State private var showsMediaSourceSheet = false
 
     init(item: LibraryItem, client: EmbyAPIClient, initialEpisodeID: String? = nil) {
         self.item = item
@@ -50,6 +51,7 @@ struct EmbyMediaDetailView: View {
                                 tagSection
                                 stillsSection
                                 similarSection
+                                mediaResourceSection
                                 mediaStreamInfoSection
                                 mediaSourceSummarySection
                                 if let error = model.errorMessage { errorView(error) }
@@ -716,8 +718,6 @@ struct EmbyMediaDetailView: View {
     @ViewBuilder
     private var mediaSourceSummarySection: some View {
         if let source = model.selectedMediaSource, let mediaItem = model.mediaMetadataItem {
-            VStack(spacing: 10) {
-            if model.mediaSources.count > 1 { mediaVersionPicker }
             Button {
                 guard let path = source.path, !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
                 withAnimation(.easeInOut(duration: 0.20)) { showRawMediaPath.toggle() }
@@ -754,55 +754,168 @@ struct EmbyMediaDetailView: View {
                 .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
             .buttonStyle(.plain)
-            }
             .padding(.horizontal, 20)
         }
     }
 
-    private var mediaVersionPicker: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(model.mediaSources) { source in
-                    let selected = source.id == model.selectedMediaSource?.id
-                    Button {
-                        guard !selected else { return }
-                        DetailHaptics.selection()
-                        showRawMediaPath = false
-                        model.selectedMediaSourceID = source.id
-                    } label: {
-                        Text(mediaVersionLabel(source))
-                            .font(.footnote.weight(selected ? .semibold : .regular))
-                            .foregroundColor(selected ? .white : .primary.opacity(0.86))
-                            .lineLimit(1)
+    @ViewBuilder
+    private var mediaResourceSection: some View {
+        if let source = model.selectedMediaSource {
+            let hasChoices = model.mediaSources.count > 1
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Text("播放资源").font(.system(size: 19, weight: .bold)).foregroundColor(.primary)
+                    if let resolution = mediaResolutionLabel(source) {
+                        Text(resolution)
+                            .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 14)
-                            .frame(height: 34)
-                            .background(Capsule().fill(selected ? Color.accentColor : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06)))
+                            .frame(height: 30)
+                            .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.07)))
+                    }
+                }
+                Button {
+                    DetailHaptics.selection()
+                    showsMediaSourceSheet = true
+                } label: {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 4) {
+                            Text(mediaRangeLabel(source)).font(.headline.weight(.bold))
+                            if hasChoices { Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold)) }
+                        }
+                        HStack(spacing: 16) {
+                            if let size = source.size, size > 0 { Label(formatMediaSize(size), systemImage: "film") }
+                            if let bitrate = mediaBitRate(source) { Label(formatMediaBitRate(bitrate), systemImage: "waveform") }
+                        }
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                        HStack(spacing: 6) {
+                            Image(systemName: "server.rack").font(.footnote).foregroundColor(.green)
+                            Text(client.serverName ?? client.baseURL.host ?? "Emby").font(.subheadline)
+                            Spacer(minLength: 8)
+                            Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
+                        }
+                    }
+                    .lineLimit(1)
+                    .foregroundColor(.primary)
+                    .padding(14)
+                    .frame(width: 230, alignment: .leading)
+                    .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.035))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.09), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(!hasChoices)
+            }
+            .padding(.horizontal, 20)
+            .sheet(isPresented: $showsMediaSourceSheet) { mediaSourceSheet }
+        }
+    }
+
+    private var mediaSourceSheet: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Text("\(client.serverName ?? "Emby") (\(model.mediaSources.count))").font(.headline)
+                HStack {
+                    Spacer()
+                    Button { showsMediaSourceSheet = false } label: {
+                        Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).foregroundColor(.primary)
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(Color.primary.opacity(0.08)))
                     }
                     .buttonStyle(.plain)
                 }
             }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 12) {
+                    ForEach(model.mediaSources) { source in mediaSourceSheetRow(source) }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 24)
+            }
+        }
+        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+    }
+
+    private func mediaSourceSheetRow(_ source: MediaSource) -> some View {
+        let selected = source.id == model.selectedMediaSource?.id
+        return Button {
+            if !selected {
+                DetailHaptics.selection()
+                showRawMediaPath = false
+                model.selectedMediaSourceID = source.id
+            }
+            showsMediaSourceSheet = false
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(mediaRangeLabel(source)).font(.headline.weight(.bold)).foregroundColor(.primary)
+                    if let item = model.mediaMetadataItem {
+                        Text(mediaSourceDisplayName(source, item: item)).font(.subheadline).foregroundColor(.secondary)
+                    }
+                    HStack(spacing: 14) {
+                        if let size = source.size, size > 0 { Label(formatMediaSize(size), systemImage: "doc.fill") }
+                        if let bitrate = mediaBitRate(source) { Label(formatMediaBitRate(bitrate), systemImage: "waveform") }
+                        if let fps = mediaFrameRate(source) { Label(String(format: "%.2f fps", fps), systemImage: "film") }
+                    }
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .minimumScaleFactor(0.8)
+                    HStack(spacing: 10) {
+                        if let resolution = mediaResolutionLabel(source) { Text(resolution) }
+                        if let codec = mediaVideoStream(source)?.codec, !codec.isEmpty { Text(codec.uppercased()) }
+                    }
+                    .font(.caption.weight(.heavy))
+                    .foregroundColor(.secondary)
+                }
+                .lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: selected ? "checkmark.circle.fill" : "checkmark.circle")
+                    .font(.title3)
+                    .foregroundColor(selected ? .green : .secondary)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(uiColor: .secondarySystemBackground)))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func mediaVideoStream(_ source: MediaSource) -> MediaStream? {
+        source.mediaStreams?.first(where: { $0.type?.caseInsensitiveCompare("Video") == .orderedSame })
+    }
+
+    private func mediaBitRate(_ source: MediaSource) -> Int? {
+        guard let value = source.bitrate ?? mediaVideoStream(source)?.bitRate, value > 0 else { return nil }
+        return value
+    }
+
+    private func mediaFrameRate(_ source: MediaSource) -> Double? {
+        guard let value = mediaVideoStream(source).flatMap({ $0.realFrameRate ?? $0.averageFrameRate }), value > 0 else { return nil }
+        return value
+    }
+
+    private func mediaResolutionLabel(_ source: MediaSource) -> String? {
+        guard let video = mediaVideoStream(source), let width = video.width, let height = video.height else { return nil }
+        switch max(width, height * 16 / 9) {
+        case 3200...: return "4K"
+        case 2200..<3200: return "2K"
+        case 1700..<2200: return "1080P"
+        case 1100..<1700: return "720P"
+        default: return "\(height)P"
         }
     }
 
-    private func mediaVersionLabel(_ source: MediaSource) -> String {
-        let video = source.mediaStreams?.first(where: { $0.type?.caseInsensitiveCompare("Video") == .orderedSame })
-        var parts: [String] = []
-        if let width = video?.width, let height = video?.height {
-            switch max(width, height * 16 / 9) {
-            case 3200...: parts.append("4K")
-            case 2200..<3200: parts.append("2K")
-            case 1700..<2200: parts.append("1080p")
-            case 1100..<1700: parts.append("720p")
-            default: parts.append("\(height)p")
-            }
-        }
-        if let range = video?.videoRangeType ?? video?.videoRange, !range.isEmpty, range.caseInsensitiveCompare("SDR") != .orderedSame {
-            parts.append(range.uppercased().contains("DOVI") ? "DV" : "HDR")
-        }
-        if let codec = video?.codec, !codec.isEmpty { parts.append(codec.uppercased()) }
-        if let bitrate = source.bitrate ?? video?.bitRate, bitrate > 0 { parts.append(formatMediaBitRate(bitrate)) }
-        if let size = source.size, size > 0 { parts.append(formatMediaSize(size)) }
-        return parts.isEmpty ? (source.name ?? source.container?.uppercased() ?? "版本") : parts.joined(separator: " · ")
+    private func mediaRangeLabel(_ source: MediaSource) -> String {
+        let video = mediaVideoStream(source)
+        let range = (video?.videoRangeType ?? video?.videoRange ?? "").uppercased()
+        if range.contains("DOVI") { return "Dolby Vision" }
+        if range.contains("HDR10PLUS") || range.contains("HDR10+") { return "HDR10+" }
+        if range.contains("HDR") || range.contains("HLG") { return "HDR" }
+        return "SDR"
     }
 
     private func mediaSourceDisplayName(_ source: MediaSource, item: LibraryItem) -> String {
