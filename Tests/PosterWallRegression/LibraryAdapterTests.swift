@@ -128,21 +128,30 @@ final class LibraryAdapterTests: XCTestCase {
         bridge.didMove(toParent: detailVC)
 
         nav.pushViewController(detailVC, animated: false)
-        detailVC.viewWillAppear(false)
-        bridge.viewWillAppear(false)
+        nav.view.layoutIfNeeded()
 
         XCTAssertNotNil(detailVC.navigationItem.standardAppearance)
-        XCTAssertEqual(detailVC.navigationItem.standardAppearance?.backgroundColor, .clear)
-        XCTAssertEqual(detailVC.navigationItem.scrollEdgeAppearance?.backgroundColor, .clear)
+        XCTAssertNil(detailVC.navigationItem.standardAppearance?.backgroundEffect)
+        XCTAssertEqual(detailVC.navigationItem.standardAppearance?.backButtonAppearance.normal.titlePositionAdjustment, UIOffset(horizontal: -1000, vertical: 0))
+        XCTAssertNotNil(detailVC.navigationItem.scrollEdgeAppearance)
+        XCTAssertNil(detailVC.navigationItem.scrollEdgeAppearance?.backgroundEffect)
         XCTAssertNil(libraryVC.navigationItem.standardAppearance, "Previous VC navigationItem must remain untouched")
         XCTAssertEqual(libraryVC.view.subviews.count, initialLibrarySubviews, "No snapshot overlay may be added to previous VC")
 
-        // Disappearing and reappearing (e.g., pushing another destination or cancelling interactive pop) keeps appearance intact.
-        let appearanceBeforeDisappear = detailVC.navigationItem.standardAppearance
-        bridge.viewDidDisappear(false)
-        XCTAssertTrue(detailVC.navigationItem.standardAppearance === appearanceBeforeDisappear)
+        // Pushing another destination and returning keeps detailVC's transparent appearance intact without restore churn.
+        let childVC = UIViewController()
+        nav.pushViewController(childVC, animated: false)
+        nav.view.layoutIfNeeded()
+        XCTAssertNotNil(detailVC.navigationItem.standardAppearance)
+        XCTAssertNil(detailVC.navigationItem.standardAppearance?.backgroundEffect)
+        XCTAssertNil(childVC.navigationItem.standardAppearance)
+        nav.popViewController(animated: false)
+        nav.view.layoutIfNeeded()
+        XCTAssertNotNil(detailVC.navigationItem.standardAppearance)
+        XCTAssertNil(detailVC.navigationItem.standardAppearance?.backgroundEffect)
 
         nav.popViewController(animated: false)
+        nav.view.layoutIfNeeded()
         XCTAssertNil(libraryVC.navigationItem.standardAppearance)
         XCTAssertEqual(libraryVC.view.subviews.count, initialLibrarySubviews)
         window.isHidden = true
