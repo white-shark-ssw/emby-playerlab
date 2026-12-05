@@ -58,6 +58,8 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
     private var keyframeIndex: OnePlayerKeyframeIndex?
     private static let keyframeIndexRetryDelays: [TimeInterval] = [1, 2, 4, 8, 16]
     private static let keyframeLookupBudgetMs: Double = 20
+    /// 智能模式下关键帧落点允许的偏差；在此范围内不再精确校准。
+    private static let smartSeekTolerance: Double = 0.35
     private let sharedTransportSession: TransportDataSession?
     private var streamBridge: MPVUnifiedStreamBridge?
     private var streamPrepareTask: Task<Void, Never>?
@@ -96,6 +98,8 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         var previousKeyframe: Double?
         var nextKeyframe: Double?
         var nearestKeyframe: Double?
+        /// 智能模式：关键帧落点偏离该目标超过容差时，落地后再精确 seek 一次。
+        var refineTarget: Double? = nil
     }
 
     private enum KeyframeLookupRaceResult {
@@ -604,7 +608,9 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         case .forward, .backward: intent = "doubleTapFastSeek"
         case .absolute: intent = "scrubReleaseFastSeek"
         }
-        let mode = "absolute+keyframes"
+        // 拖动进度条（.absolute）保持原有关键帧路径；双击按用户选择的精度模式走。
+        let precision: SeekPrecisionMode = direction == .absolute ? .fast : SeekPrecisionMode.current
+        let mode = precision == .exact ? "absolute+exact" : "absolute+keyframes"
         seekGeneration &+= 1
         let seekID = seekGeneration
         let requestedAt = CACurrentMediaTime()
@@ -614,6 +620,11 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         snapshot.isBuffering = true
         snapshot.waitingReason = "MPV seek"
         emitOnMain()
+
+        if precision != .fast {
+            dispatchImmediateSeek(seekID: seekID, target: target, duration: duration, precision: precision, requestedAt: requestedAt)
+            return
+        }
 
         Task { [weak self] in
             guard let self else { return }
@@ -694,6 +705,59 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
                 DispatchQueue.main.async { [weak self] in self?.pictureInPictureSeekDispatchHandler?(dispatchInfo) }
                 self.command(handle, ["seek", String(format: "%.6f", finalDispatchTarget), mode])
             }
+        }
+    }
+
+    /// 智能 / 精确模式：不等待关键帧探测和传输层优先级，立即把 seek 交给 MPV。
+    /// 传输层优先级照常发出但不等待；MPV 的真实读取仍是字节需求的唯一依据。
+    private func dispatchImmediateSeek(seekID: UInt64, target: Double, duration: Double, precision: SeekPrecisionMode, requestedAt: CFTimeInterval) {
+        if let session = sharedTransportSession { Task { await session.prioritizeSeek(position: target, duration: duration) } }
+        var dispatchTarget = target
+        var action = precision == .exact ? "exact-direct" : "smart-keyframe-refine-pending"
+        let neighbors = precision == .smart ? sessionKeyframeMap.neighbors(around: target) : nil
+        var refineTarget: Double? = precision == .smart ? target : nil
+        if let nearest = neighbors?.nearest, abs(nearest - target) <= Self.smartSeekTolerance {
+            dispatchTarget = nearest
+            refineTarget = nil
+            action = "smart-nearest-keyframe-within-tolerance"
+        }
+        queue.async { [weak self] in
+            guard let self, let handle = self.mpv else { return }
+            guard var pending = self.pendingSeek, pending.id == seekID else {
+                DiagnosticsLogger.shared.log("MPVFastSeek", "id=\(seekID) phase=dispatch-skipped reason=stale-generation requestedTarget=\(String(format: "%.3f", target))")
+                return
+            }
+            pending.dispatchTarget = dispatchTarget
+            pending.keyframeAction = action
+            pending.previousKeyframe = neighbors?.previous
+            pending.nextKeyframe = neighbors?.next
+            pending.nearestKeyframe = neighbors?.nearest
+            pending.refineTarget = refineTarget
+            self.pendingSeek = pending
+            self.latestNativeSeekDispatchID = seekID
+            self.activeSeekEventOwnerID = nil
+            DiagnosticsLogger.shared.log("MPVSeek", "id=\(seekID) target=\(String(format: "%.3f", target)) dispatchTarget=\(String(format: "%.6f", dispatchTarget)) phase=native-dispatch precision=\(precision.rawValue) dispatchMs=\(String(format: "%.1f", (CACurrentMediaTime() - requestedAt) * 1000)) action=\(action) mode=\(pending.mode) bufferHit=\(pending.bufferHit) enginePosition=\(String(format: "%.3f", self.snapshot.position))")
+            let dispatchInfo = PlayerPiPSeekDispatchInfo(seekID: seekID, requestedTarget: target, dispatchTarget: dispatchTarget, previousKeyframe: neighbors?.previous, nextKeyframe: neighbors?.next)
+            DispatchQueue.main.async { [weak self] in self?.pictureInPictureSeekDispatchHandler?(dispatchInfo) }
+            self.command(handle, ["seek", String(format: "%.6f", dispatchTarget), pending.mode])
+        }
+    }
+
+    /// 智能模式的校准：只有在关键帧落地后、且期间没有新的 seek 请求时才发出。在主线程上与 `seek(to:)` 共用同一个 generation 判断。
+    private func beginSmartSeekRefine(after landed: PendingSeek) {
+        guard seekGeneration == landed.id, let target = landed.refineTarget else {
+            DiagnosticsLogger.shared.log("MPVSmartSeek", "id=\(landed.id) phase=refine-skipped reason=superseded latestGeneration=\(seekGeneration)")
+            return
+        }
+        seekGeneration &+= 1
+        let refineID = seekGeneration
+        queue.async { [weak self] in
+            guard let self, let handle = self.mpv, self.pendingSeek == nil || self.pendingSeek?.id == landed.id else { return }
+            self.pendingSeek = PendingSeek(id: refineID, requestedAt: landed.requestedAt, target: target, bufferHit: landed.bufferHit, intent: "doubleTapSmartRefine", mode: "absolute+exact", dispatchTarget: target, keyframeLookupMs: 0, keyframeAction: "smart-refine-after-id-\(landed.id)", previousKeyframe: landed.previousKeyframe, nextKeyframe: landed.nextKeyframe, nearestKeyframe: landed.nearestKeyframe)
+            self.latestNativeSeekDispatchID = refineID
+            self.activeSeekEventOwnerID = nil
+            DiagnosticsLogger.shared.log("MPVSmartSeek", "id=\(refineID) phase=refine-dispatch after=\(landed.id) target=\(String(format: "%.3f", target)) keyframeLanding=\(String(format: "%.3f", self.snapshot.position)) sinceRequestMs=\(String(format: "%.1f", (CACurrentMediaTime() - landed.requestedAt) * 1000))")
+            self.command(handle, ["seek", String(format: "%.6f", target), "absolute+exact"])
         }
     }
 
@@ -978,8 +1042,11 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             logVideoOutputGeometry(handle: handle, reason: "video-reconfig")
             handleRendererVideoReconfig(handle: handle)
         case MPV_EVENT_SEEK:
-            snapshot.isBuffering = true
-            snapshot.waitingReason = "MPV seek"
+            // 智能校准时画面停在关键帧上，不再次进入缓冲状态，避免转圈闪一下。
+            if pendingSeek?.intent != "doubleTapSmartRefine" {
+                snapshot.isBuffering = true
+                snapshot.waitingReason = "MPV seek"
+            }
             if let pending = pendingSeek, pending.id > 0, latestNativeSeekDispatchID == pending.id {
                 activeSeekEventOwnerID = pending.id
                 DiagnosticsLogger.shared.log("MPVSeekFence", "id=\(pending.id) phase=mpv-event-seek owner=claimed")
@@ -1013,10 +1080,16 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
                 let nearestText = pending.nearestKeyframe.map { String(format: "%.3f", $0) } ?? "none"
                 DiagnosticsLogger.shared.log("MPVFastSeek", "id=\(pending.id) phase=landing requestedTarget=\(String(format: "%.3f", pending.target)) dispatchTarget=\(String(format: "%.6f", pending.dispatchTarget)) actual=\(String(format: "%.3f", actualPosition)) requestedDelta=\(String(format: "%.3f", actualPosition - pending.target)) dispatchDelta=\(String(format: "%.3f", actualPosition - pending.dispatchTarget)) previous=\(previousText) next=\(nextText) nearest=\(nearestText) keyframeLookupMs=\(String(format: "%.1f", pending.keyframeLookupMs)) action=\(pending.keyframeAction)")
                 if pending.previousKeyframe == nil || pending.nextKeyframe == nil { self.backfillKeyframeGapAfterLanding(seekID: pending.id, target: pending.target) }
-                let result = SeekResult(requestedAt: pending.requestedAt, target: pending.target, actualPosition: actualPosition, bufferHit: pending.bufferHit, completionLatencyMs: latency, measurement: "MPV playback-restart after latest MPV_EVENT_SEEK")
-                DispatchQueue.main.async { [weak self] in
-                    self?.onSeekCompleted?(result)
-                    self?.pictureInPictureSeekLandingHandler?(result)
+                if let refineTarget = pending.refineTarget, abs(actualPosition - refineTarget) > Self.smartSeekTolerance, !pictureInPictureVideoTrackSuspended {
+                    // 关键帧画面已经出来了；完成回调留给校准落地，控制器的目标位置保持不变。
+                    DiagnosticsLogger.shared.log("MPVSmartSeek", "id=\(pending.id) phase=keyframe-landed target=\(String(format: "%.3f", refineTarget)) actual=\(String(format: "%.3f", actualPosition)) keyframeMs=\(String(format: "%.1f", latency)) refine=requested")
+                    DispatchQueue.main.async { [weak self] in self?.beginSmartSeekRefine(after: pending) }
+                } else {
+                    let result = SeekResult(requestedAt: pending.requestedAt, target: pending.target, actualPosition: actualPosition, bufferHit: pending.bufferHit, completionLatencyMs: latency, measurement: "MPV playback-restart after latest MPV_EVENT_SEEK")
+                    DispatchQueue.main.async { [weak self] in
+                        self?.onSeekCompleted?(result)
+                        self?.pictureInPictureSeekLandingHandler?(result)
+                    }
                 }
             } else { DiagnosticsLogger.shared.log("MPVSeekLanding", "id=none actual=\(String(format: "%.3f", actualPosition)) event=playback-restart-without-pending") }
             if pictureInPictureResumeCompletion != nil {

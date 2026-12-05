@@ -13,10 +13,15 @@
 - UIKit 可以管宿主视图几何，但不接管 MoltenVK/MPV 的 `CAMetalLayer` delegate、drawable 或 swapchain。（D006）
 - 必须保持：Emby 进度 / Resume 同步，异常短片和提前 EOF 的容错，播放诊断日志。
 
-## 双击 Seek 🔒（BACKLOG #4 将重做）
+## 双击 Seek（Build307 改动，待真机验收）
 
 - 左右双击立即响应；连续快速双击不能等防抖累计；跳转秒数可配置。
-- 当前实现是单次 MPV `absolute+keyframes` seek，没有隐藏的精确校正。（D004）用户已要求改为“秒数固定 + 低延迟”，由 BACKLOG #4 的任务修改本条。
+- 连续双击按逻辑目标累加：上一次 seek 未落地时，以上一次目标为基准，不用关键帧落点。
+- 精度由设置项“双击跳转精度”决定，默认为“智能”：
+  - 快速：沿用旧的 `absolute+keyframes` 路径（D004）。
+  - 智能：立即发出关键帧 seek，不等待关键帧探测和传输层优先级。落点偏差超过 0.35 秒时，落地后再精确 seek 一次；期间有新的双击就放弃这次校准。PiP 中不校准。
+  - 精确：直接 `absolute+exact`。
+- 拖动进度条松手的 seek 仍走旧的关键帧路径。
 
 ## PiP 🔒（BACKLOG #6 将重做）
 
