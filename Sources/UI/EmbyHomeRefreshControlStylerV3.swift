@@ -68,7 +68,6 @@ struct V3HomeRefreshControlStyler: UIViewRepresentable {
             refreshControl.alpha = 1
             refreshControl.isHidden = false
             refreshControl.layer.zPosition = 1000
-            refreshControl.shiftBelowTopSafeArea(in: scrollView)
             scrollView.bringSubviewToFront(refreshControl)
         }
 
@@ -127,7 +126,7 @@ struct V3HomeOwnedRefreshControl: UIViewRepresentable {
     final class Coordinator: NSObject {
         var onRefresh: (@escaping () -> Void) -> Void
         private weak var scrollView: UIScrollView?
-        private let refreshControl = UIRefreshControl()
+        private let refreshControl = V3HomeImmersiveRefreshControl()
 
         init(onRefresh: @escaping (@escaping () -> Void) -> Void) {
             self.onRefresh = onRefresh
@@ -147,7 +146,6 @@ struct V3HomeOwnedRefreshControl: UIViewRepresentable {
             refreshControl.alpha = 1
             refreshControl.isHidden = false
             refreshControl.layer.zPosition = 1000
-            refreshControl.shiftBelowTopSafeArea(in: scrollView)
             scrollView.bringSubviewToFront(refreshControl)
         }
 
@@ -177,17 +175,23 @@ struct V3HomeOwnedRefreshControl: UIViewRepresentable {
     }
 }
 
-extension UIRefreshControl {
-    /// 首页是沉浸式布局，滚动内容不避让顶部安全区，系统转圈会落在灵动岛下面。
-    /// 只平移转圈的显示位置（bounds 原点），不改变下拉触发距离和滚动行为。
-    func shiftBelowTopSafeArea(in scrollView: UIScrollView) {
-        // 刷新中系统会临时加大顶部留白，这时不重新计算，避免转圈跳动。
-        guard !isRefreshing else { return }
-        let safeTop = scrollView.window?.safeAreaInsets.top ?? scrollView.safeAreaInsets.top
-        let shift = max(0, safeTop - max(0, scrollView.adjustedContentInset.top))
-        guard abs(bounds.origin.y + shift) > 0.5 else { return }
+
+/// 首页沉浸式布局下，滚动内容不避让顶部安全区，系统转圈会画在灵动岛后面。
+/// 每次系统排版后都把转圈平移到安全区下方：只改 bounds 原点，不改下拉触发距离和滚动行为。
+/// 刷新进行中沿用刷新前算好的位移，避免系统临时加大顶部留白时转圈跳动。
+final class V3HomeImmersiveRefreshControl: UIRefreshControl {
+    private var safeAreaShift: CGFloat = 0
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if !isRefreshing, let window, let scrollView = superview as? UIScrollView {
+            let shift = max(0, window.safeAreaInsets.top - max(0, scrollView.adjustedContentInset.top))
+            if abs(shift - safeAreaShift) > 0.5 { DiagnosticsLogger.shared.log("HomeRefresh", "spinner-shift=\(shift) safeTop=\(window.safeAreaInsets.top) adjustedTop=\(scrollView.adjustedContentInset.top)") }
+            safeAreaShift = shift
+        }
+        guard abs(bounds.origin.y + safeAreaShift) > 0.5 else { return }
         var shifted = bounds
-        shifted.origin.y = -shift
+        shifted.origin.y = -safeAreaShift
         bounds = shifted
     }
 }
