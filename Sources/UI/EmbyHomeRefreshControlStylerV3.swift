@@ -68,6 +68,7 @@ struct V3HomeRefreshControlStyler: UIViewRepresentable {
             refreshControl.alpha = 1
             refreshControl.isHidden = false
             refreshControl.layer.zPosition = 1000
+            refreshControl.shiftBelowTopSafeArea(in: scrollView)
             scrollView.bringSubviewToFront(refreshControl)
         }
 
@@ -146,6 +147,7 @@ struct V3HomeOwnedRefreshControl: UIViewRepresentable {
             refreshControl.alpha = 1
             refreshControl.isHidden = false
             refreshControl.layer.zPosition = 1000
+            refreshControl.shiftBelowTopSafeArea(in: scrollView)
             scrollView.bringSubviewToFront(refreshControl)
         }
 
@@ -172,5 +174,20 @@ struct V3HomeOwnedRefreshControl: UIViewRepresentable {
             }
             return nil
         }
+    }
+}
+
+extension UIRefreshControl {
+    /// 首页是沉浸式布局，滚动内容不避让顶部安全区，系统转圈会落在灵动岛下面。
+    /// 只平移转圈的显示位置（bounds 原点），不改变下拉触发距离和滚动行为。
+    func shiftBelowTopSafeArea(in scrollView: UIScrollView) {
+        // 刷新中系统会临时加大顶部留白，这时不重新计算，避免转圈跳动。
+        guard !isRefreshing else { return }
+        let safeTop = scrollView.window?.safeAreaInsets.top ?? scrollView.safeAreaInsets.top
+        let shift = max(0, safeTop - max(0, scrollView.adjustedContentInset.top))
+        guard abs(bounds.origin.y + shift) > 0.5 else { return }
+        var shifted = bounds
+        shifted.origin.y = -shift
+        bounds = shifted
     }
 }
