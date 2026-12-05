@@ -72,8 +72,7 @@
     ├── project/               # 当前权威文档（STATUS / CONTRACTS / BACKLOG / tasks）
     ├── changelog/             # 历史版本更新记录（含旧 README 归档）
     ├── review/                # 代码评审记录
-    ├── archive/               # 历史项目决策与验收归档
-    └── history/               # 历史会话导出归档
+    └── archive/               # 历史项目决策与验收归档
 ```
 
 ## 历史版本记录
