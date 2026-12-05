@@ -28,6 +28,7 @@ struct PlayerTrackMenuButton: UIViewRepresentable {
         if #available(iOS 16.0, *) { button.preferredMenuElementOrder = .fixed }
         button.accessibilityLabel = kind.title
         button.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        button.setContentHuggingPriority(.required, for: .vertical)
         let coordinator = context.coordinator
         button.menu = UIMenu(title: kind.title, children: [UIDeferredMenuElement.uncached { completion in completion(coordinator.menuElements()) }])
         button.onMenuVisibilityChanged = { coordinator.parent.onMenuVisibilityChanged($0) }

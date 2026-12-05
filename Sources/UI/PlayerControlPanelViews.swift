@@ -53,7 +53,8 @@ struct PlayerBottomFunctionBar: View {
             extraActions: adjustmentsAvailable ? [extra] : [],
             onMenuVisibilityChanged: onTrackMenuVisibilityChanged
         )
-        .frame(maxWidth: .infinity, minHeight: 34)
+        // UIButton 竖直方向默认可被拉伸，不固定高度会把整个底栏撑开。
+        .frame(maxWidth: .infinity, minHeight: 34, maxHeight: 34)
     }
 
     private var settingsButton: some View {
