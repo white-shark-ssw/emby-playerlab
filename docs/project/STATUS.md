@@ -5,13 +5,13 @@
 ## 当前基线
 
 - **OnePlayer 0.15.39 / Build306**：2026-10-09 真机验收通过，已合并到 `main`（PR #294，`dca5f14`）。
+- **2026-12-06 合并**：双击 Seek 智能模式 + 音量松手不回弹（PR #297，main 上的版本为 0.15.47 / Build314）。音量已真机通过；智能模式在长关键帧间隔的片源上停手后会回跳，属于已知限制，见 `CONTRACTS.md`。
 - 下一个可用 Build 号：**315**（占号时在下表登记，并把这里加一）。
 
 ## 进行中任务
 
 | 任务文件 | 分支 / PR | 负责人 / 工具 | 已占 Build | 状态 |
 |---|---|---|---|---|
-| `tasks/seek-volume.md`（BACKLOG #4 #3） | `fix/seek-volume` | 用户本人的 Claude | 307、310、311、314（0.15.47） | 314 为收尾版：撤回解码丢帧、PiP 中走原路径；出包后合并 |
 | `tasks/pip-rotation.md`（BACKLOG #6 #5） | `feat/pip-rotation` | 用户本人的 Claude | 308、312（0.15.41） | 开工中：Build308 已出包；Build312 修 PiP 返回掉帧 / 音画不同步 / 快进误暂停 |
 | `tasks/library-ui.md`（BACKLOG #1 #2 + 删除死代码） | `fix/library-ui` | Antigravity (Gemini) | 309、313（0.15.42） | 开工中：Build313 修混合库排序退化为 SortName |
 | `tasks/aether-multi-engine-comparison.md` | 见任务文件 | — | Build235（未出包） | 暂停中，自 2026-08 起未推进 |
@@ -23,12 +23,12 @@
 | 模块 | 状态 |
 |---|---|
 | 播放核心：MPV、UnifiedTransport、Session Cache、STRM/302/115 | 🔒 稳定 |
-| 双击 Seek | 🔒 当前为关键帧 seek；用户要求重做（BACKLOG #4） |
-| 音量 / 亮度手势 | 稳定；松手回弹 bug 待修（BACKLOG #3） |
+| 双击 Seek | 快速 / 智能（默认）/ 精确，Build314 已合并 |
+| 音量 / 亮度手势 | 稳定；松手回弹已修（Build307 真机通过） |
 | 旋转 / 渲染层 | 稳定；旋转时短暂出屏待修（BACKLOG #5） |
 | PiP | 🔒 Build173 架构；用户要求重做（BACKLOG #6） |
 | 详情页导航 / 沉浸式顶部栏 | 🔒 Build288；偶发顶部栏 bug 待修（BACKLOG #2） |
-| 库页面 | 稳定；混合内容排序待修（BACKLOG #1） |
+| 库页面 | 稳定；混合内容排序待修（BACKLOG #1）；媒体管理页新库顺序和可见性待修（BACKLOG #7） |
 | 首页轮播 | 🔒 Build293 |
 | 底部 Dock | 🔒 Build294 |
 | 海报墙 / 海报返回保留 | 🔒 Build303 / Build306 |
