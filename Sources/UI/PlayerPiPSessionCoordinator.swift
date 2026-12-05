@@ -1116,8 +1116,9 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
             self.applyPlaybackState(.paused, reason: "system-pause")
         }
         pendingSystemPauseWorkItem = work
-        DispatchQueue.main.async(execute: work)
-        DiagnosticsLogger.shared.playback("PiPState", "system-pause arbitration=next-main-turn")
+        // AVKit sends setPlaying(false) ahead of each skip; on fast repeated skips it arrived ~100 ms before skipByInterval (Build308 log) and froze PiP. The skip callback cancels this item.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+        DiagnosticsLogger.shared.playback("PiPState", "system-pause arbitration=deferred-150ms")
     }
 
     func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {

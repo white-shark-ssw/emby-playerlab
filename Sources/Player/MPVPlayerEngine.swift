@@ -75,6 +75,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
     private var pictureInPictureResumeTimeout: DispatchWorkItem?
     private var pictureInPictureResumePoll: DispatchWorkItem?
     private var pictureInPictureResumeSawPlaybackRestart = false
+    private var pictureInPictureResumeAwaitingResyncSeek = false
 
     private struct Configuration {
         let url: URL
@@ -267,6 +268,14 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
                     return
                 }
                 DiagnosticsLogger.shared.log("MPVPiP", "video restore configured restoreVID=\(restoreVID) observedVID=\(observedVID) currentVO=\(self.getStringProperty(handle: handle, name: "current-vo") ?? "unknown") target=\(String(format: "%.3f", targetPosition)) handoff=await-fresh-video-frame")
+                // Re-enabling vid while playing restarts the decoder behind the audio clock; MPV then drops frames and keeps an A/V offset (Build308 log). An exact seek to the audio position restarts both streams together.
+                var audioPosition = Double.nan
+                if self.pictureInPictureResumePlaybackAdvancing, self.getProperty(handle: handle, name: "time-pos", format: MPV_FORMAT_DOUBLE, value: &audioPosition) >= 0, audioPosition.isFinite {
+                    self.pictureInPictureResumeTargetPosition = max(0, audioPosition)
+                    self.pictureInPictureResumeAwaitingResyncSeek = true
+                    DiagnosticsLogger.shared.log("MPVPiP", "video restore resync seek target=\(String(format: "%.3f", audioPosition)) mode=absolute+exact handoff=await-playback-restart")
+                    self.command(handle, ["seek", String(format: "%.6f", audioPosition), "absolute+exact"])
+                }
                 self.beginPictureInPictureRendererResumePolling(handle: handle)
             }
         }
@@ -306,6 +315,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         pictureInPictureResumePoll?.cancel()
         pictureInPictureResumePoll = nil
         pictureInPictureResumeSawPlaybackRestart = false
+        pictureInPictureResumeAwaitingResyncSeek = false
         pictureInPictureResumeCompletion = nil
         pictureInPictureResumeTargetPosition = nil
         pictureInPictureResumeStartedAt = nil
@@ -328,6 +338,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         pictureInPictureResumePoll?.cancel()
         pictureInPictureResumePoll = nil
         pictureInPictureResumeSawPlaybackRestart = false
+        pictureInPictureResumeAwaitingResyncSeek = false
         pictureInPictureResumeCompletion = nil
         let target = pictureInPictureResumeTargetPosition
         pictureInPictureResumeTargetPosition = nil
@@ -360,7 +371,8 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         let videoPTSAdvanced = hasVideoPTS && (baselineVideoPTS == nil || abs(videoPTS - (baselineVideoPTS ?? videoPTS)) >= 0.020)
         let playingFrameSignal = pictureInPictureResumePlaybackAdvancing && videoPTSAdvanced
         let freshSignal = pictureInPictureResumeSawPlaybackRestart || pausedFrameSignal || playingFrameSignal
-        let ready = freshSignal && videoEnabled && currentVO.contains("gpu-next") && viewport != nil && positionMatched
+        let resyncSatisfied = !pictureInPictureResumeAwaitingResyncSeek || pictureInPictureResumeSawPlaybackRestart
+        let ready = freshSignal && resyncSatisfied && videoEnabled && currentVO.contains("gpu-next") && viewport != nil && positionMatched
         DiagnosticsLogger.shared.log("MPVPiP", "fresh-frame probe reason=\(reason) restartSeen=\(pictureInPictureResumeSawPlaybackRestart) pausedFrameSignal=\(pausedFrameSignal) playingFrameSignal=\(playingFrameSignal) videoPTSAdvanced=\(videoPTSAdvanced) baselineVideoPTS=\(baselineVideoPTS.map { String(format: "%.3f", $0) } ?? "none") videoEnabled=\(videoEnabled) currentVID=\(currentVID) currentVO=\(currentVO) viewportReady=\(viewport != nil) source=\(hasVideoPTS ? "video-pts" : "time-pos") actual=\(String(format: "%.3f", actualPosition)) target=\(target.map { String(format: "%.3f", $0) } ?? "unknown") expected=\(expected.map { String(format: "%.3f", $0) } ?? "unknown") delta=\(delta.map { String(format: "%.3f", $0) } ?? "unknown") advancing=\(pictureInPictureResumePlaybackAdvancing) ready=\(ready)")
         if ready { finishPictureInPictureRendererResume(success: true, actualPosition: actualPosition, reason: "fresh-video-frame"); return true }
         return false
@@ -1020,6 +1032,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
                 }
             } else { DiagnosticsLogger.shared.log("MPVSeekLanding", "id=none actual=\(String(format: "%.3f", actualPosition)) event=playback-restart-without-pending") }
             if pictureInPictureResumeCompletion != nil {
+                if pictureInPictureResumeAwaitingResyncSeek, !pictureInPictureResumeSawPlaybackRestart { pictureInPictureResumeStartedAt = CACurrentMediaTime() }
                 pictureInPictureResumeSawPlaybackRestart = true
                 _ = evaluatePictureInPictureRendererResume(handle: handle, fallbackPosition: actualPosition, reason: "playback-restart")
             }
