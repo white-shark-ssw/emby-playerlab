@@ -42,6 +42,7 @@
 
 - push/pop 和侧滑返回归系统所有。沉浸式外观只能适配导航，不能取代它。（D007）
 - 详情页 / 选集页 / 库页面在挂载到所属 destination controller 时一次性静态配置透明 `UINavigationBarAppearance`，不做上一页截图覆盖、外观 restore 或 `topViewController` 回退；根页与 push 子页统一通过 `systemNavigationBarVisible(_:)` 声明显隐。（Build313 真机通过）
+- 显示导航栏的页与隐藏导航栏的根页之间 push/pop：标题栏跟转场进度渐显 / 原位渐隐（离开时截取导航栏淡出，进入时导航栏 alpha 0→1），由 `systemNavigationBarVisible(_:)` 挂的 `NavigationBarFadeTransition` 统一处理；显隐仍由 SwiftUI 声明，根页不改为显示透明空栏（会多 44pt 安全区并挡住首页顶部点击）。（Build367 真机通过）
 - 详情页保持 Build286/288 的静帧查看器顺序；不做“先 dismiss 再清绑定”的顺序。（D007 补充）
 
 ## 剧集与选集 🔒
