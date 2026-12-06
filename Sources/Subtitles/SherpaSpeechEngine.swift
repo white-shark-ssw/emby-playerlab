@@ -29,6 +29,25 @@ private final class CStringArena {
 final class SherpaOfflineSpeechRecognizer {
     private let recognizer: OpaquePointer
 
+    /// ONNX Runtime session options, passed as sherpa-onnx's provider config file ("cpu:<path>", key=value lines).
+    /// The CPU arena keeps freed activation buffers mapped for reuse and memory patterns pre-plan them per input shape;
+    /// both inflate the footprint after load and across variable-length segments.
+    private static let sessionConfig = ["EnableCpuMemArena": "0", "EnableMemPattern": "0"]
+    static var sessionConfigSummary: String { sessionConfig.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ",") }
+
+    private static func providerString() -> String {
+        let url = SpeechModelStore.rootDirectory.appendingPathComponent("ort-session.cfg")
+        let text = sessionConfig.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "\n") + "\n"
+        do {
+            try FileManager.default.createDirectory(at: SpeechModelStore.rootDirectory, withIntermediateDirectories: true)
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            return "cpu:\(url.path)"
+        } catch {
+            DiagnosticsLogger.shared.playback("PlaybackASR", "ort-config-write-failed error=\(error.localizedDescription) action=default-session-options")
+            return "cpu"
+        }
+    }
+
     init(descriptor: SpeechModelDescriptor, numThreads: Int32) throws {
         guard let kind = descriptor.kind, let tokens = descriptor.tokensFileName else { throw SherpaSpeechError.unsupported(descriptor.id) }
         let directory = SpeechModelStore.directory(for: descriptor)
@@ -41,7 +60,7 @@ final class SherpaOfflineSpeechRecognizer {
         config.decoding_method = arena.make("greedy_search")
         config.model_config.tokens = arena.make(directory.appendingPathComponent(tokens).path)
         config.model_config.num_threads = numThreads
-        config.model_config.provider = arena.make("cpu")
+        config.model_config.provider = arena.make(Self.providerString())
         switch kind {
         case .senseVoice:
             config.model_config.sense_voice.model = arena.make(directory.appendingPathComponent(descriptor.modelFileName).path)

@@ -1362,8 +1362,8 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         if getProperty(handle: handle, name: "time-pos", format: MPV_FORMAT_DOUBLE, value: &position) >= 0, position.isFinite { asrClock.update(position) }
         let ffIndex = getStringProperty(handle: handle, name: "current-tracks/audio/ff-index").flatMap(Int32.init)
         let language = getStringProperty(handle: handle, name: "current-tracks/audio/lang")
-        DiagnosticsLogger.shared.playback("PlaybackASR", "scheduled ffIndex=\(ffIndex.map(String.init) ?? "nil") lang=\(language ?? "nil") bytes=\(bridge.contentLength) size=\(integerProperty(handle: handle, name: "width"))x\(integerProperty(handle: handle, name: "height"))")
-        let probe = PlaybackASRProbe(session: session, contentLength: bridge.contentLength, audioStreamIndex: ffIndex, audioLanguage: language, clock: asrClock)
+        DiagnosticsLogger.shared.playback("PlaybackASR", "scheduled ffIndex=\(ffIndex.map(String.init) ?? "nil") lang=\(language ?? "nil") startAt=\(Int(AISubtitleSettings.validationStartSeconds)) bytes=\(bridge.contentLength) size=\(integerProperty(handle: handle, name: "width"))x\(integerProperty(handle: handle, name: "height"))")
+        let probe = PlaybackASRProbe(session: session, contentLength: bridge.contentLength, audioStreamIndex: ffIndex, audioLanguage: language, clock: asrClock, startAt: AISubtitleSettings.validationStartSeconds)
         asrProbe = probe
         probe.start()
     }
@@ -1470,6 +1470,9 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         case "current-ao", "aid", "audio-params":
             let value = getStringProperty(handle: handle, name: name) ?? "nil"
             DiagnosticsLogger.shared.log("MPVAudio", "\(name)=\(value)")
+            if name == "aid", let asrProbe {
+                asrProbe.updateAudioTrack(streamIndex: getStringProperty(handle: handle, name: "current-tracks/audio/ff-index").flatMap(Int32.init), language: getStringProperty(handle: handle, name: "current-tracks/audio/lang"))
+            }
         case "demuxer-cache-idle", "seekable", "partially-seekable", "demuxer-via-network":
             var flag = Int32(0)
             if getProperty(handle: handle, name: name, format: MPV_FORMAT_FLAG, value: &flag) >= 0 { DiagnosticsLogger.shared.log("MPVNetwork", "\(name)=\(flag != 0)") }

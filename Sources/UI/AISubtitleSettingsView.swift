@@ -2,12 +2,22 @@ import SwiftUI
 
 struct AISubtitleSettingsView: View {
     @AppStorage(AISubtitleSettings.validationEnabledKey) private var validationEnabled = false
+    @AppStorage(AISubtitleSettings.validationStartSecondsKey) private var startSeconds = 0
     @ObservedObject private var store = SpeechModelStore.shared
 
     var body: some View {
         Form {
-            Section(header: Text("识别验证（实验）"), footer: Text("打开后，每次播放会在手机本地识别当前位置起 5 分钟的对白，只写入播放日志（实时率、内存、领先秒数和识别原文），不显示字幕。音频只从已缓存的数据读取，不额外请求网络。")) {
+            Section(header: Text("识别验证（实验）"), footer: Text("打开后，每次播放会在手机本地识别当前位置起 5 分钟的对白，只写入播放日志（实时率、内存、领先秒数和识别原文），不显示字幕。音频只从已缓存的数据读取，不额外请求网络。设了起始时间时，播放走到该时间点才开始识别（可以直接拖过去）；为 0 时从当前位置开始。切换音轨会在新音轨上重新开始。")) {
                 Toggle("播放时运行识别验证", isOn: $validationEnabled)
+                HStack {
+                    Text("从")
+                    TextField("0", text: timeField(minutes: true)).keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 52)
+                    Text("分")
+                    TextField("0", text: timeField(minutes: false)).keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 40)
+                    Text("秒开始识别")
+                    Spacer()
+                    if startSeconds > 0 { Button("清除") { startSeconds = 0 } }
+                }
             }
             .onePlayerRowBackground()
             Section(header: Text("识别模型"), footer: Text("模型首次使用前下载到本机，不随 App 安装。")) {
@@ -19,6 +29,19 @@ struct AISubtitleSettingsView: View {
         .navigationTitle("AI 字幕")
         .navigationBarTitleDisplayMode(.inline)
         .systemNavigationBarVisible(true)
+    }
+
+    private func timeField(minutes: Bool) -> Binding<String> {
+        Binding(
+            get: {
+                let value = minutes ? startSeconds / 60 : startSeconds % 60
+                return value == 0 ? "" : String(value)
+            },
+            set: { text in
+                let value = max(0, Int(text.filter(\.isNumber).prefix(4)) ?? 0)
+                startSeconds = minutes ? value * 60 + startSeconds % 60 : (startSeconds / 60) * 60 + min(59, value)
+            }
+        )
     }
 
     @ViewBuilder

@@ -5,8 +5,8 @@
   - 片子只有外文文字字幕时，直接把它翻译成中文；
   - 字幕要领先播放进度准备好，看不出延迟；播 4K 时不能引起掉帧。
 - 分支 / PR：`feat/ai-subtitles`
-- Build / 版本：阶段 1 验证包 0.15.92 / Build384
-- 证据等级：阶段 1 IPA 已出（Build384，待真机）
+- Build / 版本：阶段 1 验证包 0.15.92 / Build384；第二包 0.15.93 / Build385
+- 证据等级：Build384 真机已测（见下）；Build385 代码已写
 - 负责人 / 工具：同事的 Claude
 
 ## 用户已确定
@@ -62,6 +62,9 @@
 - **sherpa-onnx 接入（2026-12-06 核实）**：用本地 SwiftPM 包 `Packages/SherpaOnnxKit`，引用官方 v2.0.3 静态 xcframework（对象 minos 13.0）+ 它构建时用的 onnxruntime 1.28.2 静态 xcframework（minos 13.0）。上游 Package.swift 依赖的 onnxruntime-libs 1.28.1 二进制是 minos 15.1，会让 App 超过 iOS 15.0，所以没用上游包。两个库都不含 FFmpeg；与 MPVKit 1.0.0 全部静态库比对导出符号，除 libc++ 模板实例外无重名。Swift 侧直接调 C API（`SherpaOnnxC`），没有拷官方 2700 行的封装。
 - **旁路读取器**：`UnifiedMediaTransportSession.readCachedPassively` 只在 Session Cache 的存储上等字节（`readWhenAvailable`），不登记需求、不补洞、不调 prioritize / confirm。FFmpeg AVIO 的 seek 只改游标；开局 seek 用 `av_seek_frame(-1, …)` 走容器索引。播放位置跳变（>5 s）就从新位置重开一轮；播放超过读取器 3 s 视为跟不上，结束并记录。
 - Build384 CI 通过（run 47657227181）：sherpa-onnx / onnxruntime 静态链进主程序，MinOS 审计 15.0 通过，IPA 约 28 MB（原 17 MB）。
+- **Build384 真机（2026-12-06 14:03，用户和同事看过日志）**：cache-only-passive 正常，识别期间 Transport 没有反复取消重连；解码 + VAD 实时率 0.02。问题：SenseVoice 加载后 footprint 677→1089 MB（+412 MB，模型文件 228 MB），出现 memory-warning；识别启动在默认中文配音轨，4 秒后切到英语原声没有跟随；片头 48 秒都是配乐，segments=0，没有 ASR 实时率数据。14:04 前后的 66 帧丢帧发生在识别停止之后，与识别无关。
+- **Build385 调整（用户已确认范围）**：ORT 关 CPU arena 和 memory pattern（经 sherpa-onnx 的 provider 配置文件 `cpu:<path>`，键 `EnableCpuMemArena=0`、`EnableMemPattern=0`）；日志记加载前 / 加载后 / 识别峰值，以及 `os_proc_available_memory()`、footprint、模型是否已加载（memory-warning 时、每句、每 30 秒汇总）；`aid` 变化时丢弃旧窗口在新音轨上重开（模型复用）；设置里可指定起始时间，播放走到该点才开始识别。
+- **暂不做，等 Build385 数据由用户决定**：收小 MPV demuxer-max-bytes / back-bytes（涉及 seek 契约）、increased-memory-limit 权限、内存警告后卸载模型稍后重载。备选（未提给用户）：ORT `session.disable_prepacking` 可能进一步降低 int8 权重的加载占用。
 - 阶段 1 入口：设置 → AI 字幕 → “播放时运行识别验证”，模型在同页手动下载（hf-mirror 优先，再 huggingface；VAD 走 GitHub Release），下载后校验大小和 SHA-256。日志类别 `PlaybackASR`，每句一行（原文、实时率、领先秒数、内存），每 30 秒和结束各一行汇总。
 
 ## 否决过的方案
@@ -73,4 +76,4 @@
 - 用 Emby 接口提取内嵌字幕：STRM 片源会让 NAS 拉流。
 
 ## 下一步
-Build384 出包后真机验证：下载模型、打开验证开关、播 4K 片 5 分钟以上，导出播放日志看 `PlaybackASR` 汇总（RTF ≤ 0.3、memoryWarnings=0）、`MPVFrameHealth` 丢帧与关开关时对比、Transport 有无反复取消重连。不达标就停下来和用户讨论。显示方式（上面的 A / B）在阶段 2 开工时定。
+Build385 真机验证（普通 1080p / 4K 24 帧、英语或日语对白多的片为主，4K120 只做极端压测）：下载模型、打开验证开关、播 4K 片 5 分钟以上，导出播放日志看 `PlaybackASR` 汇总（RTF ≤ 0.3、memoryWarnings=0）、`MPVFrameHealth` 丢帧与关开关时对比、Transport 有无反复取消重连。不达标就停下来和用户讨论。显示方式（上面的 A / B）在阶段 2 开工时定。
