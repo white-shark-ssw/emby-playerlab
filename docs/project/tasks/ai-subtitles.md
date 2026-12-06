@@ -6,7 +6,7 @@
   - 字幕要领先播放进度准备好，看不出延迟；播 4K 时不能引起掉帧。
 - 分支 / PR：`feat/ai-subtitles`
 - Build / 版本：阶段 1 验证包 0.15.92 / Build384
-- 证据等级：阶段 1 代码已写（规划 2026-12-06 与用户讨论确定）
+- 证据等级：阶段 1 IPA 已出（Build384，待真机）
 - 负责人 / 工具：同事的 Claude
 
 ## 用户已确定
@@ -61,6 +61,7 @@
 ## 进展与结论
 - **sherpa-onnx 接入（2026-12-06 核实）**：用本地 SwiftPM 包 `Packages/SherpaOnnxKit`，引用官方 v2.0.3 静态 xcframework（对象 minos 13.0）+ 它构建时用的 onnxruntime 1.28.2 静态 xcframework（minos 13.0）。上游 Package.swift 依赖的 onnxruntime-libs 1.28.1 二进制是 minos 15.1，会让 App 超过 iOS 15.0，所以没用上游包。两个库都不含 FFmpeg；与 MPVKit 1.0.0 全部静态库比对导出符号，除 libc++ 模板实例外无重名。Swift 侧直接调 C API（`SherpaOnnxC`），没有拷官方 2700 行的封装。
 - **旁路读取器**：`UnifiedMediaTransportSession.readCachedPassively` 只在 Session Cache 的存储上等字节（`readWhenAvailable`），不登记需求、不补洞、不调 prioritize / confirm。FFmpeg AVIO 的 seek 只改游标；开局 seek 用 `av_seek_frame(-1, …)` 走容器索引。播放位置跳变（>5 s）就从新位置重开一轮；播放超过读取器 3 s 视为跟不上，结束并记录。
+- Build384 CI 通过（run 47657227181）：sherpa-onnx / onnxruntime 静态链进主程序，MinOS 审计 15.0 通过，IPA 约 28 MB（原 17 MB）。
 - 阶段 1 入口：设置 → AI 字幕 → “播放时运行识别验证”，模型在同页手动下载（hf-mirror 优先，再 huggingface；VAD 走 GitHub Release），下载后校验大小和 SHA-256。日志类别 `PlaybackASR`，每句一行（原文、实时率、领先秒数、内存），每 30 秒和结束各一行汇总。
 
 ## 否决过的方案
