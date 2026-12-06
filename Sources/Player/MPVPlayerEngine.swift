@@ -1363,7 +1363,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         let ffIndex = getStringProperty(handle: handle, name: "current-tracks/audio/ff-index").flatMap(Int32.init)
         let language = getStringProperty(handle: handle, name: "current-tracks/audio/lang")
         DiagnosticsLogger.shared.playback("PlaybackASR", "scheduled ffIndex=\(ffIndex.map(String.init) ?? "nil") lang=\(language ?? "nil") startAt=\(Int(AISubtitleSettings.validationStartSeconds)) bytes=\(bridge.contentLength) size=\(integerProperty(handle: handle, name: "width"))x\(integerProperty(handle: handle, name: "height"))")
-        let probe = PlaybackASRProbe(session: session, contentLength: bridge.contentLength, audioStreamIndex: ffIndex, audioLanguage: language, clock: asrClock, startAt: AISubtitleSettings.validationStartSeconds)
+        let probe = PlaybackASRProbe(reader: { [session] offset, length, timeout in await session.readCachedPassively(offset: offset, length: length, timeout: timeout) }, contentLength: bridge.contentLength, audioStreamIndex: ffIndex, audioLanguage: language, clock: asrClock, readTrace: bridge.readTrace, startAt: AISubtitleSettings.validationStartSeconds, configuration: PlaybackASRConfiguration(maxCacheWaitSeconds: AISubtitleSettings.maxCacheWaitSeconds))
         asrProbe = probe
         probe.start()
     }

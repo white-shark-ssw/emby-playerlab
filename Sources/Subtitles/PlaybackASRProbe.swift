@@ -9,7 +9,76 @@ enum AISubtitleSettings {
     static var validationEnabled: Bool { UserDefaults.standard.bool(forKey: validationEnabledKey) }
     /// 0 = start at the current playback position.
     static var validationStartSeconds: Double { Double(max(0, UserDefaults.standard.integer(forKey: validationStartSecondsKey))) }
+    static let maxCacheWaitSecondsKey = "OnePlayer.AISubtitles.MaxCacheWaitSeconds"
+    /// A side-reader wait on the Session Cache longer than this ends the run (default 5 s).
+    static var maxCacheWaitSeconds: Double {
+        let value = UserDefaults.standard.double(forKey: maxCacheWaitSecondsKey)
+        return value > 0 ? value : 5
+    }
 }
+
+struct PlaybackASRConfiguration {
+    var windowSeconds: Double = 300
+    /// Model load waits for playback to settle, so before/after footprint is not mixed with MPV's start-up growth.
+    var settleSeconds: Double = 10
+    var maxCacheWaitSeconds: Double = 5
+    /// The reader keeps about this far ahead of playback and reads on demand instead of draining the whole cache.
+    var maximumLeadSeconds: Double = 60
+    /// While building up the lead, decode at most this many media seconds per wall second.
+    var catchUpSpeed: Double = 3
+    /// Recognition stops when the app's own headroom (os_proc_available_memory) drops below this.
+    var lowMemoryThresholdMB = 600
+    var maximumRTF: Double = 0.3
+    var numThreads: Int32 = 2
+}
+
+struct PlaybackASRSegment {
+    let start: Double
+    let end: Double
+    let text: String
+    let language: String
+}
+
+/// One run = one window on one audio track from one start position.
+struct PlaybackASRRunReport {
+    var number = 0
+    var windowStart: Double = 0
+    var windowEnd: Double = 0
+    var streamIndex: Int32?
+    var outcome = "none"
+    var outcomeDetail: String?
+    var start: SideReaderStartReport?
+    var segments: [PlaybackASRSegment] = []
+    var firstAudioSeconds: Double?
+    var decodedEnd: Double = 0
+    var audioSeconds: Double = 0
+    var rtf: Double = 0
+    var asrRTF: Double = 0
+    var averageLead: Double?
+    var minimumLead: Double?
+    var minimumAvailableMB = Int.max
+    var memoryWarnings = 0
+    var longestCacheWaitSeconds: Double = 0
+    var wallSeconds: Double = 0
+    var verdict = "FAIL"
+    var reasons: [String] = []
+
+    static let interruptions: Set<String> = ["playback-jumped", "audio-track-changed", "cancelled"]
+    static let completions: Set<String> = ["window-complete", "end-of-stream"]
+
+    mutating func judge(configuration: PlaybackASRConfiguration) {
+        reasons = []
+        let interrupted = Self.interruptions.contains(outcome)
+        if !interrupted, !Self.completions.contains(outcome) { reasons.append("outcome=\(outcome)") }
+        if !interrupted, audioSeconds >= 30, segments.isEmpty { reasons.append("no-speech-recognized") }
+        if audioSeconds > 0, rtf > configuration.maximumRTF { reasons.append("rtf>\(configuration.maximumRTF)") }
+        if memoryWarnings > 0 { reasons.append("memory-warning") }
+        if minimumAvailableMB < configuration.lowMemoryThresholdMB { reasons.append("available<\(configuration.lowMemoryThresholdMB)MB") }
+        verdict = reasons.isEmpty ? (interrupted ? "INTERRUPTED" : "PASS") : "FAIL"
+    }
+}
+
+
 
 /// Playback position as MPV reports it, written by the engine's time-pos observer and read by the ASR worker.
 final class PlaybackASRClock: @unchecked Sendable {
@@ -32,20 +101,19 @@ final class PlaybackASRClock: @unchecked Sendable {
 }
 
 /// Phase-1 validation: from the current playback position, recognise the next `windowSeconds` of the selected audio
-/// track through the cache-only side reader and log real-time factor, memory peak and lead over playback.
+/// track through the cache-only side reader and log real-time factor, memory, lead over playback and a PASS/FAIL line.
 /// Owned by MPVPlayerEngine (one per loaded file); never by a SwiftUI view.
 final class PlaybackASRProbe: @unchecked Sendable {
-    static let windowSeconds: Double = 300
-    /// Recognition stops when the app's own headroom (os_proc_available_memory) drops below this.
-    static let lowMemoryThresholdMB = 600
-    /// The reader keeps about this far ahead of playback and reads on demand instead of draining the whole cache.
-    static let maximumLeadSeconds: Double = 60
-    /// While building up the lead, decode at most this many media seconds per wall second.
-    static let catchUpSpeed: Double = 3
+    let configuration: PlaybackASRConfiguration
+    /// Called on the worker thread after every run (CI self-test).
+    var onRunFinished: ((PlaybackASRRunReport) -> Void)?
+    /// Called on the worker thread when the worker exits.
+    var onFinished: (() -> Void)?
 
-    private let session: TransportDataSession
+    private let reader: PassiveCacheBytes.Reader
     private let contentLength: Int64
     private let clock: PlaybackASRClock
+    private let readTrace: PlaybackReadTrace?
     private let startAt: Double
     private let lock = NSLock()
     private var audioStreamIndex: Int32?
@@ -56,13 +124,15 @@ final class PlaybackASRProbe: @unchecked Sendable {
     private var modelLoaded = false
     private var memoryObserver: NSObjectProtocol?
 
-    init(session: TransportDataSession, contentLength: Int64, audioStreamIndex: Int32?, audioLanguage: String?, clock: PlaybackASRClock, startAt: Double) {
-        self.session = session
+    init(reader: @escaping PassiveCacheBytes.Reader, contentLength: Int64, audioStreamIndex: Int32?, audioLanguage: String?, clock: PlaybackASRClock, readTrace: PlaybackReadTrace?, startAt: Double, configuration: PlaybackASRConfiguration = PlaybackASRConfiguration()) {
+        self.reader = reader
         self.contentLength = contentLength
         self.audioStreamIndex = audioStreamIndex
         self.audioLanguage = audioLanguage
         self.clock = clock
+        self.readTrace = readTrace
         self.startAt = startAt
+        self.configuration = configuration
     }
 
     /// Called on every `aid` change. A different stream ends the current window; the next one starts on the new track.
@@ -81,6 +151,11 @@ final class PlaybackASRProbe: @unchecked Sendable {
     private var currentTrack: (index: Int32?, language: String?, generation: Int) {
         lock.lock(); defer { lock.unlock() }
         return (audioStreamIndex, audioLanguage, trackGeneration)
+    }
+
+    private var memoryWarningCount: Int {
+        lock.lock(); defer { lock.unlock() }
+        return memoryWarnings
     }
 
     private func setModelLoaded(_ loaded: Bool) {
@@ -109,10 +184,13 @@ final class PlaybackASRProbe: @unchecked Sendable {
             self.memoryWarnings += 1
             self.lock.unlock()
             // Build385: the warning arrived with 2 GB of headroom left, so it is logged only; the stop condition is availableMB.
-            DiagnosticsLogger.shared.playback("PlaybackASR", "memory-warning \(self.memoryState()) action=log-only stopBelowAvailableMB=\(Self.lowMemoryThresholdMB)")
+            DiagnosticsLogger.shared.playback("PlaybackASR", "memory-warning \(self.memoryState()) action=log-only stopBelowAvailableMB=\(self.configuration.lowMemoryThresholdMB)")
         }
         lock.lock(); memoryObserver = observer; lock.unlock()
-        let thread = Thread { [self] in run() }
+        let thread = Thread { [self] in
+            run()
+            onFinished?()
+        }
         thread.name = "OnePlayer.PlaybackASR"
         thread.qualityOfService = .utility
         thread.start()
@@ -151,16 +229,15 @@ final class PlaybackASRProbe: @unchecked Sendable {
             cancel()
         }
 
-        // Load the model only once playback has settled, so before/after footprint is not mixed with MPV's start-up growth.
         let settleStarted = CACurrentMediaTime()
         let footprintAtStart = Self.footprintMB()
-        while !isCancelled, CACurrentMediaTime() - settleStarted < 10 { Thread.sleep(forTimeInterval: 0.5) }
-        DiagnosticsLogger.shared.playback("PlaybackASR", "settled waitS=10 footprintMB=\(footprintAtStart)->\(Self.footprintMB()) availableMB=\(Self.availableMB()) position=\(String(format: "%.1f", clock.snapshot.position))")
+        while !isCancelled, CACurrentMediaTime() - settleStarted < configuration.settleSeconds { Thread.sleep(forTimeInterval: 0.1) }
+        DiagnosticsLogger.shared.playback("PlaybackASR", "settled waitS=\(Int(configuration.settleSeconds)) footprintMB=\(footprintAtStart)->\(Self.footprintMB()) availableMB=\(Self.availableMB()) position=\(String(format: "%.1f", clock.snapshot.position)) maxCacheWaitS=\(configuration.maxCacheWaitSeconds)")
 
         if startAt > 0 {
             DiagnosticsLogger.shared.playback("PlaybackASR", "waiting-for-start startAt=\(String(format: "%.0f", startAt)) position=\(String(format: "%.1f", clock.snapshot.position))")
             // Purely passive: nothing is read until playback itself reaches the chosen point.
-            while !isCancelled, clock.snapshot.position < startAt { Thread.sleep(forTimeInterval: 0.5) }
+            while !isCancelled, clock.snapshot.position < startAt { Thread.sleep(forTimeInterval: 0.2) }
         }
 
         while !isCancelled {
@@ -177,7 +254,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
                 let availableBefore = Self.availableMB()
                 let loadStarted = CACurrentMediaTime()
                 do {
-                    recognizer = try SherpaOfflineSpeechRecognizer(descriptor: model, numThreads: 2)
+                    recognizer = try SherpaOfflineSpeechRecognizer(descriptor: model, numThreads: configuration.numThreads)
                 } catch {
                     DiagnosticsLogger.shared.playback("PlaybackASR", "skip reason=recognizer-load-failed model=\(model.id) error=\(error.localizedDescription)")
                     return
@@ -185,31 +262,42 @@ final class PlaybackASRProbe: @unchecked Sendable {
                 recognizerModelID = model.id
                 setModelLoaded(true)
                 memoryAfterLoad = Self.footprintMB()
-                DiagnosticsLogger.shared.playback("PlaybackASR", "model-loaded id=\(model.id) loadMs=\(Int((CACurrentMediaTime() - loadStarted) * 1000)) memoryBeforeLoadMB=\(memoryBeforeLoad) memoryAfterLoadMB=\(memoryAfterLoad) modelCostMB=\(memoryAfterLoad - memoryBeforeLoad) availableMB=\(availableBefore)->\(Self.availableMB()) ort=\(SherpaOfflineSpeechRecognizer.sessionConfigSummary) threads=2 qos=utility audioLang=\(track.language ?? "nil")")
+                DiagnosticsLogger.shared.playback("PlaybackASR", "model-loaded id=\(model.id) loadMs=\(Int((CACurrentMediaTime() - loadStarted) * 1000)) memoryBeforeLoadMB=\(memoryBeforeLoad) memoryAfterLoadMB=\(memoryAfterLoad) modelCostMB=\(memoryAfterLoad - memoryBeforeLoad) availableMB=\(availableBefore)->\(Self.availableMB()) ort=\(SherpaOfflineSpeechRecognizer.sessionConfigSummary) threads=\(configuration.numThreads) qos=utility audioLang=\(track.language ?? "nil")")
             }
             guard let recognizer else { return }
             runNumber += 1
-            let outcome = runWindow(number: runNumber, track: track, recognizer: recognizer, vadModel: vadModel, memoryBeforeLoad: memoryBeforeLoad, memoryAfterLoad: memoryAfterLoad)
+            var report = runWindow(number: runNumber, track: track, recognizer: recognizer, vadModel: vadModel, memoryBeforeLoad: memoryBeforeLoad, memoryAfterLoad: memoryAfterLoad)
+            report.judge(configuration: configuration)
+            logVerdict(report)
+            onRunFinished?(report)
+            let outcome = report.outcome
             if outcome == "cancelled" || outcome == "low-memory" || outcome == "vad-failed" { break }
             // A seek or an audio-track switch starts a new window right away.
             if outcome == "playback-jumped" || outcome == "audio-track-changed" { continue }
-            // Any other ending (window done, fell behind, open failed) waits for the next seek or track switch.
+            // Any other ending (window done, fell behind, bytes not cached) waits for the next seek or track switch.
             let parked = (clock.snapshot.jumps, currentTrack.generation)
             DiagnosticsLogger.shared.playback("PlaybackASR", "idle after=\(outcome) waiting-for=seek-or-audio-track \(memoryState())")
-            while !isCancelled, clock.snapshot.jumps == parked.0, currentTrack.generation == parked.1 { Thread.sleep(forTimeInterval: 0.5) }
+            while !isCancelled, clock.snapshot.jumps == parked.0, currentTrack.generation == parked.1 { Thread.sleep(forTimeInterval: 0.2) }
         }
     }
 
-    private func runWindow(number: Int, track: (index: Int32?, language: String?, generation: Int), recognizer: SherpaOfflineSpeechRecognizer, vadModel: SpeechModelDescriptor, memoryBeforeLoad: Int, memoryAfterLoad: Int) -> String {
+    private func runWindow(number: Int, track: (index: Int32?, language: String?, generation: Int), recognizer: SherpaOfflineSpeechRecognizer, vadModel: SpeechModelDescriptor, memoryBeforeLoad: Int, memoryAfterLoad: Int) -> PlaybackASRRunReport {
         let initial = clock.snapshot
         let windowStart = initial.position
-        let windowEnd = windowStart + Self.windowSeconds
+        let windowEnd = windowStart + configuration.windowSeconds
+        let warningsAtStart = memoryWarningCount
+        var report = PlaybackASRRunReport()
+        report.number = number
+        report.windowStart = windowStart
+        report.windowEnd = windowEnd
+        report.streamIndex = track.index
+        report.minimumAvailableMB = Self.availableMB()
         var decodedEnd = windowStart
         var decodingStarted = false
 
         let abandonCheck: () -> String? = { [self] in
             if isCancelled { return "cancelled" }
-            if Self.availableMB() < Self.lowMemoryThresholdMB { return "low-memory" }
+            if Self.availableMB() < configuration.lowMemoryThresholdMB { return "low-memory" }
             if currentTrack.generation != track.generation { return "audio-track-changed" }
             let now = clock.snapshot
             if now.jumps != initial.jumps { return "playback-jumped" }
@@ -219,28 +307,49 @@ final class PlaybackASRProbe: @unchecked Sendable {
         }
 
         let wallStarted = CACurrentMediaTime()
-        let reader: CachedAudioSideReader
-        do {
-            reader = try CachedAudioSideReader(session: session, contentLength: contentLength, preferredStreamIndex: track.index, abandonCheck: abandonCheck)
-        } catch {
-            let reason = error.localizedDescription
-            DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) open-failed reason=\(reason)")
-            for passthrough in ["playback-jumped", "audio-track-changed", "low-memory", "cancelled"] where reason == "abandoned:\(passthrough)" { return passthrough }
-            return "open-failed"
+        func finish(_ outcome: String, bytes: PassiveCacheBytes) -> PlaybackASRRunReport {
+            report.outcome = outcome
+            report.outcomeDetail = bytes.abandonDetail
+            report.memoryWarnings = memoryWarningCount - warningsAtStart
+            report.longestCacheWaitSeconds = bytes.stats.longestWaitSeconds
+            report.wallSeconds = CACurrentMediaTime() - wallStarted
+            report.decodedEnd = decodedEnd
+            report.minimumAvailableMB = min(report.minimumAvailableMB, Self.availableMB())
+            return report
         }
-        let openSeconds = CACurrentMediaTime() - wallStarted
-        let headerByte = reader.byteOffset
-        let seek = windowStart > 1 ? reader.seek(to: windowStart) : (status: 0, indexEntries: 0)
-        DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) start window=\(String(format: "%.1f", windowStart))-\(String(format: "%.1f", windowEnd)) stream=\(reader.streamIndex) codec=\(reader.codecName) channels=\(reader.channels) rate=\(reader.sourceSampleRate) openMs=\(Int(openSeconds * 1000)) seekTarget=\(String(format: "%.1f", windowStart)) seekStream=\(reader.seekStreamIndex) indexEntries=\(seek.indexEntries) seekStatus=\(seek.status) headerByte=\(headerByte) landedByte=\(reader.byteOffset) path=cache-only-passive lang=\(track.language ?? "nil") \(memoryState())")
-        // A failed index seek would leave the reader at the first cluster, waiting forever for bytes nobody will cache.
-        guard seek.status >= 0 else { return "seek-failed" }
+
+        let bytes = PassiveCacheBytes(reader: reader, contentLength: contentLength, maxWaitSeconds: configuration.maxCacheWaitSeconds, abandonCheck: abandonCheck)
+        let sideReader: CachedAudioSideReader
+        do {
+            sideReader = try CachedAudioSideReader(bytes: bytes, preferredStreamIndex: track.index)
+        } catch {
+            let reason = (error as? SideReaderError)?.reason ?? error.localizedDescription
+            DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) open-failed reason=\(reason) detail=\(bytes.abandonDetail ?? "nil") waitedS=\(String(format: "%.1f", bytes.stats.longestWaitSeconds))")
+            return finish(bytes.abandonReason ?? "open-failed:\(reason)", bytes: bytes)
+        }
+        let openMs = Int((CACurrentMediaTime() - wallStarted) * 1000)
+        let anchors = readTrace?.recentAnchors() ?? []
+        DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) seek begin target=\(String(format: "%.2f", windowStart)) format=\(sideReader.formatName) headerEnd=\(sideReader.headerEnd) mpvAnchors=\(anchors.count) newestAnchor=\(anchors.first.map(String.init) ?? "nil") mpvFrontier=\(readTrace?.frontier.map(String.init) ?? "nil") openMs=\(openMs)")
+        let seekStarted = CACurrentMediaTime()
+        let startResult = sideReader.start(at: windowStart, anchors: anchors)
+        let seekMs = Int((CACurrentMediaTime() - seekStarted) * 1000)
+        switch startResult {
+        case .failed(let reason, let startReport):
+            report.start = startReport
+            DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) seek end result=failed reason=\(reason) \(startReport.summary) seekMs=\(seekMs) detail=\(bytes.abandonDetail ?? "nil")")
+            return finish(reason, bytes: bytes)
+        case .ready(let startReport):
+            report.start = startReport
+            DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) seek end result=ok \(startReport.summary) seekMs=\(seekMs)")
+        }
+        DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) start window=\(String(format: "%.1f", windowStart))-\(String(format: "%.1f", windowEnd)) stream=\(sideReader.streamIndex) codec=\(sideReader.codecName) channels=\(sideReader.channels) rate=\(sideReader.sourceSampleRate) path=cache-only-passive lang=\(track.language ?? "nil") \(memoryState())")
 
         let vad: SherpaVoiceActivityDetector
         do {
             vad = try SherpaVoiceActivityDetector(descriptor: vadModel, maxSpeechSeconds: 8)
         } catch {
             DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) vad-load-failed error=\(error.localizedDescription)")
-            return "vad-failed"
+            return finish("vad-failed", bytes: bytes)
         }
 
         var timelineOrigin: Double?
@@ -250,11 +359,11 @@ final class PlaybackASRProbe: @unchecked Sendable {
         var vadSeconds = 0.0
         var asrSeconds = 0.0
         var peakMB = max(memoryAfterLoad, Self.footprintMB())
-        var segments = 0
         var leads: [Double] = []
         var nextProgressAt = 30.0
         var outcome = "window-complete"
         var pacedSeconds = 0.0
+        var frontierPausedSeconds = 0.0
         var paceStarted: Double?
         var nextMemorySampleAt = CACurrentMediaTime()
 
@@ -263,8 +372,10 @@ final class PlaybackASRProbe: @unchecked Sendable {
             guard now >= nextMemorySampleAt else { return }
             nextMemorySampleAt = now + 10
             let footprint = Self.footprintMB()
+            let available = Self.availableMB()
             peakMB = max(peakMB, footprint)
-            DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) mem t=\(String(format: "%.0f", now - wallStarted))s availableMB=\(Self.availableMB()) footprintMB=\(footprint) readerLead=\(String(format: "%.1f", decodedEnd - clock.snapshot.position))s readMB=\(reader.ioStats.bytes / 1_048_576)")
+            report.minimumAvailableMB = min(report.minimumAvailableMB, available)
+            DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) mem t=\(String(format: "%.0f", now - wallStarted))s availableMB=\(available) footprintMB=\(footprint) readerLead=\(String(format: "%.1f", decodedEnd - clock.snapshot.position))s readMB=\(sideReader.ioStats.bytes / 1_048_576)")
         }
 
         func recognize(_ list: [SpeechSegment]) {
@@ -276,26 +387,29 @@ final class PlaybackASRProbe: @unchecked Sendable {
                 let result = segment.samples.withUnsafeBufferPointer { recognizer.recognize($0) }
                 let elapsed = CACurrentMediaTime() - started
                 asrSeconds += elapsed
-                segments += 1
                 let lead = start + duration - clock.snapshot.position
                 leads.append(lead)
                 let memory = Self.footprintMB()
+                let available = Self.availableMB()
                 peakMB = max(peakMB, memory)
+                report.minimumAvailableMB = min(report.minimumAvailableMB, available)
                 let text = result.text.replacingOccurrences(of: "\n", with: " ")
-                DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) seg=\(segments) t=\(String(format: "%.2f", start))-\(String(format: "%.2f", start + duration)) asrMs=\(Int(elapsed * 1000)) segRTF=\(String(format: "%.3f", elapsed / max(0.001, duration))) lead=\(String(format: "%.1f", lead))s lang=\(result.language) footprintMB=\(memory) availableMB=\(Self.availableMB()) text=\"\(text)\"")
+                report.segments.append(PlaybackASRSegment(start: start, end: start + duration, text: text, language: result.language))
+                DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) seg=\(report.segments.count) t=\(String(format: "%.2f", start))-\(String(format: "%.2f", start + duration)) asrMs=\(Int(elapsed * 1000)) segRTF=\(String(format: "%.3f", elapsed / max(0.001, duration))) lead=\(String(format: "%.1f", lead))s lang=\(result.language) footprintMB=\(memory) availableMB=\(available) text=\"\(text)\"")
             }
         }
 
         readLoop: while true {
             let decodeStarted = CACurrentMediaTime()
-            let waitBefore = reader.ioStats.waitSeconds
-            let result = reader.next()
-            decodeSeconds += max(0, CACurrentMediaTime() - decodeStarted - (reader.ioStats.waitSeconds - waitBefore))
+            let waitBefore = sideReader.ioStats.waitSeconds
+            let result = sideReader.next()
+            decodeSeconds += max(0, CACurrentMediaTime() - decodeStarted - (sideReader.ioStats.waitSeconds - waitBefore))
             switch result {
             case .samples(let samples, let chunkStart):
                 if timelineOrigin == nil {
                     timelineOrigin = chunkStart
-                    DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) first-audio t=\(String(format: "%.2f", chunkStart)) byte=\(reader.byteOffset) downmix=\(reader.downmix) cacheWaitS=\(String(format: "%.1f", reader.ioStats.waitSeconds))")
+                    report.firstAudioSeconds = chunkStart
+                    DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) first-audio t=\(String(format: "%.2f", chunkStart)) byte=\(sideReader.byteOffset) downmix=\(sideReader.downmix) cacheWaitS=\(String(format: "%.1f", sideReader.ioStats.waitSeconds))")
                 }
                 let chunkDuration = Double(samples.count) / 16_000
                 decodedEnd = chunkStart + chunkDuration
@@ -318,23 +432,29 @@ final class PlaybackASRProbe: @unchecked Sendable {
                 peakMB = max(peakMB, Self.footprintMB())
                 if audioSeconds >= nextProgressAt {
                     nextProgressAt += 30
-                    logSummary(number: number, phase: "progress", reader: reader, audioSeconds: audioSeconds, wallSeconds: CACurrentMediaTime() - wallStarted, decodeSeconds: decodeSeconds, vadSeconds: vadSeconds, asrSeconds: asrSeconds, segments: segments, leads: leads, decodedEnd: decodedEnd, peakMB: peakMB, memoryBeforeLoad: memoryBeforeLoad, memoryAfterLoad: memoryAfterLoad)
+                    logProgress(number: number, phase: "progress", reader: sideReader, audioSeconds: audioSeconds, wallSeconds: CACurrentMediaTime() - wallStarted, decodeSeconds: decodeSeconds, vadSeconds: vadSeconds, asrSeconds: asrSeconds, segments: report.segments.count, leads: leads, decodedEnd: decodedEnd, peakMB: peakMB, memoryBeforeLoad: memoryBeforeLoad, memoryAfterLoad: memoryAfterLoad)
                 }
                 if decodedEnd >= windowEnd { break readLoop }
                 if let reason = abandonCheck() { outcome = reason; break readLoop }
-                // Pace: stay ~60 s ahead of playback and ramp up at 3x, so the reader follows the cache instead of
-                // draining 100+ MB in its first second (Build384/385 warnings came right after such a burst).
+                // Pace: stay about maximumLeadSeconds ahead of playback and ramp up at catchUpSpeed, so the reader follows
+                // the cache instead of draining 100+ MB at once (Build384/385 warnings came right after such a burst).
+                // It also stays behind MPV's own read frontier: bytes past it are only cached once MPV reads them, and
+                // waiting for them would end the run as a cache timeout.
                 let paceOrigin = paceStarted ?? CACurrentMediaTime()
                 paceStarted = paceOrigin
                 while true {
                     sampleMemoryIfDue()
                     let lead = decodedEnd - clock.snapshot.position
-                    let rampLimit = windowStart + 5 + (CACurrentMediaTime() - paceOrigin) * Self.catchUpSpeed
-                    if lead <= Self.maximumLeadSeconds, decodedEnd <= rampLimit { break }
+                    let rampLimit = windowStart + 5 + (CACurrentMediaTime() - paceOrigin) * configuration.catchUpSpeed
+                    let frontier = readTrace?.frontier
+                    let pastFrontier = frontier.map { $0 < contentLength && sideReader.byteOffset + Self.frontierMarginBytes > $0 } ?? false
+                    if lead <= configuration.maximumLeadSeconds, decodedEnd <= rampLimit, !pastFrontier { break }
                     if let reason = abandonCheck() { outcome = reason; break readLoop }
                     let pauseStarted = CACurrentMediaTime()
-                    Thread.sleep(forTimeInterval: 0.2)
-                    pacedSeconds += CACurrentMediaTime() - pauseStarted
+                    Thread.sleep(forTimeInterval: 0.1)
+                    let paused = CACurrentMediaTime() - pauseStarted
+                    pacedSeconds += paused
+                    if pastFrontier { frontierPausedSeconds += paused }
                 }
             case .endOfStream:
                 outcome = "end-of-stream"
@@ -351,19 +471,36 @@ final class PlaybackASRProbe: @unchecked Sendable {
             vad.flush()
             recognize(vad.popSegments())
         }
-        DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) pacing maxLead=\(Int(Self.maximumLeadSeconds))s catchUp=\(Int(Self.catchUpSpeed))x pacedS=\(String(format: "%.1f", pacedSeconds))")
-        logSummary(number: number, phase: "end outcome=\(outcome)", reader: reader, audioSeconds: audioSeconds, wallSeconds: CACurrentMediaTime() - wallStarted, decodeSeconds: decodeSeconds, vadSeconds: vadSeconds, asrSeconds: asrSeconds, segments: segments, leads: leads, decodedEnd: decodedEnd, peakMB: peakMB, memoryBeforeLoad: memoryBeforeLoad, memoryAfterLoad: memoryAfterLoad)
-        return outcome
+        DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) pacing maxLead=\(Int(configuration.maximumLeadSeconds))s catchUp=\(configuration.catchUpSpeed)x pacedS=\(String(format: "%.1f", pacedSeconds)) behindMPVFrontierS=\(String(format: "%.1f", frontierPausedSeconds))")
+        logProgress(number: number, phase: "end outcome=\(outcome)", reader: sideReader, audioSeconds: audioSeconds, wallSeconds: CACurrentMediaTime() - wallStarted, decodeSeconds: decodeSeconds, vadSeconds: vadSeconds, asrSeconds: asrSeconds, segments: report.segments.count, leads: leads, decodedEnd: decodedEnd, peakMB: peakMB, memoryBeforeLoad: memoryBeforeLoad, memoryAfterLoad: memoryAfterLoad)
+        let audio = max(0.001, audioSeconds)
+        report.audioSeconds = audioSeconds
+        report.rtf = (decodeSeconds + vadSeconds + asrSeconds) / audio
+        report.asrRTF = asrSeconds / audio
+        report.averageLead = leads.isEmpty ? nil : leads.reduce(0, +) / Double(leads.count)
+        report.minimumLead = leads.min()
+        return finish(outcome, bytes: bytes)
     }
 
-    private func logSummary(number: Int, phase: String, reader: CachedAudioSideReader, audioSeconds: Double, wallSeconds: Double, decodeSeconds: Double, vadSeconds: Double, asrSeconds: Double, segments: Int, leads: [Double], decodedEnd: Double, peakMB: Int, memoryBeforeLoad: Int, memoryAfterLoad: Int) {
+    /// The reader stays this far behind MPV's newest read, so one AVIO buffer refill never asks past it.
+    static let frontierMarginBytes: Int64 = 512 * 1024
+
+    private func logProgress(number: Int, phase: String, reader: CachedAudioSideReader, audioSeconds: Double, wallSeconds: Double, decodeSeconds: Double, vadSeconds: Double, asrSeconds: Double, segments: Int, leads: [Double], decodedEnd: Double, peakMB: Int, memoryBeforeLoad: Int, memoryAfterLoad: Int) {
         let io = reader.ioStats
         let audio = max(0.001, audioSeconds)
         let compute = decodeSeconds + vadSeconds + asrSeconds
         let readerLead = decodedEnd - clock.snapshot.position
         let leadText = leads.isEmpty ? "none" : String(format: "min=%.1f avg=%.1f last=%.1f", leads.min()!, leads.reduce(0, +) / Double(leads.count), leads.last!)
-        lock.lock(); let warnings = memoryWarnings; lock.unlock()
-        DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) \(phase) audio=\(String(format: "%.1f", audioSeconds))s wall=\(String(format: "%.1f", wallSeconds))s RTF=\(String(format: "%.3f", compute / audio)) asrRTF=\(String(format: "%.3f", asrSeconds / audio)) decodeRTF=\(String(format: "%.3f", decodeSeconds / audio)) vadRTF=\(String(format: "%.3f", vadSeconds / audio)) segments=\(segments) lead[\(leadText)] readerLead=\(String(format: "%.1f", readerLead))s cacheWaits=\(io.waits) cacheWaitS=\(String(format: "%.1f", io.waitSeconds)) reads=\(io.reads) readMB=\(io.bytes / 1_048_576) byte=\(reader.byteOffset) memoryBeforeLoadMB=\(memoryBeforeLoad) memoryAfterLoadMB=\(memoryAfterLoad) recognitionPeakMB=\(peakMB) \(memoryState()) memoryWarnings=\(warnings)")
+        DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) \(phase) audio=\(String(format: "%.1f", audioSeconds))s wall=\(String(format: "%.1f", wallSeconds))s RTF=\(String(format: "%.3f", compute / audio)) asrRTF=\(String(format: "%.3f", asrSeconds / audio)) decodeRTF=\(String(format: "%.3f", decodeSeconds / audio)) vadRTF=\(String(format: "%.3f", vadSeconds / audio)) segments=\(segments) lead[\(leadText)] readerLead=\(String(format: "%.1f", readerLead))s cacheWaits=\(io.waits) cacheWaitS=\(String(format: "%.1f", io.waitSeconds)) longestCacheWaitS=\(String(format: "%.1f", io.longestWaitSeconds)) reads=\(io.reads) readMB=\(io.bytes / 1_048_576) byte=\(reader.byteOffset) memoryBeforeLoadMB=\(memoryBeforeLoad) memoryAfterLoadMB=\(memoryAfterLoad) recognitionPeakMB=\(peakMB) \(memoryState()) memoryWarnings=\(memoryWarningCount)")
+    }
+
+    /// One line per run that decides the run, then the first 10 recognised texts.
+    private func logVerdict(_ report: PlaybackASRRunReport) {
+        func value(_ number: Double?) -> String { number.map { String(format: "%.1f", $0) } ?? "nil" }
+        let seekError = report.start?.errorSeconds.map { String(format: "%.2f", $0) } ?? "nil"
+        DiagnosticsLogger.shared.playback("PlaybackASR", "summary run=\(report.number) verdict=\(report.verdict) reasons=\(report.reasons.isEmpty ? "none" : report.reasons.joined(separator: ",")) outcome=\(report.outcome)\(report.outcomeDetail.map { " detail=\($0.replacingOccurrences(of: " ", with: "/"))" } ?? "") window=\(String(format: "%.1f", report.windowStart))-\(String(format: "%.1f", report.decodedEnd)) stream=\(report.streamIndex.map(String.init) ?? "nil") segments=\(report.segments.count) audioS=\(String(format: "%.1f", report.audioSeconds)) asrRTF=\(String(format: "%.3f", report.asrRTF)) RTF=\(String(format: "%.3f", report.rtf)) leadAvg=\(value(report.averageLead)) leadMin=\(value(report.minimumLead)) minAvailableMB=\(report.minimumAvailableMB) memoryWarnings=\(report.memoryWarnings) seekErrorS=\(seekError) seekMethod=\(report.start?.method ?? "nil") longestCacheWaitS=\(String(format: "%.1f", report.longestCacheWaitSeconds)) wallS=\(String(format: "%.1f", report.wallSeconds))")
+        let texts = report.segments.prefix(10).enumerated().map { "#\($0.offset + 1)@\(String(format: "%.1f", $0.element.start)) \($0.element.text)" }
+        DiagnosticsLogger.shared.playback("PlaybackASR", "texts run=\(report.number) first10=[\(texts.joined(separator: " | "))]")
     }
     #else
     private func run() {

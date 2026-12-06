@@ -6,6 +6,206 @@ struct SideReaderIOStats {
     var bytes: Int64 = 0
     var waits = 0
     var waitSeconds: Double = 0
+    var longestWaitSeconds: Double = 0
+}
+
+private final class SideReaderDataBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data: Data?
+    func store(_ value: Data?) { lock.lock(); data = value; lock.unlock() }
+    func load() -> Data? { lock.lock(); defer { lock.unlock() }; return data }
+}
+
+/// Synchronous, cache-only byte access for the side reader. It only ever *waits* on the Session Cache
+/// (`readCachedPassively`); it never calls read(), prioritizeSeek/prioritizeOffset or confirmConcretePlaybackByte, so
+/// the playback demand scheduler cannot see it (the Aether Build219 failure was a side reader steering the transport).
+/// A wait longer than `maxWaitSeconds` ends the run with `timeoutReason`: bytes that are not cached by then are not
+/// going to be fetched for playback either.
+final class PassiveCacheBytes {
+    /// (offset, length, timeout) -> cached bytes, empty Data at end of file, nil if not cached within the timeout.
+    /// Production: TransportDataSession.readCachedPassively; tests: a file with simulated cached ranges.
+    typealias Reader = @Sendable (Int64, Int, TimeInterval) async -> Data?
+
+    enum Fetch {
+        case data(Data)
+        case endOfFile
+        case abandoned(String)
+    }
+
+    let reader: Reader
+    let contentLength: Int64
+    var maxWaitSeconds: Double
+    let abandonCheck: () -> String?
+    /// Outcome reported when a wait exceeds `maxWaitSeconds`; the caller names the phase (header, seek landing, decoding).
+    var timeoutReason = "cache-wait-timeout"
+    private(set) var stats = SideReaderIOStats()
+    private(set) var abandonReason: String?
+    private(set) var abandonDetail: String?
+
+    init(reader: @escaping Reader, contentLength: Int64, maxWaitSeconds: Double, abandonCheck: @escaping () -> String?) {
+        self.reader = reader
+        self.contentLength = contentLength
+        self.maxWaitSeconds = maxWaitSeconds
+        self.abandonCheck = abandonCheck
+    }
+
+    /// Clears a timeout so a different candidate can be tried; external abandon reasons are kept.
+    func clearTimeout() {
+        if abandonReason == timeoutReason { abandonReason = nil; abandonDetail = nil }
+    }
+
+    func fetch(offset: Int64, length: Int) -> Fetch {
+        guard offset < contentLength else { return .endOfFile }
+        if let abandonReason { return .abandoned(abandonReason) }
+        let requested = min(length, Int(contentLength - offset))
+        var waited = 0.0
+        while true {
+            if let reason = abandonCheck() {
+                abandonReason = reason
+                return .abandoned(reason)
+            }
+            if waited >= maxWaitSeconds {
+                abandonReason = timeoutReason
+                abandonDetail = "byte=\(offset) waitedS=\(String(format: "%.1f", waited))"
+                return .abandoned(timeoutReason)
+            }
+            let started = CACurrentMediaTime()
+            let semaphore = DispatchSemaphore(value: 0)
+            let box = SideReaderDataBox()
+            let slice = min(1.0, max(0.05, maxWaitSeconds - waited))
+            Task { [reader] in
+                box.store(await reader(offset, requested, slice))
+                semaphore.signal()
+            }
+            semaphore.wait()
+            let elapsed = CACurrentMediaTime() - started
+            let data = box.load()
+            // A call that blocked (nil = timeout, or data that only arrived after blocking) is cache waiting, not compute.
+            if data == nil || elapsed > 0.005 {
+                if waited == 0 { stats.waits += 1 }
+                waited += elapsed
+                stats.waitSeconds += elapsed
+                stats.longestWaitSeconds = max(stats.longestWaitSeconds, waited)
+            }
+            guard let data else { continue }
+            guard !data.isEmpty else { return .endOfFile }
+            stats.reads += 1
+            stats.bytes += Int64(data.count)
+            return .data(data)
+        }
+    }
+
+    /// Exactly `length` bytes (fewer only at end of file); nil when abandoned.
+    func fetchExact(offset: Int64, length: Int) -> Data? {
+        var result = Data()
+        while result.count < length {
+            switch fetch(offset: offset + Int64(result.count), length: length - result.count) {
+            case .data(let data): result.append(data)
+            case .endOfFile: return result
+            case .abandoned: return nil
+            }
+        }
+        return result
+    }
+
+    struct ClusterHead {
+        let offset: Int64
+        let timestamp: UInt64
+        /// Offset of the next element after this Cluster; nil for an unknown-size (live) Cluster.
+        let end: Int64?
+    }
+
+    /// Resynchronises to the first Matroska Cluster at or after `start`, the way the demuxer does after lost sync:
+    /// Cluster ID 1F43B675, a valid EBML size, then (after an optional CRC-32) the Cluster Timestamp element E7.
+    /// Only real cached bytes are inspected; nil if none is found within `limit` bytes (4K remux clusters can be tens of MB)
+    /// or the bytes are not cached.
+    func findCluster(from start: Int64, limit: Int64 = 64 * 1_048_576) -> ClusterHead? {
+        let chunk = 1_048_576
+        var position = start
+        while position < min(contentLength, start + limit) {
+            guard let data = fetchExact(offset: position, length: chunk + 3), data.count >= 4 else { return nil }
+            let found: Int? = data.withUnsafeBytes { raw -> Int? in
+                let bytes = raw.bindMemory(to: UInt8.self)
+                var index = 0
+                while index + 3 < bytes.count {
+                    if bytes[index] == 0x1F, bytes[index + 1] == 0x43, bytes[index + 2] == 0xB6, bytes[index + 3] == 0x75 { return index }
+                    index += 1
+                }
+                return nil
+            }
+            if let found {
+                let offset = position + Int64(found)
+                if let head = clusterHead(at: offset) { return head }
+                if abandonReason != nil { return nil }
+                position = offset + 1
+                continue
+            }
+            if data.count < chunk + 3 { return nil }
+            position += Int64(chunk)
+        }
+        return nil
+    }
+
+    /// The last valid Cluster that starts at or before `anchor`. MPV reads forward from where it starts, so the bytes
+    /// before one of its reads are cached, while the bytes after its newest read may not be yet.
+    func findCluster(atOrBefore anchor: Int64, limit: Int64 = 64 * 1_048_576) -> ClusterHead? {
+        let chunk: Int64 = 1_048_576
+        var windowEnd = min(contentLength, anchor + 4)
+        while windowEnd > 3, anchor - windowEnd < limit {
+            let windowStart = max(0, windowEnd - chunk)
+            guard let data = fetchExact(offset: windowStart, length: Int(windowEnd - windowStart)), data.count >= 4 else { return nil }
+            var matches: [Int] = []
+            data.withUnsafeBytes { raw in
+                let bytes = raw.bindMemory(to: UInt8.self)
+                var index = 0
+                while index + 3 < bytes.count {
+                    if bytes[index] == 0x1F, bytes[index + 1] == 0x43, bytes[index + 2] == 0xB6, bytes[index + 3] == 0x75 { matches.append(index) }
+                    index += 1
+                }
+            }
+            for match in matches.reversed() {
+                let offset = windowStart + Int64(match)
+                if let head = clusterHead(at: offset) { return head }
+                if abandonReason != nil { return nil }
+            }
+            if windowStart == 0 { return nil }
+            windowEnd = windowStart + 3
+        }
+        return nil
+    }
+
+    /// Parses a Cluster header at `offset`: ID, EBML size, optional CRC-32, Timestamp.
+    func clusterHead(at offset: Int64) -> ClusterHead? {
+        guard let data = fetchExact(offset: offset, length: 48), data.count >= 8 else { return nil }
+        let bytes = [UInt8](data)
+        guard bytes[0] == 0x1F, bytes[1] == 0x43, bytes[2] == 0xB6, bytes[3] == 0x75 else { return nil }
+        var cursor = 4
+        guard let sizeLength = Self.vintLength(bytes[cursor]), sizeLength <= 8, bytes.count >= cursor + sizeLength + 2 else { return nil }
+        var size = UInt64(bytes[cursor]) & ((UInt64(1) << UInt64(8 - sizeLength)) - 1)
+        var allOnes = size == (UInt64(1) << UInt64(8 - sizeLength)) - 1
+        for index in 1..<sizeLength {
+            size = (size << 8) | UInt64(bytes[cursor + index])
+            allOnes = allOnes && bytes[cursor + index] == 0xFF
+        }
+        cursor += sizeLength
+        let headerLength = Int64(cursor)
+        if cursor < bytes.count, bytes[cursor] == 0xBF { // CRC-32 child: id BF, size 0x84, 4 bytes
+            guard cursor + 6 <= bytes.count, bytes[cursor + 1] == 0x84 else { return nil }
+            cursor += 6
+        }
+        guard cursor + 2 <= bytes.count, bytes[cursor] == 0xE7, Self.vintLength(bytes[cursor + 1]) == 1 else { return nil }
+        let length = Int(bytes[cursor + 1] & 0x7F)
+        cursor += 2
+        guard length >= 1, length <= 8, cursor + length <= bytes.count else { return nil }
+        let timestamp = bytes[cursor..<(cursor + length)].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+        let end = allOnes || size > UInt64(contentLength) ? nil : offset + headerLength + Int64(size)
+        return ClusterHead(offset: offset, timestamp: timestamp, end: end)
+    }
+
+    private static func vintLength(_ first: UInt8) -> Int? {
+        guard first != 0 else { return nil }
+        return first.leadingZeroBitCount + 1
+    }
 }
 
 #if canImport(Libavformat) && canImport(Libavutil) && canImport(Libavcodec) && canImport(Libswresample)
@@ -19,80 +219,60 @@ private let sideReaderErrorExit: Int32 = -1_414_092_869 // AVERROR_EXIT
 private let sideReaderErrorAgain: Int32 = -35 // AVERROR(EAGAIN) on Darwin
 private let sideReaderNoPTS = Int64.min // AV_NOPTS_VALUE
 
-private final class SideReaderDataBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var data: Data?
-    func store(_ value: Data?) { lock.lock(); data = value; lock.unlock() }
-    func load() -> Data? { lock.lock(); defer { lock.unlock() }; return data }
-}
-
-/// AVIO over the playback Session Cache that only ever *waits* for bytes. Offsets come solely from FFmpeg's own
-/// read/seek calls; it never calls read(), prioritizeSeek/prioritizeOffset or confirmConcretePlaybackByte, so the
-/// playback demand scheduler cannot see it (the Aether Build219 failure was a side reader steering the transport).
-private final class SideReaderAVIOState: @unchecked Sendable {
-    let session: TransportDataSession
-    let contentLength: Int64
-    /// Polled while waiting: returns a reason when the wait must end (stop, playback jumped or overtook the reader).
-    let abandonCheck: () -> String?
+/// AVIO over `PassiveCacheBytes`. Either the plain file (seekable, offsets from FFmpeg's own read/seek calls), or a
+/// sequential splice: the real header bytes [0, headerEnd) followed by the real bytes from a Cluster start onward.
+/// The splice lets the Matroska demuxer start at a byte MPV really read without seeking (FFmpeg's byte seek keeps the
+/// old parser state and resyncs back to the previously parsed cluster).
+private final class SideReaderAVIOState {
+    let bytes: PassiveCacheBytes
+    let splice: (headerEnd: Int64, clusterStart: Int64)?
     private(set) var offset: Int64 = 0
-    private(set) var stats = SideReaderIOStats()
-    private(set) var abandonReason: String?
 
-    init(session: TransportDataSession, contentLength: Int64, abandonCheck: @escaping () -> String?) {
-        self.session = session
-        self.contentLength = contentLength
-        self.abandonCheck = abandonCheck
+    init(bytes: PassiveCacheBytes, splice: (headerEnd: Int64, clusterStart: Int64)?) {
+        self.bytes = bytes
+        self.splice = splice
+    }
+
+    var size: Int64 {
+        guard let splice else { return bytes.contentLength }
+        return splice.headerEnd + (bytes.contentLength - splice.clusterStart)
+    }
+
+    /// Real file offset behind the current virtual offset.
+    var realOffset: Int64 {
+        guard let splice, offset >= splice.headerEnd else { return offset }
+        return splice.clusterStart + (offset - splice.headerEnd)
     }
 
     func read(into buffer: UnsafeMutablePointer<UInt8>, maximumLength: Int32) -> Int32 {
         guard maximumLength > 0 else { return 0 }
-        guard offset < contentLength else { return sideReaderErrorEOF }
-        let requested = min(Int(maximumLength), Int(contentLength - offset))
-        var waited = false
-        while true {
-            if let reason = abandonCheck() {
-                abandonReason = reason
-                return sideReaderErrorExit
-            }
-            let started = CACurrentMediaTime()
-            let semaphore = DispatchSemaphore(value: 0)
-            let box = SideReaderDataBox()
-            let current = offset
-            Task { [session] in
-                box.store(await session.readCachedPassively(offset: current, length: requested, timeout: 1.0))
-                semaphore.signal()
-            }
-            semaphore.wait()
-            let elapsed = CACurrentMediaTime() - started
-            let data = box.load()
-            // A call that blocked (nil = 1 s timeout, or data that only arrived after blocking) is cache waiting, not compute.
-            if data == nil || elapsed > 0.005 {
-                stats.waitSeconds += elapsed
-                if !waited { stats.waits += 1; waited = true }
-            }
-            guard let data else { continue }
-            guard !data.isEmpty else { return sideReaderErrorEOF }
+        var length = Int(maximumLength)
+        if let splice, offset < splice.headerEnd { length = min(length, Int(splice.headerEnd - offset)) }
+        switch bytes.fetch(offset: realOffset, length: length) {
+        case .data(let data):
             data.withUnsafeBytes { raw in
                 if let base = raw.baseAddress { memcpy(buffer, base, data.count) }
             }
             offset += Int64(data.count)
-            stats.reads += 1
-            stats.bytes += Int64(data.count)
             return Int32(data.count)
+        case .endOfFile:
+            return sideReaderErrorEOF
+        case .abandoned:
+            return sideReaderErrorExit
         }
     }
 
     func seek(to requestedOffset: Int64, whence: Int32) -> Int64 {
         let baseWhence = whence & ~Int32(0x20000) // AVSEEK_FORCE
-        if baseWhence == Int32(0x10000) { return contentLength } // AVSEEK_SIZE
+        if baseWhence == Int32(0x10000) { return size } // AVSEEK_SIZE
         let target: Int64
         switch baseWhence {
         case 0: target = requestedOffset
         case 1: target = offset + requestedOffset
-        case 2: target = contentLength + requestedOffset
+        case 2: target = size + requestedOffset
         default: return -1
         }
-        guard target >= 0, target <= contentLength else { return -1 }
+        guard target >= 0, target <= size else { return -1 }
         offset = target
         return target
     }
@@ -108,6 +288,46 @@ private let sideReaderSeekCallback: @convention(c) (UnsafeMutableRawPointer?, In
     return Unmanaged<SideReaderAVIOState>.fromOpaque(opaque).takeUnretainedValue().seek(to: offset, whence: whence)
 }
 
+/// One opened demuxer over a SideReaderAVIOState.
+private final class SideDemuxer {
+    let state: SideReaderAVIOState
+    private var avioContext: UnsafeMutablePointer<AVIOContext>?
+    private(set) var formatContext: UnsafeMutablePointer<AVFormatContext>?
+
+    init(bytes: PassiveCacheBytes, splice: (headerEnd: Int64, clusterStart: Int64)?) throws {
+        state = SideReaderAVIOState(bytes: bytes, splice: splice)
+        let bufferSize: Int32 = 256 * 1024
+        guard let rawBuffer = av_malloc(Int(bufferSize)) else { throw SideReaderError.open("av-malloc-failed") }
+        // A splice is read strictly sequentially: no seek callback, so the demuxer treats it as non-seekable and
+        // does not chase SeekHead/Cues positions, which do not exist in the spliced view.
+        avioContext = avio_alloc_context(rawBuffer.assumingMemoryBound(to: UInt8.self), bufferSize, 0, Unmanaged.passUnretained(state).toOpaque(), sideReaderReadCallback, nil, splice == nil ? sideReaderSeekCallback : nil)
+        guard let avio = avioContext else {
+            av_free(rawBuffer)
+            throw SideReaderError.open("avio-alloc-context-failed")
+        }
+        formatContext = avformat_alloc_context()
+        guard formatContext != nil else { throw SideReaderError.open("avformat-alloc-context-failed") }
+        formatContext?.pointee.pb = avio
+        formatContext?.pointee.flags |= Int32(0x0080) // AVFMT_FLAG_CUSTOM_IO
+        let openStatus = avformat_open_input(&formatContext, nil, nil, nil)
+        guard openStatus >= 0, formatContext != nil else {
+            formatContext = nil
+            throw SideReaderError.open(bytes.abandonReason.map { "abandoned:\($0)" } ?? "avformat-open-input=\(openStatus)")
+        }
+    }
+
+    deinit {
+        if formatContext != nil { avformat_close_input(&formatContext) }
+        if avioContext != nil {
+            av_freep(&avioContext!.pointee.buffer)
+            avio_context_free(&avioContext)
+        }
+    }
+
+    /// Logical input position after the header parse (Matroska: just past the first Cluster's ID and size).
+    var tell: Int64 { formatContext.map { avio_tell($0.pointee.pb) } ?? 0 }
+}
+
 /// Demuxes and decodes one audio stream of the playing file into 16 kHz mono Float PCM, using MPVKit's FFmpeg.
 /// All other streams are discarded. Single-threaded: create, use and release on the same worker thread.
 final class CachedAudioSideReader {
@@ -118,48 +338,54 @@ final class CachedAudioSideReader {
         case failed(String)
     }
 
+    enum StartResult {
+        case ready(SideReaderStartReport)
+        case failed(String, SideReaderStartReport)
+    }
+
+    /// Accepted distance between the window start and the first audio packet the reader lands on.
+    static let maximumLandingLeadSeconds: Double = 2
+    static let maximumLandingBacklogSeconds: Double = 30
+    /// Each candidate costs one Cluster resync over cached bytes; MPV reads are recorded every 4 MB.
+    static let maximumAnchorCandidates = 24
+    static let anchorProbeWaitSeconds: Double = 0.5
+    static let maximumClusterWalk = 2_000
+
     // All stored properties start initialised so a throwing init still runs deinit and frees the FFmpeg contexts.
     private(set) var streamIndex: Int32 = -1
     private(set) var codecName = ""
     private(set) var channels: Int32 = 0
     private(set) var sourceSampleRate: Int32 = 0
-    /// Stream whose container index drives seeks: the video track (MKV Cues usually index only video), else the audio track.
-    private(set) var seekStreamIndex: Int32 = -1
+    private(set) var formatName = ""
     private(set) var downmix = "default"
+    /// Matroska: real offset of the first Cluster, i.e. the end of the header kept in every splice.
+    private(set) var headerEnd: Int64 = 0
 
-    private let state: SideReaderAVIOState
-    private var avioContext: UnsafeMutablePointer<AVIOContext>?
-    private var formatContext: UnsafeMutablePointer<AVFormatContext>?
+    let bytes: PassiveCacheBytes
+    private var indexDemuxer: SideDemuxer?
+    private var activeDemuxer: SideDemuxer?
     private var codecContext: UnsafeMutablePointer<AVCodecContext>?
     private var resampler: OpaquePointer?
     private var packet: UnsafeMutablePointer<AVPacket>?
     private var frame: UnsafeMutablePointer<AVFrame>?
+    private var pendingPacket = false
     private var timeBase: Double = 0
     private var startOffsetSeconds: Double = 0
     private var discardBefore: Double?
 
-    var ioStats: SideReaderIOStats { state.stats }
-    var byteOffset: Int64 { state.offset }
+    var ioStats: SideReaderIOStats { bytes.stats }
+    /// Real file offset of the active demuxer's input.
+    var byteOffset: Int64 { activeDemuxer?.state.realOffset ?? 0 }
+    var isMatroska: Bool { formatName.contains("matroska") }
 
-    init(session: TransportDataSession, contentLength: Int64, preferredStreamIndex: Int32?, abandonCheck: @escaping () -> String?) throws {
-        guard contentLength > 0 else { throw SideReaderError.open("invalid-content-length") }
-        state = SideReaderAVIOState(session: session, contentLength: contentLength, abandonCheck: abandonCheck)
-        let bufferSize: Int32 = 256 * 1024
-        guard let rawBuffer = av_malloc(Int(bufferSize)) else { throw SideReaderError.open("av-malloc-failed") }
-        avioContext = avio_alloc_context(rawBuffer.assumingMemoryBound(to: UInt8.self), bufferSize, 0, Unmanaged.passUnretained(state).toOpaque(), sideReaderReadCallback, nil, sideReaderSeekCallback)
-        guard let avio = avioContext else {
-            av_free(rawBuffer)
-            throw SideReaderError.open("avio-alloc-context-failed")
-        }
-        formatContext = avformat_alloc_context()
-        guard formatContext != nil else { throw SideReaderError.open("avformat-alloc-context-failed") }
-        formatContext?.pointee.pb = avio
-        formatContext?.pointee.flags |= Int32(0x0080) // AVFMT_FLAG_CUSTOM_IO
-        let openStatus = avformat_open_input(&formatContext, nil, nil, nil)
-        guard openStatus >= 0, let context = formatContext else {
-            formatContext = nil
-            throw SideReaderError.open(state.abandonReason.map { "abandoned:\($0)" } ?? "avformat-open-input=\(openStatus)")
-        }
+    init(bytes: PassiveCacheBytes, preferredStreamIndex: Int32?) throws {
+        self.bytes = bytes
+        bytes.timeoutReason = "header-not-cached"
+        let demuxer = try SideDemuxer(bytes: bytes, splice: nil)
+        indexDemuxer = demuxer
+        activeDemuxer = demuxer
+        guard let context = demuxer.formatContext else { throw SideReaderError.open("no-format-context") }
+        formatName = context.pointee.iformat.map { String(cString: $0.pointee.name) } ?? ""
 
         func isAudio(_ index: Int32) -> Bool {
             guard index >= 0, index < Int32(context.pointee.nb_streams), let stream = context.pointee.streams[Int(index)] else { return false }
@@ -169,16 +395,11 @@ final class CachedAudioSideReader {
         if selected >= 0, context.pointee.streams[Int(selected)]!.pointee.codecpar.pointee.sample_rate <= 0 {
             // Containers without codec parameters in the header need probing; it reads ahead through the same cache-only AVIO.
             let probe = avformat_find_stream_info(context, nil)
-            guard probe >= 0 else { throw SideReaderError.open(state.abandonReason.map { "abandoned:\($0)" } ?? "find-stream-info=\(probe)") }
+            guard probe >= 0 else { throw SideReaderError.open(bytes.abandonReason.map { "abandoned:\($0)" } ?? "find-stream-info=\(probe)") }
             selected = preferredStreamIndex.flatMap { isAudio($0) ? $0 : nil } ?? av_find_best_stream(context, AVMEDIA_TYPE_AUDIO, -1, -1, nil, 0)
         }
         guard selected >= 0, let stream = context.pointee.streams[Int(selected)] else { throw SideReaderError.open("no-audio-stream") }
         streamIndex = selected
-        let video = av_find_best_stream(context, AVMEDIA_TYPE_VIDEO, -1, -1, nil, 0)
-        seekStreamIndex = video >= 0 ? video : selected
-        for index in 0..<Int(context.pointee.nb_streams) where Int32(index) != selected {
-            context.pointee.streams[index]?.pointee.discard = AVDISCARD_ALL
-        }
 
         let parameters = stream.pointee.codecpar!
         guard let decoder = avcodec_find_decoder(parameters.pointee.codec_id) else { throw SideReaderError.open("no-decoder codec=\(parameters.pointee.codec_id.rawValue)") }
@@ -200,6 +421,16 @@ final class CachedAudioSideReader {
         packet = av_packet_alloc()
         frame = av_frame_alloc()
         guard packet != nil, frame != nil, timeBase > 0 else { throw SideReaderError.open("packet-frame-alloc-or-timebase") }
+        applyDiscard(context)
+
+        if isMatroska {
+            // The header parse stops right after reading the first Cluster's ID and size; find that Cluster's start.
+            let after = demuxer.tell
+            guard let cluster = bytes.findCluster(from: max(0, after - 16), limit: 1_048_576) else {
+                throw SideReaderError.open(bytes.abandonReason.map { "abandoned:\($0)" } ?? "first-cluster-not-found after=\(after)")
+            }
+            headerEnd = cluster.offset
+        }
     }
 
     deinit {
@@ -207,34 +438,124 @@ final class CachedAudioSideReader {
         if frame != nil { av_frame_free(&frame) }
         if packet != nil { av_packet_free(&packet) }
         if codecContext != nil { avcodec_free_context(&codecContext) }
-        if formatContext != nil { avformat_close_input(&formatContext) }
-        if avioContext != nil {
-            av_freep(&avioContext!.pointee.buffer)
-            avio_context_free(&avioContext)
+    }
+
+    private func applyDiscard(_ context: UnsafeMutablePointer<AVFormatContext>) {
+        for index in 0..<Int(context.pointee.nb_streams) where Int32(index) != streamIndex {
+            context.pointee.streams[index]?.pointee.discard = AVDISCARD_ALL
         }
     }
 
-    /// Seeks through the container index of `seekStreamIndex`; FFmpeg derives the byte offset (MKV: Cues read from the
-    /// cached file tail). Never `-1`/default stream: with every other stream discarded FFmpeg picks the audio track,
-    /// which MKV Cues usually do not index, and falls back to reading forward from the first cluster (Build386 bug).
-    func seek(to seconds: Double) -> (status: Int32, indexEntries: Int32) {
-        guard let context = formatContext, let codec = codecContext, let stream = context.pointee.streams[Int(seekStreamIndex)] else { return (-1, 0) }
-        let base = stream.pointee.time_base
-        guard base.num > 0, base.den > 0 else { return (-1, 0) }
-        let target = Int64(((seconds + startOffsetSeconds) * Double(base.den) / Double(base.num)).rounded())
-        let status = av_seek_frame(context, seekStreamIndex, target, Int32(AVSEEK_FLAG_BACKWARD))
-        avcodec_flush_buffers(codec)
-        if status >= 0 { discardBefore = seconds }
-        return (status, avformat_index_get_entries_count(stream))
+    /// Positions the reader at `seconds` (MPV time-pos). Matroska: start from the newest byte MPV really read whose
+    /// Cluster Timestamp is not after the target (resynced to that Cluster), then verify with the first audio packet's
+    /// pts. Other containers (MP4 sample tables are complete): container-index seek on the video stream, same check.
+    /// Never derives a byte offset from time / duration × size.
+    func start(at seconds: Double, anchors: [Int64]) -> StartResult {
+        var report = SideReaderStartReport()
+        report.target = seconds
+        if isMatroska {
+            report.method = "mkv-mpv-read-anchor"
+            bytes.timeoutReason = "anchor-not-cached"
+            var seen = Set<Int64>()
+            // Newest MPV reads first; the first Cluster is the last resort (playback from the beginning).
+            let candidates = Array((anchors.filter { $0 >= headerEnd && seen.insert($0 / 1_048_576).inserted }).prefix(Self.maximumAnchorCandidates)) + [headerEnd]
+            var chosen: PassiveCacheBytes.ClusterHead?
+            // An anchor whose bytes are gone (evicted) costs at most this long before the next one is tried.
+            let fullWait = bytes.maxWaitSeconds
+            bytes.maxWaitSeconds = min(fullWait, Self.anchorProbeWaitSeconds)
+            defer { bytes.maxWaitSeconds = fullWait }
+            // Keep the latest Cluster that starts at or before the target; stop once one is close enough to decode up to it.
+            for candidate in candidates {
+                bytes.clearTimeout()
+                if bytes.abandonReason != nil { break }
+                report.candidates += 1
+                guard let cluster = bytes.findCluster(atOrBefore: candidate) else { continue }
+                let clusterSeconds = Double(cluster.timestamp) * timeBase - startOffsetSeconds
+                guard clusterSeconds <= seconds + 0.5, clusterSeconds > (report.clusterSeconds ?? -.infinity) else { continue }
+                chosen = cluster
+                report.anchorByte = candidate
+                report.clusterByte = cluster.offset
+                report.clusterSeconds = clusterSeconds
+                if seconds - clusterSeconds <= Self.maximumLandingBacklogSeconds { break }
+            }
+            bytes.clearTimeout()
+            // MPV reads are recorded every 4 MB, which is a minute or more at low bitrates. Walk forward Cluster by
+            // Cluster (each header gives the next one's offset) to the last one starting at or before the target.
+            if var current = chosen {
+                while let end = current.end, report.walkedClusters < Self.maximumClusterWalk, bytes.abandonReason == nil,
+                      let next = bytes.clusterHead(at: end) {
+                    let nextSeconds = Double(next.timestamp) * timeBase - startOffsetSeconds
+                    guard nextSeconds <= seconds + 0.5 else { break }
+                    current = next
+                    report.walkedClusters += 1
+                    report.clusterByte = next.offset
+                    report.clusterSeconds = nextSeconds
+                }
+                chosen = current
+            }
+            bytes.clearTimeout()
+            bytes.maxWaitSeconds = fullWait
+            if let reason = bytes.abandonReason { return .failed(reason, report) }
+            guard let chosen else { return .failed("no-cached-anchor-before-window", report) }
+            bytes.timeoutReason = "seek-landed-outside-cache"
+            do {
+                let spliced = try SideDemuxer(bytes: bytes, splice: (headerEnd, chosen.offset))
+                guard let context = spliced.formatContext else { return .failed("splice-open-failed", report) }
+                applyDiscard(context)
+                activeDemuxer = spliced
+                indexDemuxer = nil
+            } catch {
+                return .failed(bytes.abandonReason ?? (error as? SideReaderError)?.reason ?? "splice-open-failed", report)
+            }
+        } else if seconds > 1, let context = activeDemuxer?.formatContext {
+            report.method = "container-index"
+            bytes.timeoutReason = "seek-landed-outside-cache"
+            let video = av_find_best_stream(context, AVMEDIA_TYPE_VIDEO, -1, -1, nil, 0)
+            let seekStream = video >= 0 ? video : streamIndex
+            guard let stream = context.pointee.streams[Int(seekStream)], stream.pointee.time_base.num > 0 else { return .failed("seek-stream-missing", report) }
+            let base = stream.pointee.time_base
+            let target = Int64(((seconds + startOffsetSeconds) * Double(base.den) / Double(base.num)).rounded())
+            let status = av_seek_frame(context, seekStream, target, Int32(AVSEEK_FLAG_BACKWARD))
+            report.indexEntries = avformat_index_get_entries_count(stream)
+            guard status >= 0 else { return .failed(bytes.abandonReason ?? "index-seek-failed", report) }
+        } else {
+            report.method = "from-start"
+            bytes.timeoutReason = "seek-landed-outside-cache"
+        }
+        if let codec = codecContext { avcodec_flush_buffers(codec) }
+
+        // Verify the landing with the first packet of the selected audio stream; it is kept for decoding.
+        guard let context = activeDemuxer?.formatContext, let packet else { return .failed("not-open", report) }
+        while true {
+            let status = av_read_frame(context, packet)
+            guard status >= 0 else { return .failed(bytes.abandonReason ?? "landing-read-failed", report) }
+            if packet.pointee.stream_index == streamIndex, packet.pointee.pts != sideReaderNoPTS {
+                report.firstAudioPTS = Double(packet.pointee.pts) * timeBase - startOffsetSeconds
+                report.firstAudioByte = byteOffset
+                pendingPacket = true
+                break
+            }
+            av_packet_unref(packet)
+        }
+        bytes.timeoutReason = "cache-wait-timeout"
+        guard let error = report.errorSeconds else { return .failed("landing-without-pts", report) }
+        if error < -Self.maximumLandingLeadSeconds { return .failed("seek-landed-after-window", report) }
+        if error > Self.maximumLandingBacklogSeconds { return .failed("seek-landed-too-early", report) }
+        discardBefore = seconds
+        return .ready(report)
     }
 
     func next() -> ReadResult {
-        guard let context = formatContext, let codec = codecContext, let packet, let frame else { return .failed("not-open") }
+        guard let context = activeDemuxer?.formatContext, let codec = codecContext, let packet, let frame else { return .failed("not-open") }
         while true {
-            let readStatus = av_read_frame(context, packet)
-            if readStatus < 0 {
-                if let reason = state.abandonReason { return .abandoned(reason) }
-                return readStatus == sideReaderErrorEOF ? .endOfStream : .failed("read-frame=\(readStatus)")
+            if pendingPacket {
+                pendingPacket = false
+            } else {
+                let readStatus = av_read_frame(context, packet)
+                if readStatus < 0 {
+                    if let reason = bytes.abandonReason { return .abandoned(reason) }
+                    return readStatus == sideReaderErrorEOF ? .endOfStream : .failed("read-frame=\(readStatus)")
+                }
             }
             defer { av_packet_unref(packet) }
             guard packet.pointee.stream_index == streamIndex else { continue }
@@ -299,11 +620,33 @@ final class CachedAudioSideReader {
         return output
     }
 }
+#endif
+
+struct SideReaderStartReport {
+    var method = "none"
+    var target: Double = 0
+    var candidates = 0
+    var walkedClusters = 0
+    var anchorByte: Int64?
+    var clusterByte: Int64?
+    var clusterSeconds: Double?
+    var firstAudioPTS: Double?
+    var firstAudioByte: Int64?
+    var indexEntries: Int32?
+    /// target - first audio pts: how far before the window the reader lands (decoded and dropped up to the target).
+    var errorSeconds: Double? { firstAudioPTS.map { target - $0 } }
+
+    var summary: String {
+        func seconds(_ value: Double?) -> String { value.map { String(format: "%.2f", $0) } ?? "nil" }
+        func byte(_ value: Int64?) -> String { value.map(String.init) ?? "nil" }
+        return "method=\(method) target=\(String(format: "%.2f", target)) candidates=\(candidates) walkedClusters=\(walkedClusters) anchorByte=\(byte(anchorByte)) clusterByte=\(byte(clusterByte)) clusterT=\(seconds(clusterSeconds)) firstAudioPTS=\(seconds(firstAudioPTS)) firstAudioByte=\(byte(firstAudioByte)) indexEntries=\(indexEntries.map { String($0) } ?? "nil") seekErrorS=\(seconds(errorSeconds))"
+    }
+}
 
 enum SideReaderError: LocalizedError {
     case open(String)
-    var errorDescription: String? {
+    var reason: String {
         switch self { case .open(let reason): return reason }
     }
+    var errorDescription: String? { reason }
 }
-#endif
