@@ -412,6 +412,9 @@ final class PlaybackASRProbe: @unchecked Sendable {
                 setModelLoaded(true)
                 memoryAfterLoad = Self.footprintMB()
                 DiagnosticsLogger.shared.playback("PlaybackASR", "model-loaded id=\(model.id) senseVoiceLang=\(language) loadMs=\(Int((CACurrentMediaTime() - loadStarted) * 1000)) memoryBeforeLoadMB=\(memoryBeforeLoad) memoryAfterLoadMB=\(memoryAfterLoad) modelCostMB=\(memoryAfterLoad - memoryBeforeLoad) availableMB=\(availableBefore)->\(Self.availableMB()) ort=\(SherpaOfflineSpeechRecognizer.sessionConfigSummary) threads=\(configuration.numThreads) qos=utility audioLang=\(track.language ?? "nil")")
+                // Loading takes seconds while playback moves on: recompute the start from the position and coverage
+                // now (CI run 47682703159: a start computed before a 4 s load was already behind playback).
+                continue
             }
             guard let recognizer else { return }
             runNumber += 1
