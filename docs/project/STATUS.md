@@ -21,13 +21,13 @@
 - **2026-12-06 合并**：外观设置可切换 App 图标（默认 / 光晕 / 织线，不弹系统提示；TrollStore 具体 app id 修复 -54）（PR #312，`6e7a002`，0.15.79 / Build365 真机通过）。
 - **2026-12-06 合并**：返回隐藏导航栏的根页时顶部标题随转场渐隐、进入时渐显（PR #315，`5a6457f`，0.15.83 / Build367 真机通过）。
 - **2026-12-06 合并**：库页/结果页铺满 + 顶部渐进朦胧（Rex 式）、设置「库页完全沉浸」默认隐藏分类页签、库页不显示 Dock（PR #314，`711f419`，0.15.86 / Build372 真机通过）。
-- 下一个可用 Build 号：**376**（占号时在下表登记，并把这里加一）。
+- 下一个可用 Build 号：**377**（占号时在下表登记，并把这里加一）。
 
 ## 进行中任务
 
 | 任务文件 | 分支 / PR | 负责人 / 工具 | 已占 Build | 状态 |
 |---|---|---|---|---|
-| `tasks/pinch-zoom.md` | `claude/project-thread-7x852i` | Claude | Build370 | 进行中：播放器双指缩放/拖动/记住大小/悬浮标识一键重置 |
+| `tasks/pinch-zoom.md` | `claude/project-thread-7x852i` | Claude | Build370, 376 | 进行中：播放器双指缩放/拖动/记住大小/悬浮标识一键重置 |
 | `tasks/startup-latency.md` | `claude/project-thread-ko2vbh` | Claude | Build371, 374 | 进行中：冷启动起播提速（302 解析复用 Emby 连接 + 分阶段耗时日志） |
 | `tasks/background-pip.md` | `claude/project-thread-liyahs` | Claude | Build373 | 进行中：挂起自动暂停 / 回前台自动播放失效修复 + 自动画中画 |
 | `tasks/multi-route-cache.md` | `claude/project-thread-hc3qba` | Claude | Build375 | 进行中：同一服务器多条线路共用图片 / 视频缓存（按 Server ID） |
