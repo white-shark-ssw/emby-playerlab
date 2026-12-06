@@ -188,8 +188,9 @@ final class OnePlayerVariableBlurView: UIVisualEffectView {
 
 extension UIScrollView {
     /// Moves the content top below a floating header; a list resting at the old top stays resting at the new one.
+    /// 刷新期间 UIRefreshControl 会把自己的高度加进 contentInset.top，结束时再减掉；这时覆盖它，结束后内容会被整体顶上去，所以刷新中不改。
     func setTopContentInset(_ inset: CGFloat) {
-        guard contentInset.top != inset else { return }
+        guard contentInset.top != inset, refreshControl?.isRefreshing != true else { return }
         let resting = !isDragging && !isDecelerating && refreshControl?.isRefreshing != true && contentOffset.y <= -adjustedContentInset.top + 1
         contentInset.top = inset
         verticalScrollIndicatorInsets.top = inset
