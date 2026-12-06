@@ -1,23 +1,116 @@
 {
   "images": [
-    {"filename":"OnePlayerAlt-20@2x.png","idiom":"iphone","scale":"2x","size":"20x20"},
-    {"filename":"OnePlayerAlt-20@3x.png","idiom":"iphone","scale":"3x","size":"20x20"},
-    {"filename":"OnePlayerAlt-29@2x.png","idiom":"iphone","scale":"2x","size":"29x29"},
-    {"filename":"OnePlayerAlt-29@3x.png","idiom":"iphone","scale":"3x","size":"29x29"},
-    {"filename":"OnePlayerAlt-40@2x.png","idiom":"iphone","scale":"2x","size":"40x40"},
-    {"filename":"OnePlayerAlt-40@3x.png","idiom":"iphone","scale":"3x","size":"40x40"},
-    {"filename":"OnePlayerAlt-60@2x.png","idiom":"iphone","scale":"2x","size":"60x60"},
-    {"filename":"OnePlayerAlt-60@3x.png","idiom":"iphone","scale":"3x","size":"60x60"},
-    {"filename":"OnePlayerAlt-20-ipad@1x.png","idiom":"ipad","scale":"1x","size":"20x20"},
-    {"filename":"OnePlayerAlt-20-ipad@2x.png","idiom":"ipad","scale":"2x","size":"20x20"},
-    {"filename":"OnePlayerAlt-29-ipad@1x.png","idiom":"ipad","scale":"1x","size":"29x29"},
-    {"filename":"OnePlayerAlt-29-ipad@2x.png","idiom":"ipad","scale":"2x","size":"29x29"},
-    {"filename":"OnePlayerAlt-40-ipad@1x.png","idiom":"ipad","scale":"1x","size":"40x40"},
-    {"filename":"OnePlayerAlt-40-ipad@2x.png","idiom":"ipad","scale":"2x","size":"40x40"},
-    {"filename":"OnePlayerAlt-76@1x.png","idiom":"ipad","scale":"1x","size":"76x76"},
-    {"filename":"OnePlayerAlt-76@2x.png","idiom":"ipad","scale":"2x","size":"76x76"},
-    {"filename":"OnePlayerAlt-83.5@2x.png","idiom":"ipad","scale":"2x","size":"83.5x83.5"},
-    {"filename":"OnePlayerAlt-1024.png","idiom":"ios-marketing","scale":"1x","size":"1024x1024"}
+    {
+      "filename": "OnePlayerAltIcon-20@2x.png",
+      "idiom": "iphone",
+      "scale": "2x",
+      "size": "20x20"
+    },
+    {
+      "filename": "OnePlayerAltIcon-20@3x.png",
+      "idiom": "iphone",
+      "scale": "3x",
+      "size": "20x20"
+    },
+    {
+      "filename": "OnePlayerAltIcon-29@2x.png",
+      "idiom": "iphone",
+      "scale": "2x",
+      "size": "29x29"
+    },
+    {
+      "filename": "OnePlayerAltIcon-29@3x.png",
+      "idiom": "iphone",
+      "scale": "3x",
+      "size": "29x29"
+    },
+    {
+      "filename": "OnePlayerAltIcon-40@2x.png",
+      "idiom": "iphone",
+      "scale": "2x",
+      "size": "40x40"
+    },
+    {
+      "filename": "OnePlayerAltIcon-40@3x.png",
+      "idiom": "iphone",
+      "scale": "3x",
+      "size": "40x40"
+    },
+    {
+      "filename": "OnePlayerAltIcon-60@2x.png",
+      "idiom": "iphone",
+      "scale": "2x",
+      "size": "60x60"
+    },
+    {
+      "filename": "OnePlayerAltIcon-60@3x.png",
+      "idiom": "iphone",
+      "scale": "3x",
+      "size": "60x60"
+    },
+    {
+      "filename": "OnePlayerAltIcon-20-ipad@1x.png",
+      "idiom": "ipad",
+      "scale": "1x",
+      "size": "20x20"
+    },
+    {
+      "filename": "OnePlayerAltIcon-20-ipad@2x.png",
+      "idiom": "ipad",
+      "scale": "2x",
+      "size": "20x20"
+    },
+    {
+      "filename": "OnePlayerAltIcon-29-ipad@1x.png",
+      "idiom": "ipad",
+      "scale": "1x",
+      "size": "29x29"
+    },
+    {
+      "filename": "OnePlayerAltIcon-29-ipad@2x.png",
+      "idiom": "ipad",
+      "scale": "2x",
+      "size": "29x29"
+    },
+    {
+      "filename": "OnePlayerAltIcon-40-ipad@1x.png",
+      "idiom": "ipad",
+      "scale": "1x",
+      "size": "40x40"
+    },
+    {
+      "filename": "OnePlayerAltIcon-40-ipad@2x.png",
+      "idiom": "ipad",
+      "scale": "2x",
+      "size": "40x40"
+    },
+    {
+      "filename": "OnePlayerAltIcon-76@1x.png",
+      "idiom": "ipad",
+      "scale": "1x",
+      "size": "76x76"
+    },
+    {
+      "filename": "OnePlayerAltIcon-76@2x.png",
+      "idiom": "ipad",
+      "scale": "2x",
+      "size": "76x76"
+    },
+    {
+      "filename": "OnePlayerAltIcon-83.5@2x.png",
+      "idiom": "ipad",
+      "scale": "2x",
+      "size": "83.5x83.5"
+    },
+    {
+      "filename": "OnePlayerAltIcon-1024.png",
+      "idiom": "ios-marketing",
+      "scale": "1x",
+      "size": "1024x1024"
+    }
   ],
-  "info": {"author":"xcode","version":1}
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
 }

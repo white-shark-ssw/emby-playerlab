@@ -45,6 +45,8 @@ struct AppearanceSettingsView: View {
                         .pickerStyle(.menu)
                     }
                 }
+                OnePlayerSettingsSectionTitle(title: "App 图标")
+                appearanceCard { AppIconPicker() }
             }
             .padding(.horizontal, 18)
             .padding(.top, 14)

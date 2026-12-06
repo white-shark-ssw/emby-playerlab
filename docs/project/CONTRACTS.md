@@ -42,6 +42,7 @@
 
 - push/pop 和侧滑返回归系统所有。沉浸式外观只能适配导航，不能取代它。（D007）
 - 详情页 / 选集页 / 库页面在挂载到所属 destination controller 时一次性静态配置透明 `UINavigationBarAppearance`，不做上一页截图覆盖、外观 restore 或 `topViewController` 回退；根页与 push 子页统一通过 `systemNavigationBarVisible(_:)` 声明显隐。（Build313 真机通过）
+- 显示导航栏的页与隐藏导航栏的根页之间 push/pop：标题栏跟转场进度渐显 / 原位渐隐（离开时截取导航栏淡出，进入时导航栏 alpha 0→1），由 `systemNavigationBarVisible(_:)` 挂的 `NavigationBarFadeTransition` 统一处理；显隐仍由 SwiftUI 声明，根页不改为显示透明空栏（会多 44pt 安全区并挡住首页顶部点击）。（Build367 真机通过）
 - 详情页保持 Build286/288 的静帧查看器顺序；不做“先 dismiss 再清绑定”的顺序。（D007 补充）
 
 ## 剧集与选集 🔒
@@ -61,6 +62,8 @@
 - 首页媒体管理页在用户未手动拖动排过序时完全跟随 Emby `/Views` 顺序（仅切开关不触发自定义排序，拖回与 Emby 一致时自动恢复跟随）；已手动排序时新增库按其在 Emby 中的相对位置插入；列表底部通过 `safeAreaInset` 按 `ServerDockMetrics.contentBottomPadding` 避让 Dock 与 Home 指示条，不动态翻转 `serverDockPage(isVisible:)`；媒体管理打开时用 `serverDockPage(isDockHidden:)` 以透明度隐藏 Dock，宿主保留。（Build322 真机通过；隐藏 Dock 为 visual-polish 用户要求）
 
 - 海报外观（visual-polish，Build342 真机通过）：圆角 12、0.75pt 动态 hairline、标题年份居中；库页三列两侧留白 20（≈122pt），首页横排卡宽 110；设置页统一用 `OnePlayerSettingsRow`（单色线性图标、56pt 行高、20pt 圆角半透明卡片），不放说明文字。
+- App 图标（app-icons，Build365 真机通过）：外观设置提供 默认 / 光晕 / 织线 三款，源图在 `scripts/assets/app-icons/`（SVG 与绘制脚本在 `src/`），CI 由 `generate_oneplayer_icons.py` 出各尺寸；光晕的资源名沿用 `OnePlayerAltIcon`（Build IPA 校验依赖它）。切换走私有 `_setAlternateIconName:completionHandler:` 不弹系统提示，缺失时退回公开 API。不支持用户上传图片（iOS 只认编进包里的图标）。
+- TrollStore 换图标需要具体的 `application-identifier`：构建后用 `Config/OnePlayer.entitlements` 重签主程序（`TROLLTROLL.com.embyplayerlab.app`），否则 TrollStore 补的是通配 `TROLLTROLL.*`，换图标报 OSStatus -54。keychain 分组保持 `TROLLTROLL.*` 不变，改了会读不到已存的服务器凭据。
 
 ## 详情页 🔒
 

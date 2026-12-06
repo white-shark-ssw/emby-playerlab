@@ -1,25 +1,29 @@
 #!/usr/bin/env python3
 from pathlib import Path
-import base64
 import json
 import shutil
 import subprocess
-import tempfile
 
-SOURCE_PARTS = {
-    "OnePlayerIcon": ("OnePlayerDefault256.b64.*", 2),
-    "OnePlayerAltIcon": ("OnePlayerAlternate384.b64.*", 2),
-}
+# 1024px sources chosen by the user (scripts/assets/app-icons/src has the SVGs and drawing script).
+ICON_DIR = Path("scripts/assets/app-icons")
+PRIMARY_SOURCE = "OnePlayerIconDefault.png"
+# Alternate icon set -> source file. OnePlayerAltIcon keeps its name because main's Build IPA validation checks it.
+# Keep in sync with AppIconOption in Sources/UI/AppIconSettings.swift and ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES.
+ALTERNATE_ICONS = {"OnePlayerAltIcon": "OnePlayerIconHalo.png", "OnePlayerIconWeave": "OnePlayerIconWeave.png"}
 
-PIXELS = {
-    "20@2x": 40, "20@3x": 60, "29@2x": 58, "29@3x": 87,
-    "40@2x": 80, "40@3x": 120, "60@2x": 120, "60@3x": 180,
-    "20-ipad@1x": 20, "20-ipad@2x": 40, "29-ipad@1x": 29, "29-ipad@2x": 58,
-    "40-ipad@1x": 40, "40-ipad@2x": 80, "76@1x": 76, "76@2x": 152,
-    "83.5@2x": 167, "1024": 1024,
-}
+SLOTS = [
+    ("20@2x", "iphone", "2x", "20x20", 40), ("20@3x", "iphone", "3x", "20x20", 60),
+    ("29@2x", "iphone", "2x", "29x29", 58), ("29@3x", "iphone", "3x", "29x29", 87),
+    ("40@2x", "iphone", "2x", "40x40", 80), ("40@3x", "iphone", "3x", "40x40", 120),
+    ("60@2x", "iphone", "2x", "60x60", 120), ("60@3x", "iphone", "3x", "60x60", 180),
+    ("20-ipad@1x", "ipad", "1x", "20x20", 20), ("20-ipad@2x", "ipad", "2x", "20x20", 40),
+    ("29-ipad@1x", "ipad", "1x", "29x29", 29), ("29-ipad@2x", "ipad", "2x", "29x29", 58),
+    ("40-ipad@1x", "ipad", "1x", "40x40", 40), ("40-ipad@2x", "ipad", "2x", "40x40", 80),
+    ("76@1x", "ipad", "1x", "76x76", 76), ("76@2x", "ipad", "2x", "76x76", 152),
+    ("83.5@2x", "ipad", "2x", "83.5x83.5", 167), ("1024", "ios-marketing", "1x", "1024x1024", 1024),
+]
 
-ICON_PREFIXES = {"OnePlayerIcon": "OnePlayer", "OnePlayerAltIcon": "OnePlayerAlt"}
+ASSETS = Path("Resources/Assets.xcassets")
 
 
 def resize(source: Path, target: Path, pixels: int) -> None:
@@ -29,60 +33,53 @@ def resize(source: Path, target: Path, pixels: int) -> None:
         raise SystemExit(f"failed to generate {target}")
 
 
-def decoded_source(pattern: str, expected_count: int, target: Path) -> Path:
-    parts = sorted(Path("scripts/assets").glob(pattern))
-    if len(parts) != expected_count:
-        raise SystemExit(f"expected exactly {expected_count} OnePlayer icon source part(s) for {pattern}, got {len(parts)}")
-    payload = "".join(part.read_text().strip() for part in parts)
-    try:
-        decoded = base64.b64decode(payload, validate=True)
-    except Exception as exc:
-        raise SystemExit(f"invalid OnePlayer icon source base64 for {pattern}: {exc}")
-    target.write_bytes(decoded)
-    if target.stat().st_size == 0:
-        raise SystemExit(f"decoded icon source is empty: {pattern}")
-    return target
+def source(filename: str) -> Path:
+    path = ICON_DIR / filename
+    if not path.is_file():
+        raise SystemExit(f"missing icon source {path}")
+    return path
+
+
+def write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2) + "\n")
+
+
+def write_contents(icon_name: str, prefix: str) -> None:
+    images = [{"filename": f"{prefix}-{suffix}.png", "idiom": idiom, "scale": scale, "size": size} for suffix, idiom, scale, size, _ in SLOTS]
+    write_json(ASSETS / f"{icon_name}.appiconset/Contents.json", {"images": images, "info": {"author": "xcode", "version": 1}})
+
+
+def write_preview_contents(preview_name: str) -> None:
+    write_json(ASSETS / f"{preview_name}.imageset/Contents.json", {"images": [{"filename": f"{preview_name}.png", "idiom": "universal", "scale": "1x"}], "info": {"author": "xcode", "version": 1}})
+
+
+def generate(icon_name: str, prefix: str, source: Path, preview_name: str) -> None:
+    for suffix, _, _, _, pixels in SLOTS:
+        resize(source, ASSETS / f"{icon_name}.appiconset/{prefix}-{suffix}.png", pixels)
+    resize(source, ASSETS / f"{preview_name}.imageset/{preview_name}.png", 256)
+    print(f"{icon_name} generated: {len(SLOTS)} + preview")
+
+
+def write_all_contents() -> None:
+    # The primary set's Contents.json is hand-maintained; alternates are derived from ALTERNATE_ICONS.
+    for name in ALTERNATE_ICONS:
+        write_contents(name, name)
+        write_preview_contents(f"{name}Preview")
 
 
 def main() -> None:
-    # The legacy OSPlayerIcon set references CI-generated files. OnePlayer builds use
-    # the new complete primary + alternate icon sets instead.
-    shutil.rmtree(Path("Resources/Assets.xcassets/OSPlayerIcon.appiconset"), ignore_errors=True)
-
-    with tempfile.TemporaryDirectory() as temp_dir:
-        temp = Path(temp_dir)
-        default_pattern, default_count = SOURCE_PARTS["OnePlayerIcon"]
-        alternate_pattern, alternate_count = SOURCE_PARTS["OnePlayerAltIcon"]
-        sources = {
-            "OnePlayerIcon": decoded_source(default_pattern, default_count, temp / "oneplayer-default.jpg"),
-            "OnePlayerAltIcon": decoded_source(alternate_pattern, alternate_count, temp / "oneplayer-alternate.jpg"),
-        }
-
-        for icon_name, source in sources.items():
-            icon_dir = Path(f"Resources/Assets.xcassets/{icon_name}.appiconset")
-            contents_path = icon_dir / "Contents.json"
-            if not contents_path.is_file():
-                raise SystemExit(f"missing {icon_name} Contents.json")
-            contents = json.loads(contents_path.read_text())
-            expected = {image["filename"] for image in contents.get("images", []) if image.get("filename")}
-            if len(expected) != 18:
-                raise SystemExit(f"{icon_name} must define 18 icon slots, got {len(expected)}")
-            generated = set()
-            prefix = ICON_PREFIXES[icon_name]
-            for suffix, pixels in PIXELS.items():
-                filename = f"{prefix}-{suffix}.png"
-                if filename not in expected:
-                    raise SystemExit(f"{icon_name} Contents.json does not reference {filename}")
-                resize(source, icon_dir / filename, pixels)
-                generated.add(filename)
-            if generated != expected:
-                raise SystemExit(f"{icon_name} generated filenames do not match Contents.json")
-            print(f"{icon_name} generated: {len(generated)}")
-
-        resize(sources["OnePlayerIcon"], Path("Resources/Assets.xcassets/OnePlayerDefaultPreview.imageset/OnePlayerDefaultPreview.png"), 256)
-        resize(sources["OnePlayerAltIcon"], Path("Resources/Assets.xcassets/OnePlayerAlternatePreview.imageset/OnePlayerAlternatePreview.png"), 256)
-        print("OnePlayer settings icon previews generated: 2")
+    # The legacy OSPlayerIcon set references CI-generated files. OnePlayer builds use the OnePlayer icon sets instead.
+    shutil.rmtree(ASSETS / "OSPlayerIcon.appiconset", ignore_errors=True)
+    write_all_contents()
+    generate("OnePlayerIcon", "OnePlayer", source(PRIMARY_SOURCE), "OnePlayerDefaultPreview")
+    for name, filename in ALTERNATE_ICONS.items():
+        generate(name, name, source(filename), f"{name}Preview")
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+    if sys.argv[1:] == ["--contents-only"]:
+        write_all_contents()
+    else:
+        main()
