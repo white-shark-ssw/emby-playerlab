@@ -12,6 +12,7 @@
 - MPV 是默认引擎；MDK、Aether 只能手动选择，不做自动回退。（D005）
 - UIKit 可以管宿主视图几何，但不接管 MoltenVK/MPV 的 `CAMetalLayer` delegate、drawable 或 swapchain。（D006）
 - 必须保持：Emby 进度 / Resume 同步，异常短片和提前 EOF 的容错，播放诊断日志。
+- 起播（Build374–377）：302 解析用 `URLSession.shared`，与 Emby API 共用连接；只在点击播放后解析，不在详情页提前请求 115 直链（用户否决，浪费请求）。首个 slot 启动时空闲 lane 发 1 字节请求预建 CDN 连接；紧急对冲前若目标段已在缓存则不对冲。剩余起播耗时主要是服务器出链（0.03–0.8 s 波动）和 CDN 带宽。
 - 高负载渲染（Build356）：渲染量（MPV 实测宽 × 高 × min(container-fps × 倍速, 屏幕刷新率)）超过 4K60 时，scale/dscale/cscale 改 bilinear 并关 correct/linear-downscaling、sigmoid-upscaling，且优先于画质增强；在 file-loaded 和每次换倍速时判断，不依赖 Emby 帧率。iPhone 15 Pro Max 上 VideoToolbox 解 4K HEVC 10bit 约 126 帧/秒封顶，4K120 的 2x 跟不上：长按松手时画面落后声音 > 0.5 秒就按关键帧路径跳到 `audio-pts`。不要在运行时改 `vd-lavc-framedrop`（会重启解码器，切换瞬间出现大量 HEVC 缺参考帧错误）。
 
 ## 双击 Seek 与音量手势（Build307–314，用户确认后合并）
@@ -42,6 +43,8 @@
 - 切回 App：恢复 `vid` 后对音频位置做一次 `absolute+exact` seek，等 playback-restart 再交接；期间桥接画面冻结；MPV 就绪 0.4 秒后 gate 仍未释放就 replay surface 重试。
 - PiP 快进：MPV 落到关键帧（前一关键帧更近时也 snap），PiP 不做整 GOP 预解码；关键帧查询预算 150 ms。等待 MPV 落地期间忽略 AVKit 的 setPlaying(false)，其余系统暂停延后 150 ms，被 skip 取消。
 - 旋转：`CAMetalLayer.contentsGravity = .resizeAspect`，drawable 滞后时不拉伸。
+- 自动画中画（设置项，默认关）：播放中预备 PiP 会话（采样管线只解一帧后暂停，承载层放在 MPV 画面下方），`canStartPictureInPictureAutomaticallyFromInline` 交给系统在进后台时启动；willStart 时把采样管线 seek 到 MPV 当前位置再放开，didStart 后照常 `vid=no`，不再调 suspend。
+- 前后台生命周期：播放页由 UIKit 模态的 UIHostingController 承载，SwiftUI `scenePhase` 不更新，挂起暂停 / 回前台播放必须监听 `UIApplication` 通知。“回到前台自动播放”独立于挂起暂停：进过后台（非 PiP）回来时，手动暂停的也恢复。非 PiP 进后台时关视频轨（`vid=no`），回前台重开视频轨并精确 seek 后再恢复播放，之后展示闸门若仍 hold 就 replay 一次：iOS 后台会作废 VideoToolbox 会话，否则 MPV 会掉到软解。
 
 ## 导航 🔒
 
@@ -92,7 +95,7 @@
 - 首页下拉刷新（Build325，用户真机通过）：`EmbyHomeScrollOffsetObserverV3` 始终按实际滚动位置计算位移（扣除刷新控件加的顶部留白），不在刷新期间钉住拉伸，这样大图和下方内容不会错位。首页自有的 `UIRefreshControl` 只负责触发刷新、始终不可见；转圈是一个固定在顶部安全区下方的 `UIActivityIndicatorView`，下拉时逐渐显现，刷新时旋转，结束后淡出。不要再尝试移动或改色系统转圈：沉浸式布局下它会被灵动岛挡住，也会被系统重新排版覆盖（Build319/321/323 已验证无效）。
 - Dock：统一的视口宿主负责安全区、键盘和内容避让；页面根视图只声明是否可见。（Build294）
 - Dock 外观（visual-polish，Build342 真机通过）：悬浮胶囊，左右留 16pt，底边距 `max(12, 安全区 - 12)`；内容避让一律走 `ServerDockMetrics.contentBottomPadding`；切换页签时高亮胶囊用弹簧动画从上一个页签滑过去（每页各自持有 Dock 实例，靠 `ServerDockHighlightMemory` 记住上一个页签）。
-- 首页关闭轮播（visual-polish，Build342 真机通过）：内容同样铺满到状态栏下，顶部是渐隐毛玻璃 + 悬浮的毛玻璃服务器按钮/关闭按钮。关闭轮播时下拉刷新同样走首页自有的固定转圈（系统转圈会落在状态栏和毛玻璃下面看不见），位置在毛玻璃下沿之下（安全区下方 66pt），颜色跟随系统前景色。（Build380，待真机）
+- 首页关闭轮播（visual-polish，Build342 真机通过）：内容同样铺满到状态栏下，顶部是渐隐毛玻璃 + 悬浮的毛玻璃服务器按钮/关闭按钮。关闭轮播时下拉刷新同样走首页自有的固定转圈（系统转圈会落在状态栏和毛玻璃下面看不见），位置在毛玻璃下沿之下（安全区下方 66pt），颜色跟随系统前景色。`UIScrollView.setTopContentInset` 在刷新中不改顶部留白：刷新时系统把自己的高度加进 `contentInset.top`、结束时再减掉，中途覆盖会让刷新后整页被顶上去。（Build382 真机通过）
 - 页面背景（visual-polish，Build342 真机通过）：轮播开启时所有页面沿用轮播当前已停稳页的底色（`OnePlayerBackdropTint`，只由轮播停稳时写入、轮播无条目时清空）；关闭轮播时用深/浅两套固定渐变 `OnePlayerBackdrop`。详情页、选集页保留按海报取色。
 - 搜索：首次加载 9 条 + 每次增量 6 条随机推荐（用 `ExcludeItemIds` 排除已有项）；搜索状态的生命周期跟随 Dock 页签。（Build256）
 - 搜索框 / 历史胶囊（search-glass-placeholder，Build360 真机通过）：与服务器页搜索框同一外观，`onePlayerCard(cornerRadius: 10)`、高 36；历史胶囊同 `cardFill` + `cardStroke`。Dock 同款 `.ultraThinMaterial` 毛玻璃在深色下发灰，已被否。

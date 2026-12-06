@@ -1,4 +1,5 @@
 import Foundation
+import QuartzCore
 
 final class RedirectCaptureDelegate: NSObject, URLSessionTaskDelegate {
     private let initialOrigin: URL
@@ -54,6 +55,18 @@ final class RedirectCaptureDelegate: NSObject, URLSessionTaskDelegate {
         completionHandler(sanitized)
     }
 
+    // 每一跳（Emby → 302 → CDN）的 DNS / 建连 / TLS / 等待首字节耗时，用来区分慢在服务器生成直链还是慢在建连。
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        for (index, item) in metrics.transactionMetrics.enumerated() {
+            func ms(_ start: Date?, _ end: Date?) -> String {
+                guard let start, let end else { return "-" }
+                return String(Int(end.timeIntervalSince(start) * 1000))
+            }
+            let status = (item.response as? HTTPURLResponse)?.statusCode ?? 0
+            DiagnosticsLogger.shared.playback("TransportResolveHop", "hop=\(index) host=\(item.request.url?.host ?? "?") status=\(status) reused=\(item.isReusedConnection) dnsMs=\(ms(item.domainLookupStartDate, item.domainLookupEndDate)) connectMs=\(ms(item.connectStartDate, item.connectEndDate)) tlsMs=\(ms(item.secureConnectionStartDate, item.secureConnectionEndDate)) waitMs=\(ms(item.requestStartDate, item.responseStartDate)) totalMs=\(ms(item.fetchStartDate, item.responseEndDate)) proto=\(item.networkProtocolName ?? "?")")
+        }
+    }
+
     private static func sameOrigin(_ lhs: URL, _ rhs: URL) -> Bool {
         lhs.scheme?.lowercased() == rhs.scheme?.lowercased()
             && lhs.host?.lowercased() == rhs.host?.lowercased()
@@ -86,26 +99,21 @@ struct RedirectResolver {
     }
 
     func resolveNetwork(source: ResolvedPlaybackSource) async throws -> TransportResolvedResource {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.timeoutIntervalForRequest = 30
-        configuration.timeoutIntervalForResource = 45
-        configuration.waitsForConnectivity = true
-        configuration.httpMaximumConnectionsPerHost = 4
-
-        let session = URLSession(configuration: configuration)
-        defer { session.finishTasksAndInvalidate() }
-
         var request = URLRequest(url: source.url)
         request.httpMethod = "GET"
         request.timeoutInterval = 30
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         request.setValue("EmbyPlayerLab/\(AppIdentity.sourceVersion)", forHTTPHeaderField: "User-Agent")
         source.headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
 
         let delegate = RedirectCaptureDelegate(initialOrigin: source.url)
-        let (_, response) = try await session.data(for: request, delegate: delegate)
+        let began = CACurrentMediaTime()
+        // 用 Emby API 同一个 URLSession.shared：首跳直接复用 App 启动后已建好的 Emby 连接，省掉 DNS/TCP/TLS；
+        // 之后几跳（302 服务、115 CDN）的连接也留在池里，下一次播放复用。重定向清洗仍由任务级 delegate 负责。
+        let (_, response) = try await URLSession.shared.data(for: request, delegate: delegate)
+        let elapsedMs = Int((CACurrentMediaTime() - began) * 1000)
         guard let http = response as? HTTPURLResponse, let finalURL = http.url else {
             throw MediaTransportError.invalidResponse
         }
@@ -128,15 +136,14 @@ struct RedirectResolver {
 
         DiagnosticsLogger.shared.log(
             "TransportResolve",
-            "status=\(http.statusCode) redirects=\(delegate.redirects.count) bytes=\(contentLength) range=\(acceptsRanges) looksLike115=\(looksLike115)"
+            "status=\(http.statusCode) redirects=\(delegate.redirects.count) bytes=\(contentLength) range=\(acceptsRanges) looksLike115=\(looksLike115) ms=\(elapsedMs)"
         )
 
         var finalHeaders = delegate.latestHeaders.isEmpty ? source.headers : delegate.latestHeaders
         ["Range", "Host", "Content-Length", "Authorization", "X-Emby-Token", "X-MediaBrowser-Token"].forEach {
             finalHeaders.removeValue(forKey: $0)
         }
-        if let cookieStorage = session.configuration.httpCookieStorage,
-           let cookies = cookieStorage.cookies(for: finalURL),
+        if let cookies = HTTPCookieStorage.shared.cookies(for: finalURL),
            !cookies.isEmpty,
            let cookie = HTTPCookie.requestHeaderFields(with: cookies)["Cookie"] {
             finalHeaders["Cookie"] = cookie

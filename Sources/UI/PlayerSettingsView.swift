@@ -12,6 +12,7 @@ struct PlayerSettingsView: View {
     @AppStorage(PlayerPreferenceKeys.independentBrightnessEnabled) private var independentBrightnessEnabled = false
     @AppStorage(PlayerPreferenceKeys.pauseWhenBackgrounded) private var pauseWhenBackgrounded = true
     @AppStorage(PlayerPreferenceKeys.resumeWhenForegrounded) private var resumeWhenForegrounded = false
+    @AppStorage(PlayerPreferenceKeys.autoPictureInPicture) private var autoPictureInPicture = false
     @AppStorage(PlayerPreferenceKeys.defaultScaleMode) private var defaultScaleMode = PlayerVideoScaleMode.fit.rawValue
     @AppStorage(PlayerPreferenceKeys.controlsAutoHideSeconds) private var controlsAutoHideSeconds = 3.0
     @AppStorage(PlayerPreferenceKeys.autoLoadNextEpisode) private var autoLoadNextEpisode = true
@@ -40,6 +41,7 @@ struct PlayerSettingsView: View {
                 Toggle("自动加载下一集", isOn: $autoLoadNextEpisode)
                 Toggle("挂起后自动暂停", isOn: $pauseWhenBackgrounded)
                 Toggle("回到前台自动播放", isOn: $resumeWhenForegrounded)
+                Toggle("自动画中画", isOn: $autoPictureInPicture)
             }
             .onePlayerRowBackground()
 
