@@ -9,6 +9,8 @@ enum AISubtitleSettings {
     static var validationEnabled: Bool { UserDefaults.standard.bool(forKey: validationEnabledKey) }
     /// 0 = start at the current playback position.
     static var validationStartSeconds: Double { Double(max(0, UserDefaults.standard.integer(forKey: validationStartSecondsKey))) }
+    /// On-screen debug overlay (phase, failure reason, recognised text); default on.
+    static let overlayEnabledKey = "OnePlayer.AISubtitles.OverlayEnabled"
     static let maxCacheWaitSecondsKey = "OnePlayer.AISubtitles.MaxCacheWaitSeconds"
     /// A side-reader wait on the Session Cache longer than this ends the run (default 5 s).
     static var maxCacheWaitSeconds: Double {
@@ -19,8 +21,11 @@ enum AISubtitleSettings {
 
 struct PlaybackASRConfiguration {
     var windowSeconds: Double = 300
-    /// Model load waits for playback to settle, so before/after footprint is not mixed with MPV's start-up growth.
-    var settleSeconds: Double = 10
+    /// Model load waits this long after the file loads (MPV start-up reads first); short, so the on-screen status
+    /// tells within about 15 s whether a run works.
+    var settleSeconds: Double = 3
+    /// After a failed run (no usable MPV read near the window yet, cache wait timeout, …) try again this much later.
+    var retrySeconds: Double = 3
     var maxCacheWaitSeconds: Double = 5
     /// The reader keeps about this far ahead of playback and reads on demand instead of draining the whole cache.
     var maximumLeadSeconds: Double = 60
@@ -30,6 +35,17 @@ struct PlaybackASRConfiguration {
     var lowMemoryThresholdMB = 600
     var maximumRTF: Double = 0.3
     var numThreads: Int32 = 2
+}
+
+/// What the on-screen debug overlay shows; sent from the worker thread.
+enum PlaybackASRStatusEvent {
+    case settling
+    case loadingModel
+    case locating(target: Double)
+    case recognizing(segments: Int, lead: Double?)
+    case segment(PlaybackASRSegment)
+    case failed(reason: String, retryInSeconds: Double?)
+    case stopped(reason: String)
 }
 
 struct PlaybackASRSegment {
@@ -109,6 +125,8 @@ final class PlaybackASRProbe: @unchecked Sendable {
     var onRunFinished: ((PlaybackASRRunReport) -> Void)?
     /// Called on the worker thread when the worker exits.
     var onFinished: (() -> Void)?
+    /// Live status for the on-screen overlay (worker thread).
+    var onStatus: ((PlaybackASRStatusEvent) -> Void)?
 
     private let reader: PassiveCacheBytes.Reader
     private let contentLength: Int64
@@ -222,6 +240,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
         var memoryBeforeLoad = Self.footprintMB()
         var memoryAfterLoad = memoryBeforeLoad
         var runNumber = 0
+        var continueFrom: Double?
         defer {
             recognizer = nil
             setModelLoaded(false)
@@ -229,6 +248,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
             cancel()
         }
 
+        onStatus?(.settling)
         let settleStarted = CACurrentMediaTime()
         let footprintAtStart = Self.footprintMB()
         while !isCancelled, CACurrentMediaTime() - settleStarted < configuration.settleSeconds { Thread.sleep(forTimeInterval: 0.1) }
@@ -245,6 +265,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
             let model = SpeechModelCatalog.recognizer(forAudioLanguage: track.language)
             guard SpeechModelStore.isInstalled(model), SpeechModelStore.isInstalled(vadModel) else {
                 DiagnosticsLogger.shared.playback("PlaybackASR", "skip reason=model-not-downloaded model=\(model.id) vad=\(SpeechModelStore.isInstalled(vadModel))")
+                onStatus?(.stopped(reason: "model-not-downloaded"))
                 return
             }
             if recognizerModelID != model.id {
@@ -253,10 +274,12 @@ final class PlaybackASRProbe: @unchecked Sendable {
                 memoryBeforeLoad = Self.footprintMB()
                 let availableBefore = Self.availableMB()
                 let loadStarted = CACurrentMediaTime()
+                onStatus?(.loadingModel)
                 do {
                     recognizer = try SherpaOfflineSpeechRecognizer(descriptor: model, numThreads: configuration.numThreads)
                 } catch {
                     DiagnosticsLogger.shared.playback("PlaybackASR", "skip reason=recognizer-load-failed model=\(model.id) error=\(error.localizedDescription)")
+                    onStatus?(.stopped(reason: "recognizer-load-failed"))
                     return
                 }
                 recognizerModelID = model.id
@@ -266,24 +289,42 @@ final class PlaybackASRProbe: @unchecked Sendable {
             }
             guard let recognizer else { return }
             runNumber += 1
-            var report = runWindow(number: runNumber, track: track, recognizer: recognizer, vadModel: vadModel, memoryBeforeLoad: memoryBeforeLoad, memoryAfterLoad: memoryAfterLoad)
+            var report = runWindow(number: runNumber, track: track, startAtLeast: continueFrom, recognizer: recognizer, vadModel: vadModel, memoryBeforeLoad: memoryBeforeLoad, memoryAfterLoad: memoryAfterLoad)
+            continueFrom = nil
             report.judge(configuration: configuration)
             logVerdict(report)
             onRunFinished?(report)
             let outcome = report.outcome
-            if outcome == "cancelled" || outcome == "low-memory" || outcome == "vad-failed" { break }
+            if outcome == "cancelled" || outcome == "low-memory" || outcome == "vad-failed" {
+                if outcome != "cancelled" { onStatus?(.stopped(reason: outcome)) }
+                break
+            }
             // A seek or an audio-track switch starts a new window right away.
             if outcome == "playback-jumped" || outcome == "audio-track-changed" { continue }
-            // Any other ending (window done, fell behind, bytes not cached) waits for the next seek or track switch.
+            // A finished window continues where it stopped decoding.
+            if outcome == "window-complete" {
+                continueFrom = report.decodedEnd
+                continue
+            }
             let parked = (clock.snapshot.jumps, currentTrack.generation)
-            DiagnosticsLogger.shared.playback("PlaybackASR", "idle after=\(outcome) waiting-for=seek-or-audio-track \(memoryState())")
-            while !isCancelled, clock.snapshot.jumps == parked.0, currentTrack.generation == parked.1 { Thread.sleep(forTimeInterval: 0.2) }
+            if outcome == "end-of-stream" {
+                DiagnosticsLogger.shared.playback("PlaybackASR", "idle after=\(outcome) waiting-for=seek-or-audio-track \(memoryState())")
+                onStatus?(.stopped(reason: outcome))
+                while !isCancelled, clock.snapshot.jumps == parked.0, currentTrack.generation == parked.1 { Thread.sleep(forTimeInterval: 0.2) }
+                continue
+            }
+            // Any failure (no usable MPV read near the window yet, cache wait timeout, fell behind, …) is retried from
+            // the current position; a seek or track switch retries at once.
+            onStatus?(.failed(reason: outcome, retryInSeconds: configuration.retrySeconds))
+            DiagnosticsLogger.shared.playback("PlaybackASR", "retry after=\(outcome) inS=\(configuration.retrySeconds) \(memoryState())")
+            let retryAt = CACurrentMediaTime() + configuration.retrySeconds
+            while !isCancelled, CACurrentMediaTime() < retryAt, clock.snapshot.jumps == parked.0, currentTrack.generation == parked.1 { Thread.sleep(forTimeInterval: 0.1) }
         }
     }
 
-    private func runWindow(number: Int, track: (index: Int32?, language: String?, generation: Int), recognizer: SherpaOfflineSpeechRecognizer, vadModel: SpeechModelDescriptor, memoryBeforeLoad: Int, memoryAfterLoad: Int) -> PlaybackASRRunReport {
+    private func runWindow(number: Int, track: (index: Int32?, language: String?, generation: Int), startAtLeast: Double?, recognizer: SherpaOfflineSpeechRecognizer, vadModel: SpeechModelDescriptor, memoryBeforeLoad: Int, memoryAfterLoad: Int) -> PlaybackASRRunReport {
         let initial = clock.snapshot
-        let windowStart = initial.position
+        let windowStart = max(initial.position, startAtLeast ?? 0)
         let windowEnd = windowStart + configuration.windowSeconds
         let warningsAtStart = memoryWarningCount
         var report = PlaybackASRRunReport()
@@ -330,17 +371,19 @@ final class PlaybackASRProbe: @unchecked Sendable {
         let openMs = Int((CACurrentMediaTime() - wallStarted) * 1000)
         let anchors = readTrace?.recentAnchors() ?? []
         DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) seek begin target=\(String(format: "%.2f", windowStart)) format=\(sideReader.formatName) headerEnd=\(sideReader.headerEnd) mpvAnchors=\(anchors.count) newestAnchor=\(anchors.first.map(String.init) ?? "nil") mpvFrontier=\(readTrace?.frontier.map(String.init) ?? "nil") openMs=\(openMs)")
+        onStatus?(.locating(target: windowStart))
         let seekStarted = CACurrentMediaTime()
         let startResult = sideReader.start(at: windowStart, anchors: anchors)
         let seekMs = Int((CACurrentMediaTime() - seekStarted) * 1000)
         switch startResult {
         case .failed(let reason, let startReport):
             report.start = startReport
-            DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) seek end result=failed reason=\(reason) \(startReport.summary) seekMs=\(seekMs) detail=\(bytes.abandonDetail ?? "nil")")
+            DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) seek end result=failed reason=\(reason) \(startReport.summary) seekMs=\(seekMs) detail=\(bytes.abandonDetail ?? "nil") probes=[\(startReport.probeLog.joined(separator: ","))]")
             return finish(reason, bytes: bytes)
         case .ready(let startReport):
             report.start = startReport
-            DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) seek end result=ok \(startReport.summary) seekMs=\(seekMs)")
+            DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) seek end result=ok \(startReport.summary) seekMs=\(seekMs) probes=[\(startReport.probeLog.joined(separator: ","))]")
+            onStatus?(.recognizing(segments: 0, lead: nil))
         }
         DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) start window=\(String(format: "%.1f", windowStart))-\(String(format: "%.1f", windowEnd)) stream=\(sideReader.streamIndex) codec=\(sideReader.codecName) channels=\(sideReader.channels) rate=\(sideReader.sourceSampleRate) path=cache-only-passive lang=\(track.language ?? "nil") \(memoryState())")
 
@@ -394,7 +437,10 @@ final class PlaybackASRProbe: @unchecked Sendable {
                 peakMB = max(peakMB, memory)
                 report.minimumAvailableMB = min(report.minimumAvailableMB, available)
                 let text = result.text.replacingOccurrences(of: "\n", with: " ")
-                report.segments.append(PlaybackASRSegment(start: start, end: start + duration, text: text, language: result.language))
+                let recognized = PlaybackASRSegment(start: start, end: start + duration, text: text, language: result.language)
+                report.segments.append(recognized)
+                onStatus?(.segment(recognized))
+                onStatus?(.recognizing(segments: report.segments.count, lead: lead))
                 DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) seg=\(report.segments.count) t=\(String(format: "%.2f", start))-\(String(format: "%.2f", start + duration)) asrMs=\(Int(elapsed * 1000)) segRTF=\(String(format: "%.3f", elapsed / max(0.001, duration))) lead=\(String(format: "%.1f", lead))s lang=\(result.language) footprintMB=\(memory) availableMB=\(available) text=\"\(text)\"")
             }
         }

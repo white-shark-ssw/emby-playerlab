@@ -3,12 +3,14 @@ import SwiftUI
 struct AISubtitleSettingsView: View {
     @AppStorage(AISubtitleSettings.validationEnabledKey) private var validationEnabled = false
     @AppStorage(AISubtitleSettings.validationStartSecondsKey) private var startSeconds = 0
+    @AppStorage(AISubtitleSettings.overlayEnabledKey) private var overlayEnabled = true
     @ObservedObject private var store = SpeechModelStore.shared
 
     var body: some View {
         Form {
-            Section(header: Text("识别验证（实验）"), footer: Text("打开后，每次播放会在手机本地识别当前位置起 5 分钟的对白，只写入播放日志（实时率、内存、领先秒数和识别原文），不显示字幕。音频只从已缓存的数据读取，不额外请求网络。设了起始时间时，播放走到该时间点才开始识别（可以直接拖过去）；为 0 时从当前位置开始。拖动进度或切换音轨后会在新位置、新音轨上重新开始；可用内存低于 600 MB 时停止识别。")) {
+            Section(header: Text("识别验证（实验）"), footer: Text("打开后，播放时在手机本地连续识别对白，结果写入播放日志（实时率、内存、领先秒数和识别原文）。打开“屏幕调试信息”时，画面左上角显示当前阶段和失败原因（红字），识别出的原文直接显示为字幕。音频只从已缓存的数据读取，不额外请求网络。设了起始时间时，播放走到该时间点才开始识别；为 0 时从当前位置开始。拖动进度或切换音轨后在新位置、新音轨上重新开始；定位或读取失败 3 秒后自动重试；可用内存低于 600 MB 时停止识别。")) {
                 Toggle("播放时运行识别验证", isOn: $validationEnabled)
+                Toggle("屏幕调试信息", isOn: $overlayEnabled)
                 HStack {
                     Text("从")
                     TextField("0", text: timeField(minutes: true)).keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 52)

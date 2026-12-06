@@ -102,6 +102,7 @@ private struct PlayerSessionScreen: View {
         ZStack {
             Color.black.ignoresSafeArea()
             playerSurface.modifier(PlayerVideoZoomEffect(zoom: videoZoom)).ignoresSafeArea()
+            if !isClosing { AISubtitleOverlay() }
 
             if isClosing { Color.black.ignoresSafeArea().allowsHitTesting(false) }
 

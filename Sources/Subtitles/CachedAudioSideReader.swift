@@ -146,39 +146,6 @@ final class PassiveCacheBytes {
         return nil
     }
 
-    /// The last valid Cluster that starts at or before `anchor`: MPV reads forward from where it starts, so the bytes
-    /// before one of its reads are usually cached, while the bytes after its newest read may not be yet. The first read
-    /// after an MPV seek has nothing cached before it; then the first Cluster after the anchor is used.
-    func findCluster(atOrBefore anchor: Int64, limit: Int64 = 64 * 1_048_576) -> ClusterHead? {
-        let chunk: Int64 = 1_048_576
-        var windowEnd = min(contentLength, anchor + 4)
-        while windowEnd > 3, anchor - windowEnd < limit {
-            let windowStart = max(0, windowEnd - chunk)
-            guard let data = fetchExact(offset: windowStart, length: Int(windowEnd - windowStart)), data.count >= 4 else {
-                guard abandonReason == timeoutReason else { return nil }
-                clearTimeout()
-                return findCluster(from: anchor, limit: limit)
-            }
-            var matches: [Int] = []
-            data.withUnsafeBytes { raw in
-                let bytes = raw.bindMemory(to: UInt8.self)
-                var index = 0
-                while index + 3 < bytes.count {
-                    if bytes[index] == 0x1F, bytes[index + 1] == 0x43, bytes[index + 2] == 0xB6, bytes[index + 3] == 0x75 { matches.append(index) }
-                    index += 1
-                }
-            }
-            for match in matches.reversed() {
-                let offset = windowStart + Int64(match)
-                if let head = clusterHead(at: offset) { return head }
-                if abandonReason != nil { return nil }
-            }
-            if windowStart == 0 { return nil }
-            windowEnd = windowStart + 3
-        }
-        return nil
-    }
-
     /// Parses a Cluster header at `offset`: ID, EBML size, optional CRC-32, Timestamp.
     func clusterHead(at offset: Int64) -> ClusterHead? {
         guard let data = fetchExact(offset: offset, length: 48), data.count >= 8 else { return nil }
@@ -205,6 +172,87 @@ final class PassiveCacheBytes {
         let timestamp = bytes[cursor..<(cursor + length)].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
         let end = allOnes || size > UInt64(contentLength) ? nil : offset + headerLength + Int64(size)
         return ClusterHead(offset: offset, timestamp: timestamp, end: end)
+    }
+
+    struct ClusterLocation {
+        var cluster: ClusterHead?
+        var clusterSeconds: Double?
+        var anchorByte: Int64?
+        var candidates = 0
+        var probes = 0
+        var uncachedAnchors = 0
+        var walkedClusters = 0
+        /// "byte@seconds" (or "byte@uncached") for every probed anchor, in probe order.
+        var probeLog: [String] = []
+        var failure: String?
+    }
+
+    /// Finds the Cluster to start decoding from for media time `target`, using only bytes MPV really read.
+    /// Cluster timestamps grow with the byte offset, so the anchors (MPV read positions, any order) are sorted by byte
+    /// and binary-searched for the last one whose next Cluster starts no later than the target; from there the reader
+    /// walks Cluster by Cluster up to the target. The playback clock at read time is not used: MPV reads up to 90 s
+    /// ahead of playback (16:53 log), so it is not the media time of the bytes read. `headerEnd` (first Cluster) is a
+    /// candidate like any other; landing more than `maximumBacklog` before the target fails instead of decoding from far back.
+    func locateCluster(target: Double, anchors: [Int64], headerEnd: Int64, probeWait: Double, maximumWalk: Int, maximumBacklog: Double, seconds: (UInt64) -> Double) -> ClusterLocation {
+        var location = ClusterLocation()
+        var seen = Set<Int64>()
+        var list = ([headerEnd] + anchors.filter { $0 >= headerEnd }.sorted()).filter { seen.insert($0 / 1_048_576).inserted }
+        location.candidates = list.count
+        let fullWait = maxWaitSeconds
+        let phaseReason = timeoutReason
+        maxWaitSeconds = min(fullWait, probeWait)
+        defer {
+            maxWaitSeconds = fullWait
+            timeoutReason = phaseReason
+        }
+        timeoutReason = "anchor-not-cached"
+        var best: (anchor: Int64, head: ClusterHead, seconds: Double)?
+        var low = 0
+        var high = list.count - 1
+        // Bounded: each evicted anchor costs up to probeWait, so a mostly evicted trace still gives up in seconds.
+        while low <= high, location.probes < 40 {
+            let middle = (low + high) / 2
+            location.probes += 1
+            let anchor = list[middle]
+            guard let head = findCluster(from: anchor) else {
+                if let abandonReason, abandonReason != timeoutReason { location.failure = abandonReason; return location }
+                // Evicted since MPV read it (timeout) or no Cluster within reach: drop it and keep searching.
+                if abandonReason == timeoutReason { location.uncachedAnchors += 1 }
+                if location.probeLog.count < 24 { location.probeLog.append("\(anchor)@\(abandonReason == nil ? "no-cluster" : "uncached")") }
+                clearTimeout()
+                list.remove(at: middle)
+                high -= 1
+                continue
+            }
+            let headSeconds = seconds(head.timestamp)
+            if location.probeLog.count < 24 { location.probeLog.append("\(anchor)@\(String(format: "%.2f", headSeconds))") }
+            if headSeconds <= target + 0.5 {
+                best = (anchor, head, headSeconds)
+                low = middle + 1
+            } else {
+                high = middle - 1
+            }
+        }
+        guard var current = best else {
+            location.failure = location.uncachedAnchors > 0 ? "seek-landed-outside-cache" : "no-mpv-read-near-window"
+            return location
+        }
+        location.anchorByte = current.anchor
+        timeoutReason = "seek-landed-outside-cache"
+        while let end = current.head.end, location.walkedClusters < maximumWalk, let next = clusterHead(at: end) {
+            let nextSeconds = seconds(next.timestamp)
+            guard nextSeconds <= target + 0.5 else { break }
+            current = (current.anchor, next, nextSeconds)
+            location.walkedClusters += 1
+        }
+        if abandonReason == timeoutReason { clearTimeout() }
+        if let abandonReason { location.failure = abandonReason; return location }
+        location.cluster = current.head
+        location.clusterSeconds = current.seconds
+        if target - current.seconds > maximumBacklog {
+            location.failure = location.uncachedAnchors > 0 ? "seek-landed-outside-cache" : "no-mpv-read-near-window"
+        }
+        return location
     }
 
     private static func vintLength(_ first: UInt8) -> Int? {
@@ -351,8 +399,7 @@ final class CachedAudioSideReader {
     /// Accepted distance between the window start and the first audio packet the reader lands on.
     static let maximumLandingLeadSeconds: Double = 2
     static let maximumLandingBacklogSeconds: Double = 30
-    /// Each candidate costs one Cluster resync over cached bytes; MPV reads are recorded every 4 MB.
-    static let maximumAnchorCandidates = 24
+    /// An anchor whose bytes were evicted costs at most this long before the search moves on.
     static let anchorProbeWaitSeconds: Double = 0.5
     static let maximumClusterWalk = 2_000
 
@@ -460,55 +507,19 @@ final class CachedAudioSideReader {
         report.target = seconds
         if isMatroska {
             report.method = "mkv-mpv-read-anchor"
-            bytes.timeoutReason = "anchor-not-cached"
-            var seen = Set<Int64>()
-            // Newest MPV reads first; the first Cluster is the last resort (playback from the beginning).
-            let candidates = Array((anchors.filter { $0 >= headerEnd && seen.insert($0 / 1_048_576).inserted }).prefix(Self.maximumAnchorCandidates)) + [headerEnd]
-            var chosen: PassiveCacheBytes.ClusterHead?
-            // An anchor whose bytes are gone (evicted) costs at most this long before the next one is tried.
-            let fullWait = bytes.maxWaitSeconds
-            bytes.maxWaitSeconds = min(fullWait, Self.anchorProbeWaitSeconds)
-            defer { bytes.maxWaitSeconds = fullWait }
-            // Keep the latest Cluster that starts at or before the target; stop once one is close enough to decode up to it.
-            for candidate in candidates {
-                bytes.clearTimeout()
-                if bytes.abandonReason != nil { break }
-                report.candidates += 1
-                guard let cluster = bytes.findCluster(atOrBefore: candidate) else {
-                    if bytes.abandonReason == bytes.timeoutReason { report.uncachedAnchors += 1 }
-                    continue
-                }
-                let clusterSeconds = Double(cluster.timestamp) * timeBase - startOffsetSeconds
-                guard clusterSeconds <= seconds + 0.5, clusterSeconds > (report.clusterSeconds ?? -.infinity) else { continue }
-                chosen = cluster
-                report.anchorByte = candidate
-                report.clusterByte = cluster.offset
-                report.clusterSeconds = clusterSeconds
-                if seconds - clusterSeconds <= Self.maximumLandingBacklogSeconds { break }
+            let location = bytes.locateCluster(target: seconds, anchors: anchors, headerEnd: headerEnd, probeWait: Self.anchorProbeWaitSeconds, maximumWalk: Self.maximumClusterWalk, maximumBacklog: Self.maximumLandingBacklogSeconds) { [timeBase, startOffsetSeconds] in
+                Double($0) * timeBase - startOffsetSeconds
             }
-            bytes.clearTimeout()
-            // MPV reads are recorded every 4 MB, which is a minute or more at low bitrates. Walk forward Cluster by
-            // Cluster (each header gives the next one's offset) to the last one starting at or before the target.
-            if var current = chosen {
-                while let end = current.end, report.walkedClusters < Self.maximumClusterWalk, bytes.abandonReason == nil,
-                      let next = bytes.clusterHead(at: end) {
-                    let nextSeconds = Double(next.timestamp) * timeBase - startOffsetSeconds
-                    guard nextSeconds <= seconds + 0.5 else { break }
-                    current = next
-                    report.walkedClusters += 1
-                    report.clusterByte = next.offset
-                    report.clusterSeconds = nextSeconds
-                }
-                chosen = current
-            }
-            bytes.clearTimeout()
-            bytes.maxWaitSeconds = fullWait
-            if let reason = bytes.abandonReason { return .failed(reason, report) }
-            guard let chosen, let clusterSeconds = report.clusterSeconds else { return .failed("no-cached-anchor-before-window", report) }
-            // Decoding from there would read bytes MPV never fetched for this position: give up instead of waiting.
-            if seconds - clusterSeconds > Self.maximumLandingBacklogSeconds {
-                return .failed(report.uncachedAnchors > 0 ? "seek-landed-outside-cache" : "no-mpv-read-near-window", report)
-            }
+            report.candidates = location.candidates
+            report.probes = location.probes
+            report.uncachedAnchors = location.uncachedAnchors
+            report.walkedClusters = location.walkedClusters
+            report.anchorByte = location.anchorByte
+            report.clusterByte = location.cluster?.offset
+            report.clusterSeconds = location.clusterSeconds
+            report.probeLog = location.probeLog
+            if let failure = location.failure { return .failed(failure, report) }
+            guard let chosen = location.cluster else { return .failed("no-mpv-read-near-window", report) }
             bytes.timeoutReason = "seek-landed-outside-cache"
             do {
                 let spliced = try SideDemuxer(bytes: bytes, splice: (headerEnd, chosen.offset))
@@ -638,6 +649,8 @@ struct SideReaderStartReport {
     var method = "none"
     var target: Double = 0
     var candidates = 0
+    var probes = 0
+    var probeLog: [String] = []
     var walkedClusters = 0
     /// MPV read these bytes, but they are no longer in the Session Cache.
     var uncachedAnchors = 0
@@ -653,7 +666,7 @@ struct SideReaderStartReport {
     var summary: String {
         func seconds(_ value: Double?) -> String { value.map { String(format: "%.2f", $0) } ?? "nil" }
         func byte(_ value: Int64?) -> String { value.map(String.init) ?? "nil" }
-        return "method=\(method) target=\(String(format: "%.2f", target)) candidates=\(candidates) walkedClusters=\(walkedClusters) uncachedAnchors=\(uncachedAnchors) anchorByte=\(byte(anchorByte)) clusterByte=\(byte(clusterByte)) clusterT=\(seconds(clusterSeconds)) firstAudioPTS=\(seconds(firstAudioPTS)) firstAudioByte=\(byte(firstAudioByte)) indexEntries=\(indexEntries.map { String($0) } ?? "nil") seekErrorS=\(seconds(errorSeconds))"
+        return "method=\(method) target=\(String(format: "%.2f", target)) candidates=\(candidates) probes=\(probes) walkedClusters=\(walkedClusters) uncachedAnchors=\(uncachedAnchors) anchorByte=\(byte(anchorByte)) clusterByte=\(byte(clusterByte)) clusterT=\(seconds(clusterSeconds)) firstAudioPTS=\(seconds(firstAudioPTS)) firstAudioByte=\(byte(firstAudioByte)) indexEntries=\(indexEntries.map { String($0) } ?? "nil") seekErrorS=\(seconds(errorSeconds))"
     }
 }
 

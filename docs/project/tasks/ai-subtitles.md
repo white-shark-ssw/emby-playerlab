@@ -5,7 +5,7 @@
   - 片子只有外文文字字幕时，直接把它翻译成中文；
   - 字幕要领先播放进度准备好，看不出延迟；播 4K 时不能引起掉帧。
 - 分支 / PR：`feat/ai-subtitles`
-- Build / 版本：阶段 1 验证包 0.15.92 / Build384；第二包 0.15.93 / Build385；第三包 0.15.94 / Build386；第四包 0.15.95 / Build387；第五包 0.15.96 / Build388
+- Build / 版本：阶段 1 验证包 0.15.92 / Build384；第二包 0.15.93 / Build385；第三包 0.15.94 / Build386；第四包 0.15.95 / Build387；第五包 0.15.96 / Build388；第六包 0.15.97 / Build389
 - 证据等级：Build384–387 真机已测（见下）；Build388 CI 自测见下
 - 负责人 / 工具：同事的 Claude
 
@@ -75,6 +75,12 @@
   - 日志：seek 前 `seek begin`、seek 后 `seek end`（方法、候选数、Cluster 字节和时间、首个音频 pts / 字节、误差）；每轮一行 `PlaybackASR summary`（verdict=PASS/FAIL/INTERRUPTED、原因、segments、RTF、asrRTF、平均 / 最小领先、最低 availableMB、memoryWarnings、seek 误差）和一行 `texts`（前 10 句）。
   - CI 自测：`ASR Self-Test` workflow（macOS runner），`say` + ffmpeg 合成 15 分钟 MKV（5.1 AC-3 对白在中置 + 响亮音乐，另一条立体声 AAC 不同对白，前 20 s 无对白，Cues 在尾部），在模拟器里用真实的 PlaybackASRProbe / 旁路读取器 / VAD / SenseVoice 跑 7 个场景；测试装置模拟 MPV 的读取和 Session Cache。workflow 进 main 之前，推送到 `feat/ai-subtitles` 时自动跑（合并时去掉 push 触发）。不通过不出包。
 - **CI 自测结果（run 47671393455，commit edcd69d2）**：7/7 通过。落点误差 -0.41～0.84 s，识别文本与 say 原文的词级相似度 0.89–0.95，模拟器 RTF 0.06–0.13；缓存被清掉的场景 4.1 s 内以 seek-landed-outside-cache 放弃，缓存缺口场景等满 5.0 s 以 cache-wait-timeout 结束。第一轮自测（run 47669635676）抓到的缺陷：MPV seek 后的首个读位置前面没有缓存，只往回找 Cluster 会失败，已改为往回找不到时从该位置往后找。
+- **Build388 真机（16:53 日志）**：定位失败 no-mpv-read-near-window，退回文件头 Cluster。原因：MPV 的读取前沿比播放位置领先约 90 秒（BufferTimeline forwardPlayable=90），旧逻辑只试最新 24 个锚点，它们对应约 1360–1390 s，全都晚于窗口起点 1298.68。注意 PlaybackByteAuthority 的 mediaPosition 是读取时的播放时钟，不是那段字节的媒体时间，相差约 90 秒，不能拿它当锚点时间。
+- **Build389 调整（用户指定）**：
+  - 定位：全部锚点按字节排序，用 Cluster 时间戳二分查找“时间不晚于窗口起点”的最近锚点，再按 Cluster 往后走到窗口起点；落点比窗口早 30 s 以上直接失败，不从文件头解码。
+  - 失败后 3 秒自动重试（seek / 换音轨立即重试）；窗口识别完从解码终点接着识别下一窗口；模型加载前只等 3 秒。
+  - 屏幕调试叠加层（设置 → AI 字幕 → 屏幕调试信息，默认开）：左上角显示阶段、句数和领先秒数，失败时显示红字原因；识别原文直接显示为字幕。
+  - 日志回放测试：`extract_replay.py` 从播放日志提取 MPV 读取段、窗口起点和文件几何，生成 `Tests/ASRSelfTest/Replays/*.json`；`ReplayHarness` 合成 Cluster 头，喂给真实的 `PlaybackReadTrace` 和 `locateCluster`。CI 自测里最先跑，不通过不出包。每份暴露新问题的日志都要加一份。用户提到的 14:03 / 14:38 / 15:23 三份日志本会话没有，待补。
 - **发布前自检清单**：从 0 播（含无对白片头）= CI test1；续播 / 从中间开始 = CI test2 + test3（部分缓存）；拖动进度条 = CI test5（中途 seek 重开）+ 代码按播放跳变 >5 s 重开；切音轨 = CI test4；缓存被清掉 / 缓存缺口 = CI test6 / test7（限时放弃并给原因）；4K120 = CI 不覆盖，只靠 pacing + MPV 前沿限制和真机日志的 availableMB / MPVFrameHealth。
 - **暂不做，等 Build385 数据由用户决定**：收小 MPV demuxer-max-bytes / back-bytes（涉及 seek 契约）、increased-memory-limit 权限、内存警告后卸载模型稍后重载。备选（未提给用户）：ORT `session.disable_prepacking` 可能进一步降低 int8 权重的加载占用。
 - 阶段 1 入口：设置 → AI 字幕 → “播放时运行识别验证”，模型在同页手动下载（hf-mirror 优先，再 huggingface；VAD 走 GitHub Release），下载后校验大小和 SHA-256。日志类别 `PlaybackASR`，每句一行（原文、实时率、领先秒数、内存），每 30 秒和结束各一行汇总。

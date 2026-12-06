@@ -1001,6 +1001,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         keyframeIndexRetrySession = nil
         keyframeIndexRetryContentLength = 0
         keyframeIndex = nil
+        if asrProbe != nil { DispatchQueue.main.async { AISubtitleLiveStatus.shared.end() } }
         asrProbe?.cancel()
         asrProbe = nil
         pendingRendererLayout = nil
@@ -1365,6 +1366,10 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         DiagnosticsLogger.shared.playback("PlaybackASR", "scheduled ffIndex=\(ffIndex.map(String.init) ?? "nil") lang=\(language ?? "nil") startAt=\(Int(AISubtitleSettings.validationStartSeconds)) bytes=\(bridge.contentLength) size=\(integerProperty(handle: handle, name: "width"))x\(integerProperty(handle: handle, name: "height"))")
         let probe = PlaybackASRProbe(reader: { [session] offset, length, timeout in await session.readCachedPassively(offset: offset, length: length, timeout: timeout) }, contentLength: bridge.contentLength, audioStreamIndex: ffIndex, audioLanguage: language, clock: asrClock, readTrace: bridge.readTrace, startAt: AISubtitleSettings.validationStartSeconds, configuration: PlaybackASRConfiguration(maxCacheWaitSeconds: AISubtitleSettings.maxCacheWaitSeconds))
         asrProbe = probe
+        let liveStatus = AISubtitleLiveStatus.shared
+        let clock = asrClock
+        DispatchQueue.main.async { liveStatus.begin(clock: clock) }
+        probe.onStatus = { event in DispatchQueue.main.async { liveStatus.apply(event) } }
         probe.start()
     }
 

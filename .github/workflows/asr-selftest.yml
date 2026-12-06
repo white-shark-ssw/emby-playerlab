@@ -2,7 +2,7 @@ name: ASR Self-Test
 
 # AI 字幕自测：用 say + ffmpeg 合成约 15 分钟的英文对白 MKV（Cues 在文件尾部），在模拟器里跑真实的
 # 旁路读取 → 解码 → VAD → SenseVoice 识别链路。场景：从 0 开始、从 10 分钟开始、部分缓存、中途切音轨、
-# 中途 seek，以及缓存被清掉 / 缓存缺口两种必须限时放弃的情况。不通过就不出包。
+# 中途 seek，以及缓存被清掉 / 缓存缺口两种必须限时放弃的情况。最先跑真机日志回放（Replays/*.json）。不通过就不出包。
 on:
   workflow_dispatch:
     inputs:
@@ -41,6 +41,21 @@ jobs:
           brew install xcodegen ffmpeg
           xcodebuild -version
           ffmpeg -hide_banner -version | head -n 1
+
+      - name: Replay tests (real device logs)
+        # Each Replays/*.json comes from a user's playback log (extract_replay.py): MPV's real read pattern, the window
+        # start and the file geometry. The locator must land inside the cache within 5 s of the window start.
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/replay"
+          mkdir -p "$dir"
+          cp Tests/ASRSelfTest/replay_main.swift "$dir/main.swift"
+          xcrun swiftc -O Sources/Subtitles/CachedAudioSideReader.swift Sources/Subtitles/PlaybackReadTrace.swift Tests/ASRSelfTest/ReplayHarness.swift "$dir/main.swift" -o "$dir/replay"
+          for file in Tests/ASRSelfTest/Replays/*.json; do
+            echo "== $file" | tee -a replay.log
+            "$dir/replay" "$file" | tee -a replay.log
+          done
+          { echo "### Replay tests"; echo '```'; cat replay.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Restore models
         uses: actions/cache@v4
@@ -104,6 +119,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: asr-selftest-${{ github.run_id }}
-          path: asr-selftest.log
+          path: |
+            asr-selftest.log
+            replay.log
           if-no-files-found: warn
           retention-days: 14
