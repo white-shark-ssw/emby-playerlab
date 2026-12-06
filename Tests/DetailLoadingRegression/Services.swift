@@ -47,7 +47,7 @@ final class EmbyAPIClient {
     func setPlayed(itemId: String, played: Bool) async throws {}
     func resolvePlaybackSource(itemId: String, itemName: String, mediaSource: MediaSource, playSessionId: String?, initialPlaybackPositionTicks: Int64? = nil) throws -> ResolvedPlaybackSource {
         resolvedSessions.append(playSessionId)
-        return ResolvedPlaybackSource(itemId: itemId, itemName: itemName, mediaSource: mediaSource, playSessionId: playSessionId, initialPlaybackPositionTicks: initialPlaybackPositionTicks, url: baseURL, headers: [:])
+        return ResolvedPlaybackSource(itemId: itemId, itemName: itemName, mediaSource: mediaSource, playSessionId: playSessionId, initialPlaybackPositionTicks: initialPlaybackPositionTicks, url: baseURL, serverId: nil, headers: [:])
     }
 }
 

@@ -181,6 +181,12 @@ enum TransportCacheMaintenance {
     private static var legacyRoot: URL { cacheRoot.appendingPathComponent("EmbyPlayerLabTransport", isDirectory: true) }
 
     static func stableVideoCacheKey(for source: ResolvedPlaybackSource) -> String {
+        let size = source.mediaSource.size ?? 0
+        let container = source.mediaSource.normalizedContainer
+        // 同一服务器的多条线路按 Server ID 共用缓存；内容不一致时由稀疏存储的长度/ETag/Last-Modified 校验丢弃。
+        if let serverId = source.serverId, !serverId.isEmpty {
+            return "unified-v3|server:\(serverId)|\(source.itemId)|\(source.mediaSource.id)|\(size)|\(container)"
+        }
         let scheme = source.url.scheme?.lowercased() ?? "https"
         let host = source.url.host?.lowercased() ?? "unknown"
         let port = source.url.port.map { ":\($0)" } ?? ""
