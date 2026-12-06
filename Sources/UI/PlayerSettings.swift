@@ -16,6 +16,11 @@ enum PlayerPreferenceKeys {
     static let defaultScaleMode = "player.defaultScaleMode"
     static let controlsAutoHideSeconds = "player.controlsAutoHideSeconds"
     static let autoLoadNextEpisode = "player.autoLoadNextEpisode"
+    static let pinchZoomEnabled = "gesture.pinchZoomEnabled"
+    static let zoomPanEnabled = "gesture.zoomPanEnabled"
+    static let rememberZoomScale = "gesture.rememberZoomScale"
+    static let rememberedZoomScale = "gesture.rememberedZoomScale"
+    static let tapBadgeToResetZoom = "gesture.tapBadgeToResetZoom"
 }
 
 /// 双击 / 按钮 ±N 秒跳转的落点策略（拖动进度条不受影响）。
