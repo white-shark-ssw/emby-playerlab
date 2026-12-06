@@ -25,7 +25,7 @@ concurrency:
 jobs:
   selftest:
     runs-on: macos-15
-    timeout-minutes: 75
+    timeout-minutes: 100
     env:
       FIXTURES: ${{ github.workspace }}/../asr-fixtures
     steps:
@@ -50,7 +50,7 @@ jobs:
           dir="$RUNNER_TEMP/replay"
           mkdir -p "$dir"
           cp Tests/ASRSelfTest/replay_main.swift "$dir/main.swift"
-          xcrun swiftc -O Sources/Subtitles/CachedAudioSideReader.swift Sources/Subtitles/PlaybackReadTrace.swift Tests/ASRSelfTest/ReplayHarness.swift "$dir/main.swift" -o "$dir/replay"
+          xcrun swiftc -O Sources/Subtitles/CachedAudioSideReader.swift Sources/Subtitles/PlaybackReadTrace.swift Sources/Subtitles/PlaybackASRTranscript.swift Tests/ASRSelfTest/ReplayHarness.swift "$dir/main.swift" -o "$dir/replay"
           for file in Tests/ASRSelfTest/Replays/*.json; do
             echo "== $file" | tee -a replay.log
             "$dir/replay" "$file" | tee -a replay.log
@@ -97,7 +97,7 @@ jobs:
           echo "DEVICE_ID=$DEVICE_ID" >> "$GITHUB_ENV"
 
       - name: Run self-test
-        timeout-minutes: 45
+        timeout-minutes: 70
         run: |
           set -uo pipefail
           dir="$RUNNER_TEMP/ASRSelfTest"

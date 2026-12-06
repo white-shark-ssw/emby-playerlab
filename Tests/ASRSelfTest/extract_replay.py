@@ -8,8 +8,9 @@ From the log it takes, up to each `PlaybackASR run=N seek begin` line:
     seek, at the file end for a tail read, and otherwise after DEFAULT_RUN_BYTES (the log does not say).
   - the window start (`target`), `headerEnd`, file size and duration.
   - byte <-> media-time points used only to synthesize Cluster timestamps for the replay: first Cluster = 0 s, an MPV
-    seek byte = its seek target - 0.5 s, the MPV read frontier = position + forwardPlayable (BufferTimeline), file
-    end = duration. The code under test never sees these; it only reads synthesized Cluster headers.
+    seek byte = its seek target - 0.5 s, a Cluster the side reader really parsed (`seek end ... clusterByte/clusterT`),
+    the MPV read frontier = position + forwardPlayable (BufferTimeline after the latest seek), file end = duration;
+    points that would make time run backwards are dropped. The code under test never sees these; it only reads synthesized Cluster headers.
 Two derived cases per log reuse the same geometry: playback from 0 and a drag to 37 % of the duration.
 """
 import json
@@ -50,7 +51,7 @@ for index, line in enumerate(lines):
         if runs and runs[-1][1] is None:
             runs[-1][1] = runs[-1][0] + DEFAULT_RUN_BYTES
         runs.append([start, content_length if start > content_length - 64 * 1_048_576 else None])
-        for follow in lines[index + 1:index + 12]:
+        for follow in lines[index + 1:index + 40]:
             seek = re.search(r'\[MPVSeekEvent\] id=\d+ latestTarget=(\d+\.\d+)', follow)
             if seek:
                 points.append([start, max(0.0, float(seek.group(1)) - 0.5)])
@@ -61,6 +62,13 @@ for index, line in enumerate(lines):
         byte = int(match.group(1))
         if byte >= runs[-1][0]:
             runs[-1][1] = max(runs[-1][1] or 0, byte)
+        continue
+    if '[MPVSeekEvent]' in line:
+        last_timeline = None
+        continue
+    match = re.search(r'\[PlaybackASR\] run=\d+ seek end result=ok .*clusterByte=(\d+) clusterT=(\d+\.\d+)', line)
+    if match:
+        points.append([int(match.group(1)), float(match.group(2))])
         continue
     match = re.search(r'\[BufferTimeline\] .* position=(\d+\.\d+) forwardPlayable=(\d+\.\d+)', line)
     if match:
@@ -79,6 +87,11 @@ for index, line in enumerate(lines):
         if frontier != 'nil' and last_timeline:
             case_points.append([int(frontier), last_timeline[0] + last_timeline[1]])
         case_points.append([content_length, duration])
+        monotonic = []
+        for point in sorted(case_points):
+            if not monotonic or (point[0] > monotonic[-1][0] and point[1] >= monotonic[-1][1]):
+                monotonic.append(point)
+        case_points = monotonic
         cases.append({
             'name': f'{prefix}-run{number}',
             'source': f'{stamp(line)} line {index + 1}: {line.split("] ", 1)[1][:200]}',
@@ -86,7 +99,7 @@ for index, line in enumerate(lines):
             'headerEnd': header_end,
             'target': target,
             'reads': reads,
-            'points': sorted(case_points),
+            'points': case_points,
             'loggedAnchorCount': anchors,
         })
 

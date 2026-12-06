@@ -202,6 +202,7 @@ final class PlayerController: ObservableObject {
         suppressStallWatchdog(for: engineKind == .mpv ? 12 : 6)
         if engineKind == .mpv { DiagnosticsLogger.shared.log("MPVLifecycle", "prepare begin item=\(source.itemId)") }
         (engine as? MPVPlayerEngine)?.externalSubtitles = source.externalSubtitles
+        (engine as? MPVPlayerEngine)?.aiSubtitleContext = makeAISubtitleContext()
         (engine as? MPVPlayerEngine)?.subtitleStyle = .stored
         engine.prepare(url: source.url, headers: source.headers, preferredForwardBuffer: preferredForwardBuffer, startPosition: position)
         if engineKind == .mpv { DiagnosticsLogger.shared.log("MPVLifecycle", "prepare returned item=\(source.itemId)") }
@@ -475,6 +476,7 @@ final class PlayerController: ObservableObject {
             EngineTransitionBreadcrumb.record(stage: "new-engine-created", from: previousKind, to: kind, position: resumePosition, reason: reason)
 
             (nextEngine as? MPVPlayerEngine)?.externalSubtitles = self.source.externalSubtitles
+            (nextEngine as? MPVPlayerEngine)?.aiSubtitleContext = self.makeAISubtitleContext()
             (nextEngine as? MPVPlayerEngine)?.subtitleStyle = .stored
             nextEngine.prepare(url: self.source.url, headers: self.source.headers, preferredForwardBuffer: self.preferredForwardBuffer, startPosition: resumePosition)
             if shouldPlay { nextEngine.play() }
@@ -567,6 +569,40 @@ final class PlayerController: ObservableObject {
         }
         result.append(current)
         return result
+    }
+
+    /// 字幕菜单里的「AI 字幕」子菜单（仅 MPV）：中文 / 原文 / 双语 / 关闭。
+    func aiSubtitleMenu() -> UIMenuElement? {
+        guard let engine = engine as? MPVPlayerEngine else { return nil }
+        let running = AISubtitleLiveStatus.shared.active
+        let current = AISubtitleSettings.displayMode
+        var actions: [UIMenuElement] = AISubtitleSettings.DisplayMode.allCases.map { mode in
+            UIAction(title: mode.title, state: running && mode == current ? .on : .off) { _ in engine.setAISubtitles(mode: mode) }
+        }
+        actions.append(UIAction(title: "关闭", state: running ? .off : .on) { _ in engine.setAISubtitles(mode: nil) })
+        return UIMenu(title: "AI 字幕", image: UIImage(systemName: "sparkles"), children: actions)
+    }
+
+    private func makeAISubtitleContext() -> AISubtitleContext {
+        let source = self.source
+        let client = self.client
+        let hasChinese = (source.mediaSource.mediaStreams ?? []).contains { stream in
+            stream.type?.caseInsensitiveCompare("Subtitle") == .orderedSame && AISubtitleContext.isChineseSubtitle(language: stream.language, title: stream.displayTitle ?? stream.title)
+        }
+        return AISubtitleContext(itemId: source.itemId, mediaSourceId: source.mediaSource.id, title: source.itemName, hasChineseSubtitles: hasChinese) {
+            guard let item = try? await client.libraryItem(itemId: source.itemId) else { return AISubtitleMetadata(title: source.itemName, cast: []) }
+            var people = item.people
+            var overview = item.overview
+            // Episodes often list only guest stars; the series carries the main cast and the show's premise.
+            if let seriesId = item.seriesId, let series = try? await client.libraryItem(itemId: seriesId) {
+                people = series.people + people.filter { person in !series.people.contains { $0.name == person.name } }
+                if overview?.isEmpty ?? true { overview = series.overview }
+            }
+            let cast = people.filter { ($0.type ?? "Actor").caseInsensitiveCompare("Actor") == .orderedSame || $0.type?.caseInsensitiveCompare("GuestStar") == .orderedSame }.map { person in
+                person.role.flatMap { $0.isEmpty ? nil : "\(person.name) 饰 \($0)" } ?? person.name
+            }
+            return AISubtitleMetadata(title: item.name, seriesName: item.seriesName, year: item.productionYear, overview: overview, cast: cast)
+        }
     }
 
     private static func makeEngine(kind: PlayerEngineKind, source: ResolvedPlaybackSource, client: EmbyAPIClient, transportContext: PlaybackTransportContext?) -> PlayerEngine {

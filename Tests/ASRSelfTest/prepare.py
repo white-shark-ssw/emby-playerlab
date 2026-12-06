@@ -8,8 +8,9 @@ target = Path(sys.argv[2]).resolve()
 here = Path(__file__).resolve().parent
 (target / 'Host').mkdir(parents=True, exist_ok=True)
 (target / 'Tests').mkdir(parents=True, exist_ok=True)
-for name in ['CachedAudioSideReader.swift', 'PlaybackReadTrace.swift', 'PlaybackASRProbe.swift', 'SherpaSpeechEngine.swift', 'SpeechModelCatalog.swift', 'SpeechModelStore.swift']:
+for name in ['CachedAudioSideReader.swift', 'PlaybackReadTrace.swift', 'PlaybackASRProbe.swift', 'SherpaSpeechEngine.swift', 'SpeechModelCatalog.swift', 'SpeechModelStore.swift', 'PlaybackASRTranscript.swift', 'AISubtitleTranslator.swift']:
     (target / 'Host' / name).write_text((repo / 'Sources/Subtitles' / name).read_text())
+(target / 'Host' / 'KeychainStore.swift').write_text((repo / 'Sources/Core/KeychainStore.swift').read_text())
 for name in ['Stubs.swift', 'Host.swift']:
     (target / 'Host' / name).write_text((here / name).read_text())
 (target / 'Tests' / 'ASRSelfTests.swift').write_text((here / 'ASRSelfTests.swift').read_text())

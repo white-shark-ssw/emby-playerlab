@@ -28,6 +28,8 @@ private final class CStringArena {
 /// sherpa-onnx offline recognizer built from a catalog entry. Not thread-safe: one instance per side-reader run.
 final class SherpaOfflineSpeechRecognizer {
     private let recognizer: OpaquePointer
+    /// SenseVoice language setting: a code from `SpeechModelCatalog.senseVoiceLanguage` or "auto".
+    let language: String
 
     /// ONNX Runtime session options, passed as sherpa-onnx's provider config file ("cpu:<path>", key=value lines).
     /// The CPU arena keeps freed activation buffers mapped for reuse and memory patterns pre-plan them per input shape;
@@ -48,7 +50,8 @@ final class SherpaOfflineSpeechRecognizer {
         }
     }
 
-    init(descriptor: SpeechModelDescriptor, numThreads: Int32) throws {
+    init(descriptor: SpeechModelDescriptor, numThreads: Int32, language: String = "auto") throws {
+        self.language = language
         guard let kind = descriptor.kind, let tokens = descriptor.tokensFileName else { throw SherpaSpeechError.unsupported(descriptor.id) }
         let directory = SpeechModelStore.directory(for: descriptor)
         let arena = CStringArena()
@@ -64,7 +67,7 @@ final class SherpaOfflineSpeechRecognizer {
         switch kind {
         case .senseVoice:
             config.model_config.sense_voice.model = arena.make(directory.appendingPathComponent(descriptor.modelFileName).path)
-            config.model_config.sense_voice.language = arena.make("auto")
+            config.model_config.sense_voice.language = arena.make(language)
             config.model_config.sense_voice.use_itn = 1
         case .whisper, .paraformer:
             throw SherpaSpeechError.unsupported(descriptor.id)
@@ -124,6 +127,9 @@ final class SherpaVoiceActivityDetector {
     }
 
     func flush() { SherpaOnnxVoiceActivityDetectorFlush(detector) }
+
+    /// True while a speech segment is open (not yet returned by `popSegments`).
+    var isSpeechDetected: Bool { SherpaOnnxVoiceActivityDetectorDetected(detector) != 0 }
 
     func popSegments() -> [SpeechSegment] {
         var segments: [SpeechSegment] = []

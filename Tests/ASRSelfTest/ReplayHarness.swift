@@ -14,9 +14,24 @@ struct ReplayCase: Decodable {
     let points: [[Double]]
 }
 
+/// A playback jump taken from a log, checked against `PlaybackASRJumpDecision` with the coverage the transcript had then.
+struct JumpCase: Decodable {
+    let name: String
+    let source: String
+    /// Covered ranges before the jump (other runs, cache).
+    let covered: [[Double]]
+    /// The running run's [first audio, decoded end]; nil while it was still locating.
+    let run: [Double]?
+    let runTarget: Double
+    let position: Double
+    /// "continue" or "restart@<seconds>".
+    let expect: String
+}
+
 struct ReplayFile: Decodable {
     let log: String
     let cases: [ReplayCase]
+    let jumps: [JumpCase]?
 }
 
 struct ReplayOutcome {
@@ -25,6 +40,21 @@ struct ReplayOutcome {
 }
 
 enum ReplayHarness {
+    static func runJump(_ jump: JumpCase) -> ReplayOutcome {
+        let transcript = PlaybackASRTranscript(cacheURL: nil)
+        for range in jump.covered { transcript.addCovered(from: range[0], to: range[1]) }
+        if let run = jump.run { transcript.addCovered(from: run[0], to: run[1]) }
+        let decision = PlaybackASRJumpDecision.decide(position: jump.position, transcript: transcript, run: jump.run.map { $0[0]...$0[1] }, runTarget: jump.runTarget)
+        let got: String
+        switch decision {
+        case .continueRun: got = "continue"
+        case .restart(let at): got = String(format: "restart@%.1f", at)
+        }
+        let lead = transcript.lead(at: jump.position).map { String(format: "%.1f", $0) } ?? "nil"
+        let passed = got == jump.expect
+        return ReplayOutcome(passed: passed, message: "\(passed ? "PASS" : "FAIL") jump \(jump.name) position=\(String(format: "%.1f", jump.position)) expect=\(jump.expect) got=\(got) leadAfter=\(lead)s  [\(jump.source)]")
+    }
+
     static let clusterSpacing: Int64 = 1_500_000
     static let maximumErrorSeconds = 5.0
 
@@ -78,13 +108,13 @@ enum ReplayHarness {
         }
         let passive = PassiveCacheBytes(reader: reader, contentLength: length, maxWaitSeconds: 5, abandonCheck: { nil })
         let started = Date()
-        let location = passive.locateCluster(target: replay.target, anchors: trace.recentAnchors(), headerEnd: headerEnd, probeWait: 0.5, maximumWalk: 2_000, maximumBacklog: 30) { Double($0) / 1000 }
+        let location = passive.locateCluster(target: replay.target, anchors: trace.recentAnchors(), headerEnd: headerEnd, probeWait: 0.5, maximumWalk: 2_000, maximumBacklog: 30, maximumLead: 2) { Double($0) / 1000 }
         let elapsed = Date().timeIntervalSince(started)
         let landed = location.clusterSeconds.map { String(format: "%.2f", $0) } ?? "nil"
         var problems: [String] = []
         if let failure = location.failure { problems.append("failure=\(failure)") }
         if let seconds = location.clusterSeconds {
-            if seconds > replay.target + 0.5 { problems.append("landed after target") }
+            if seconds > replay.target + 2 { problems.append("landed more than 2 s after target") }
             if replay.target - seconds > maximumErrorSeconds { problems.append("landed \(String(format: "%.1f", replay.target - seconds)) s early") }
         } else {
             problems.append("no cluster")

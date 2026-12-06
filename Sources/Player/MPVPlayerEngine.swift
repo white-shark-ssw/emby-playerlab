@@ -59,6 +59,14 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
     private var keyframeIndex: OnePlayerKeyframeIndex?
     private let asrClock = PlaybackASRClock()
     private var asrProbe: PlaybackASRProbe?
+    private var aiTranslator: AISubtitleTranslator?
+    /// The user picked 关闭 in the AI 字幕 menu for this playback.
+    private var aiSubtitlesDismissed = false
+    private var aiTrackUpdateScheduled = false
+    private var aiTrackID: Int64?
+    private var aiTrackRevision = -1
+    /// Set by PlayerController before prepare; keys the transcript cache and feeds the translation prompt.
+    var aiSubtitleContext: AISubtitleContext?
     private static let keyframeIndexRetryDelays: [TimeInterval] = [1, 2, 4, 8, 16]
     private static let keyframeLookupBudgetMs: Double = 20
     private static let pictureInPictureKeyframeLookupBudgetMs: Double = 150
@@ -1001,9 +1009,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         keyframeIndexRetrySession = nil
         keyframeIndexRetryContentLength = 0
         keyframeIndex = nil
-        if asrProbe != nil { DispatchQueue.main.async { AISubtitleLiveStatus.shared.end() } }
-        asrProbe?.cancel()
-        asrProbe = nil
+        stopAISubtitles()
         pendingRendererLayout = nil
         streamPrepareTask?.cancel()
         streamPrepareTask = nil
@@ -1350,11 +1356,16 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         attemptKeyframeIndexBuild(generation: generation)
     }
 
-    /// AI 字幕阶段 1 验证：设置打开时，用只读缓存的旁路读取器识别接下来 5 分钟音频，只写日志。
-    private func startASRProbeIfEnabled(handle: OpaquePointer) {
-        asrProbe?.cancel()
-        asrProbe = nil
-        guard AISubtitleSettings.validationEnabled else { return }
+    /// AI 字幕：验证开关、自动生成（片子没有中文字幕）或字幕菜单手动选择时启动；识别只读缓存，翻译走设置里的接口。
+    private func startASRProbeIfEnabled(handle: OpaquePointer, manual: Bool = false) {
+        stopAISubtitles()
+        let context = aiSubtitleContext
+        let reason: String
+        if manual { reason = "menu" }
+        else if aiSubtitlesDismissed { return }
+        else if AISubtitleSettings.validationEnabled { reason = "validation" }
+        else if AISubtitleSettings.autoGenerate, let context, !context.hasChineseSubtitles { reason = "auto" }
+        else { return }
         guard let session = sharedTransportSession, let bridge = streamBridge else {
             DiagnosticsLogger.shared.playback("PlaybackASR", "skip reason=no-shared-transport-session")
             return
@@ -1363,14 +1374,119 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         if getProperty(handle: handle, name: "time-pos", format: MPV_FORMAT_DOUBLE, value: &position) >= 0, position.isFinite { asrClock.update(position) }
         let ffIndex = getStringProperty(handle: handle, name: "current-tracks/audio/ff-index").flatMap(Int32.init)
         let language = getStringProperty(handle: handle, name: "current-tracks/audio/lang")
-        DiagnosticsLogger.shared.playback("PlaybackASR", "scheduled ffIndex=\(ffIndex.map(String.init) ?? "nil") lang=\(language ?? "nil") startAt=\(Int(AISubtitleSettings.validationStartSeconds)) bytes=\(bridge.contentLength) size=\(integerProperty(handle: handle, name: "width"))x\(integerProperty(handle: handle, name: "height"))")
-        let probe = PlaybackASRProbe(reader: { [session] offset, length, timeout in await session.readCachedPassively(offset: offset, length: length, timeout: timeout) }, contentLength: bridge.contentLength, audioStreamIndex: ffIndex, audioLanguage: language, clock: asrClock, readTrace: bridge.readTrace, startAt: AISubtitleSettings.validationStartSeconds, configuration: PlaybackASRConfiguration(maxCacheWaitSeconds: AISubtitleSettings.maxCacheWaitSeconds))
+        let startAt = reason == "validation" ? AISubtitleSettings.validationStartSeconds : 0
+        DiagnosticsLogger.shared.playback("PlaybackASR", "scheduled reason=\(reason) ffIndex=\(ffIndex.map(String.init) ?? "nil") lang=\(language ?? "nil") startAt=\(Int(startAt)) bytes=\(bridge.contentLength) size=\(integerProperty(handle: handle, name: "width"))x\(integerProperty(handle: handle, name: "height")) item=\(context?.itemId ?? "nil") hasChineseSubtitles=\(context.map { String($0.hasChineseSubtitles) } ?? "nil") mode=\(AISubtitleSettings.displayMode.rawValue) render=\(AISubtitleSettings.renderThroughMPV ? "mpv-sub-reload" : "overlay")")
+        let mediaKey = context.map { PlaybackASRMediaKey(itemId: $0.itemId, mediaSourceId: $0.mediaSourceId) }
+        let probe = PlaybackASRProbe(reader: { [session] offset, length, timeout in await session.readCachedPassively(offset: offset, length: length, timeout: timeout) }, contentLength: bridge.contentLength, audioStreamIndex: ffIndex, audioLanguage: language, clock: asrClock, readTrace: bridge.readTrace, startAt: startAt, mediaKey: mediaKey, configuration: PlaybackASRConfiguration(maxCacheWaitSeconds: AISubtitleSettings.maxCacheWaitSeconds))
         asrProbe = probe
         let liveStatus = AISubtitleLiveStatus.shared
         let clock = asrClock
         DispatchQueue.main.async { liveStatus.begin(clock: clock) }
-        probe.onStatus = { event in DispatchQueue.main.async { liveStatus.apply(event) } }
+        probe.onStatus = { [weak self] event in
+            switch event {
+            case .transcript(let transcript):
+                self?.queue.async { [weak self] in self?.aiTranslator?.setTranscript(transcript) }
+            case .segment:
+                self?.queue.async { [weak self] in self?.scheduleAISubtitleTrackUpdate() }
+            default:
+                break
+            }
+            DispatchQueue.main.async { liveStatus.apply(event) }
+        }
+        refreshAITranslator()
         probe.start()
+    }
+
+    /// Starts or stops the translator to match the display mode (called on the engine queue).
+    private func refreshAITranslator() {
+        guard let probe = asrProbe else { return }
+        let liveStatus = AISubtitleLiveStatus.shared
+        let mode = AISubtitleSettings.displayMode
+        let endpoint = AISubtitleSettings.translationEndpoint
+        if !mode.needsTranslation || !endpoint.isConfigured {
+            aiTranslator?.cancel()
+            aiTranslator = nil
+            let missingKey = mode.needsTranslation && !endpoint.isConfigured
+            if missingKey { DiagnosticsLogger.shared.playback("AITranslate", "skip reason=no-api-key mode=\(mode.rawValue)") }
+            DispatchQueue.main.async { liveStatus.setTranslation(version: nil, failure: missingKey ? "未设置翻译 API Key（设置 → AI 字幕）" : nil) }
+            return
+        }
+        if let current = aiTranslator, current.endpoint == endpoint { return }
+        aiTranslator?.cancel()
+        let context = aiSubtitleContext
+        let translator = AISubtitleTranslator(endpoint: endpoint, clock: asrClock, metadata: { await context?.loadMetadata() })
+        translator.onEvent = { [weak self] event in
+            if case .translated = event { self?.queue.async { [weak self] in self?.scheduleAISubtitleTrackUpdate() } }
+            DispatchQueue.main.async { liveStatus.applyTranslation(event) }
+        }
+        if let transcript = probe.activeTranscript { translator.setTranscript(transcript) }
+        aiTranslator = translator
+        let version = translator.version
+        DispatchQueue.main.async { liveStatus.setTranslation(version: version, failure: nil) }
+        translator.start()
+    }
+
+    private func stopAISubtitles() {
+        if asrProbe != nil { DispatchQueue.main.async { AISubtitleLiveStatus.shared.end() } }
+        asrProbe?.cancel()
+        asrProbe = nil
+        aiTranslator?.cancel()
+        aiTranslator = nil
+        aiTrackID = nil
+        aiTrackRevision = -1
+    }
+
+    /// 字幕菜单「AI 字幕」：选一种显示方式（没在运行就启动），nil = 本次播放关闭。
+    func setAISubtitles(mode: AISubtitleSettings.DisplayMode?) {
+        if let mode { AISubtitleSettings.displayMode = mode }
+        queue.async { [weak self] in
+            guard let self, !self.isStopping, let handle = self.mpv else { return }
+            if mode == nil {
+                DiagnosticsLogger.shared.playback("PlaybackASR", "menu action=off")
+                self.aiSubtitlesDismissed = true
+                if let id = self.aiTrackID { self.command(handle, ["sub-remove", String(id)]) }
+                self.stopAISubtitles()
+                return
+            }
+            self.aiSubtitlesDismissed = false
+            DiagnosticsLogger.shared.playback("PlaybackASR", "menu action=mode-\(mode!.rawValue) running=\(self.asrProbe != nil)")
+            if self.asrProbe == nil { self.startASRProbeIfEnabled(handle: handle, manual: true) } else { self.refreshAITranslator() }
+            self.aiTrackRevision = -1
+            self.scheduleAISubtitleTrackUpdate()
+        }
+    }
+
+    /// Option A (comparison only): write all captions to an SRT and let MPV render it, reloading it as text arrives.
+    private func scheduleAISubtitleTrackUpdate() {
+        guard AISubtitleSettings.renderThroughMPV, !aiTrackUpdateScheduled, asrProbe != nil else { return }
+        aiTrackUpdateScheduled = true
+        queue.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self else { return }
+            self.aiTrackUpdateScheduled = false
+            self.writeAISubtitleTrack()
+        }
+    }
+
+    private func writeAISubtitleTrack() {
+        guard !isStopping, let handle = mpv, let transcript = asrProbe?.activeTranscript else { return }
+        let revision = transcript.revision
+        guard revision != aiTrackRevision else { return }
+        aiTrackRevision = revision
+        let version = aiTranslator?.version
+        let mode = AISubtitleSettings.displayMode
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("OnePlayer-AI-\(aiSubtitleContext?.itemId ?? "current").srt")
+        let srt = AISubtitleCaption.srt(transcript: transcript, version: version, mode: mode)
+        do { try srt.write(to: url, atomically: true, encoding: .utf8) } catch { return }
+        let started = CACurrentMediaTime()
+        if let id = aiTrackID {
+            command(handle, ["sub-reload", String(id)])
+        } else {
+            command(handle, ["sub-add", url.path, "select", "AI 字幕", "zh"])
+        }
+        // sub-reload removes and re-adds the track, so its id can change: read it back every time.
+        let sid = integerProperty(handle: handle, name: "sid")
+        aiTrackID = sid > 0 ? sid : nil
+        DiagnosticsLogger.shared.playback("AISubtitleTrack", "reload revision=\(revision) sid=\(sid) segments=\(transcript.count) ms=\(Int((CACurrentMediaTime() - started) * 1000)) position=\(String(format: "%.1f", asrClock.snapshot.position))")
     }
 
     private func attemptKeyframeIndexBuild(generation: UInt64) {

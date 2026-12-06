@@ -348,6 +348,128 @@ final class ASRSelfTests: XCTestCase {
         XCTAssertNotNil(reports[0].outcomeDetail)
     }
 
+    func test8DragInsideCoveredKeepsRun() throws {
+        // 17:41:01 log: a drag inside the recognised range must not restart the reader or recognise anything twice.
+        let (harness, probe, runs) = try start(at: 200, stream: 1, fullCache: false)
+        defer { finish(harness, probe, runs) }
+        try waitUntil(timeout: 60) { harness.playbackPosition >= 235 && (probe.activeTranscript?.lead(at: harness.playbackPosition) ?? 0) > 30 }
+        let frontier = try XCTUnwrap(probe.activeTranscript?.coveredRange(containing: harness.playbackPosition)).upperBound
+        let target = (harness.playbackPosition + frontier) / 2
+        let logStart = DiagnosticsLogger.shared.records().count
+        harness.seek(to: target)
+        try waitUntil(timeout: 120) { harness.playbackPosition >= target + 60 }
+        let reports = runs.all
+        let jumps = DiagnosticsLogger.shared.records().dropFirst(logStart).filter { $0.contains("[PlaybackASR]") && $0.contains(" jump position=") }
+        print("ASRSelfTest drag-inside target=\(target) frontierBefore=\(frontier) jumpLines=\(jumps) runs=\(reports.map { "\($0.number):\($0.outcome):\(String(format: "%.1f-%.1f", $0.windowStart, $0.decodedEnd))" })")
+        XCTAssertTrue(jumps.contains { $0.contains("action=continue") }, "drag inside the covered range must continue the run")
+        XCTAssertFalse(jumps.contains { $0.contains("action=restart") }, "no restart for a drag inside the covered range")
+        XCTAssertFalse(reports.contains { $0.outcome == "playback-jumped" }, "no run may be restarted by the drag")
+        for (previous, next) in zip(reports, reports.dropFirst()) {
+            XCTAssertGreaterThanOrEqual(next.windowStart, previous.decodedEnd - 1, "run \(next.number) re-recognises time run \(previous.number) covered")
+        }
+    }
+
+    func test9DragBackIntoOldCoverageResumesAtItsFrontier() throws {
+        let (harness, probe, runs) = try start(at: 200, stream: 1, fullCache: false)
+        defer { finish(harness, probe, runs) }
+        try waitUntil(timeout: 60) { harness.playbackPosition >= 235 && (probe.activeTranscript?.lead(at: harness.playbackPosition) ?? 0) > 30 }
+        harness.seek(to: 700)
+        _ = try waitForReports(runs, count: 1, timeout: 30)
+        try waitUntil(timeout: 60) { probe.activeTranscript?.coveredRange(containing: harness.playbackPosition) != nil }
+        let old = try XCTUnwrap(probe.activeTranscript?.coveredRange(containing: 230))
+        let kept = probe.activeTranscript?.segments(from: 220, to: old.upperBound).count ?? 0
+        let logStart = DiagnosticsLogger.shared.records().count
+        harness.seek(to: 220)
+        // The next run must locate the old range's frontier (it waits until playback is within the lead limit).
+        var begin: String?
+        try waitUntil(timeout: 60) {
+            begin = DiagnosticsLogger.shared.records().dropFirst(logStart).first { $0.contains(" seek begin target=") }
+            return begin != nil
+        }
+        let target = Double(begin!.components(separatedBy: "seek begin target=")[1].split(separator: " ")[0]) ?? -1
+        print("ASRSelfTest drag-back old=\(old) nextTarget=\(target) runs=\(runs.all.map { "\($0.number):\($0.outcome)" }) keptSentences=\(kept)")
+        XCTAssertEqual(runs.all.count, 2)
+        XCTAssertEqual(runs.all.last?.outcome, "playback-jumped")
+        XCTAssertEqual(target, old.upperBound, accuracy: 1.5, "dragging back into old coverage resumes at its frontier, not at the playhead")
+        XCTAssertGreaterThan(kept, 0, "old sentences are kept and shown again")
+    }
+
+    func test10TranslatorBatchesAndParses() throws {
+        let transcript = PlaybackASRTranscript(cacheURL: nil)
+        for index in 0..<26 { transcript.add(start: 100 + Double(index) * 3, end: 102 + Double(index) * 3, text: "Line \(index)", language: "en") }
+        XCTAssertNil(transcript.add(start: 100.1, end: 101, text: "dup", language: "en"), "same start is one sentence")
+        XCTAssertTrue("。".isPunctuationOnly && " . ".isPunctuationOnly && !"You算".isPunctuationOnly)
+        let version = "test|p1"
+        // 26 pending, first one 100 s ahead: a full batch goes out (not urgent, >= 20).
+        let batch = try XCTUnwrap(AISubtitleTranslator.nextBatch(transcript: transcript, version: version, position: 0))
+        XCTAssertEqual(batch.items.count, 26)
+        // Only 5 pending and far ahead: wait for more.
+        let small = PlaybackASRTranscript(cacheURL: nil)
+        for index in 0..<5 { small.add(start: 300 + Double(index) * 3, end: 302 + Double(index) * 3, text: "L\(index)", language: "en") }
+        XCTAssertNil(AISubtitleTranslator.nextBatch(transcript: small, version: version, position: 0))
+        XCTAssertEqual(AISubtitleTranslator.nextBatch(transcript: small, version: version, position: 290)?.items.count, 5, "urgent when close to the playhead")
+
+        let ids = batch.items.map(\.id)
+        let content = "{\"items\":[" + ids.dropLast().map { "{\"id\":\($0),\"zh\":\"第\($0)句\"}" }.joined(separator: ",") + ",{\"id\":999,\"zh\":\"多余\"}]}"
+        let body: [String: Any] = ["choices": [["message": ["content": content]]], "usage": ["prompt_tokens": 1200, "completion_tokens": 300]]
+        let data = try JSONSerialization.data(withJSONObject: body)
+        let (map, usage) = try AISubtitleTranslator.parse(data, expectedIDs: Set(ids))
+        XCTAssertEqual(map.count, ids.count - 1, "unknown id 999 ignored, the missing last id stays missing")
+        XCTAssertEqual(map[ids[0]], "第\(ids[0])句")
+        XCTAssertEqual(usage, AISubtitleTokenUsage(prompt: 1200, completion: 300))
+        transcript.setTranslations(map, version: version)
+        XCTAssertEqual(AISubtitleCaption.text(transcript.allSegments[0], transcript: transcript, version: version, mode: .bilingual), "第\(ids[0])句\nLine 0")
+        XCTAssertEqual(AISubtitleCaption.text(transcript.allSegments[25], transcript: transcript, version: version, mode: .chinese), "Line 25", "untranslated falls back to the original")
+        // Next batch starts at the first untranslated sentence and carries translated context before it.
+        let next = try XCTUnwrap(AISubtitleTranslator.nextBatch(transcript: transcript, version: version, position: 160))
+        XCTAssertEqual(next.items.first?.id, ids[25])
+        XCTAssertEqual(next.before.count, AISubtitleTranslator.contextBefore)
+        XCTAssertNotNil(next.before.last?.1)
+
+        // The request is OpenAI-compatible JSON mode; DeepSeek gets thinking disabled.
+        let endpoint = AISubtitleTranslationEndpoint(baseURL: "https://api.deepseek.com", model: "deepseek-flash", apiKey: "test")
+        let translator = AISubtitleTranslator(endpoint: endpoint, clock: PlaybackASRClock(), metadata: { nil })
+        let request = try translator.makeRequest(batch: batch, metadata: AISubtitleMetadata(title: "Pilot", seriesName: "Show", year: 2008, overview: "A teacher.", cast: ["Bryan Cranston 饰 Walter White"]))
+        XCTAssertEqual(request.url?.absoluteString, "https://api.deepseek.com/chat/completions")
+        let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual((sent["response_format"] as? [String: String])?["type"], "json_object")
+        XCTAssertEqual((sent["thinking"] as? [String: String])?["type"], "disabled")
+        let system = ((sent["messages"] as? [[String: String]])?.first?["content"]) ?? ""
+        XCTAssertTrue(system.contains("Walter White") && system.contains("JSON"))
+
+        // Cache round trip: a new transcript on the same file sees sentences, coverage and translations.
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("asr-cache-test-\(UUID().uuidString).json")
+        let stored = PlaybackASRTranscript(cacheURL: url)
+        stored.add(start: 10, end: 12, text: "Hello", language: "en")
+        stored.addCovered(from: 5, to: 40)
+        stored.setTranslations([10_000: "你好"], version: version)
+        stored.saveIfDirty()
+        let reloaded = PlaybackASRTranscript(cacheURL: url)
+        XCTAssertEqual(reloaded.count, 1)
+        XCTAssertEqual(reloaded.lead(at: 20) ?? 0, 20, accuracy: 0.01)
+        XCTAssertEqual(reloaded.translation(of: 10_000, version: version), "你好")
+    }
+
+    func test11FootprintPlateausOverElevenMinutes() throws {
+        // 17:38 log: footprint grew to 1315 MB. Eleven minutes of continuous recognition must level off.
+        let (harness, probe, runs) = try start(at: 30, stream: 1, fullCache: false)
+        defer { finish(harness, probe, runs) }
+        var samples: [(Double, Int)] = []
+        let started = Date()
+        while Date().timeIntervalSince(started) < 660 {
+            Thread.sleep(forTimeInterval: 10)
+            samples.append((Date().timeIntervalSince(started), PlaybackASRProbe.footprintMB()))
+        }
+        print("ASRSelfTest footprint " + samples.map { "\(Int($0.0))s=\($0.1)MB" }.joined(separator: " ") + " \(probe.activeTranscript?.sizeSummary ?? "")")
+        let reports = runs.all
+        XCTAssertFalse(reports.contains { $0.verdict == "FAIL" }, "runs failed: \(reports.map { "\($0.number):\($0.outcome):\($0.reasons)" })")
+        let early = samples.filter { $0.0 >= 120 && $0.0 < 300 }.map(\.1).max() ?? 0
+        let late = samples.filter { $0.0 >= 480 }.map(\.1).max() ?? 0
+        XCTAssertGreaterThan(early, 0)
+        XCTAssertLessThanOrEqual(late - early, 40, "footprint keeps growing: 2-5 min max \(early) MB, 8-11 min max \(late) MB")
+        XCTAssertGreaterThan(probe.activeTranscript?.count ?? 0, 50, "recognition kept running")
+    }
+
     // MARK: - Helpers
 
     private func start(at position: Double, stream: Int32, fullCache: Bool, cacheMPVReads: Bool = true) throws -> (PlaybackHarness, PlaybackASRProbe, RunCollector) {

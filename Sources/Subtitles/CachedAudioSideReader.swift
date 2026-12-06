@@ -193,7 +193,7 @@ final class PassiveCacheBytes {
     /// walks Cluster by Cluster up to the target. The playback clock at read time is not used: MPV reads up to 90 s
     /// ahead of playback (16:53 log), so it is not the media time of the bytes read. `headerEnd` (first Cluster) is a
     /// candidate like any other; landing more than `maximumBacklog` before the target fails instead of decoding from far back.
-    func locateCluster(target: Double, anchors: [Int64], headerEnd: Int64, probeWait: Double, maximumWalk: Int, maximumBacklog: Double, seconds: (UInt64) -> Double) -> ClusterLocation {
+    func locateCluster(target: Double, anchors: [Int64], headerEnd: Int64, probeWait: Double, maximumWalk: Int, maximumBacklog: Double, maximumLead: Double, seconds: (UInt64) -> Double) -> ClusterLocation {
         var location = ClusterLocation()
         var seen = Set<Int64>()
         var list = ([headerEnd] + anchors.filter { $0 >= headerEnd }.sorted()).filter { seen.insert($0 / 1_048_576).inserted }
@@ -207,6 +207,9 @@ final class PassiveCacheBytes {
         }
         timeoutReason = "anchor-not-cached"
         var best: (anchor: Int64, head: ClusterHead, seconds: Double)?
+        // The earliest Cluster seen after the target: used when nothing usable starts before it (MPV's own seek
+        // lands on the keyframe Cluster, which can start a fraction of a second after the playback clock).
+        var firstAfter: (anchor: Int64, head: ClusterHead, seconds: Double)?
         var low = 0
         var high = list.count - 1
         // Bounded: each evicted anchor costs up to probeWait, so a mostly evicted trace still gives up in seconds.
@@ -230,10 +233,20 @@ final class PassiveCacheBytes {
                 best = (anchor, head, headSeconds)
                 low = middle + 1
             } else {
+                if headSeconds < (firstAfter?.seconds ?? .infinity) { firstAfter = (anchor, head, headSeconds) }
                 high = middle - 1
             }
         }
+        func useFirstAfter() -> Bool {
+            guard let after = firstAfter, after.seconds <= target + maximumLead else { return false }
+            location.anchorByte = after.anchor
+            location.cluster = after.head
+            location.clusterSeconds = after.seconds
+            location.failure = nil
+            return true
+        }
         guard var current = best else {
+            if useFirstAfter() { return location }
             location.failure = location.uncachedAnchors > 0 ? "seek-landed-outside-cache" : "no-mpv-read-near-window"
             return location
         }
@@ -245,8 +258,12 @@ final class PassiveCacheBytes {
             current = (current.anchor, next, nextSeconds)
             location.walkedClusters += 1
         }
-        if abandonReason == timeoutReason { clearTimeout() }
+        let walkBlocked = abandonReason == timeoutReason
+        if walkBlocked { clearTimeout() }
         if let abandonReason { location.failure = abandonReason; return location }
+        // The Cluster before the target sits at the end of an older MPV read run and the gap after it is not cached
+        // (17:38 log, drag to 1801 s): start from the first Cluster of MPV's new run instead.
+        if walkBlocked, target - current.seconds > maximumLead, useFirstAfter() { return location }
         location.cluster = current.head
         location.clusterSeconds = current.seconds
         if target - current.seconds > maximumBacklog {
@@ -507,7 +524,7 @@ final class CachedAudioSideReader {
         report.target = seconds
         if isMatroska {
             report.method = "mkv-mpv-read-anchor"
-            let location = bytes.locateCluster(target: seconds, anchors: anchors, headerEnd: headerEnd, probeWait: Self.anchorProbeWaitSeconds, maximumWalk: Self.maximumClusterWalk, maximumBacklog: Self.maximumLandingBacklogSeconds) { [timeBase, startOffsetSeconds] in
+            let location = bytes.locateCluster(target: seconds, anchors: anchors, headerEnd: headerEnd, probeWait: Self.anchorProbeWaitSeconds, maximumWalk: Self.maximumClusterWalk, maximumBacklog: Self.maximumLandingBacklogSeconds, maximumLead: Self.maximumLandingLeadSeconds) { [timeBase, startOffsetSeconds] in
                 Double($0) * timeBase - startOffsetSeconds
             }
             report.candidates = location.candidates

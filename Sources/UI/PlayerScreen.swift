@@ -431,6 +431,7 @@ private struct PlayerSessionScreen: View {
                 onTrackMenuVisibilityChanged: { visible in
                     if visible { controlsHideWorkItem?.cancel() } else { scheduleControlsHide() }
                 },
+                aiSubtitleMenu: { controller.aiSubtitleMenu() },
                 showsEpisodes: episodeCoordinator.contextAvailable,
                 currentRate: sessionOverrides.basePlaybackRate,
                 settingsPresented: playbackSettingsPresented,

@@ -75,6 +75,14 @@ enum SpeechModelCatalog {
         return senseVoiceSmallInt8
     }
 
+    /// SenseVoice's `language` setting for an audio track: the track's language when SenseVoice supports it, otherwise
+    /// "auto". Forcing it avoids auto-detect misfires (17:38 log: English lines decoded as <|ja|>/<|zh|> gibberish).
+    static func senseVoiceLanguage(forAudioLanguage language: String?) -> String {
+        guard let language, !language.isEmpty else { return "auto" }
+        let code = normalizedLanguageCode(language)
+        return ["zh", "en", "ja", "ko", "yue"].contains(code) ? code : "auto"
+    }
+
     static func normalizedLanguageCode(_ raw: String) -> String {
         let value = raw.lowercased()
         let iso639_2: [String: String] = ["chi": "zh", "zho": "zh", "cmn": "zh", "yue": "yue", "eng": "en", "jpn": "ja", "kor": "ko"]

@@ -9,7 +9,10 @@ final class AISubtitleLiveStatus: ObservableObject {
     @Published private(set) var phase = ""
     @Published private(set) var detail: String?
     @Published private(set) var failure: String?
-    @Published private(set) var segments: [PlaybackASRSegment] = []
+    @Published private(set) var transcript: PlaybackASRTranscript?
+    @Published private(set) var translationVersion: String?
+    @Published private(set) var translationDetail: String?
+    @Published private(set) var translationFailure: String?
     private(set) var clock: PlaybackASRClock?
 
     func begin(clock: PlaybackASRClock) {
@@ -18,13 +21,33 @@ final class AISubtitleLiveStatus: ObservableObject {
         phase = "AI 字幕：准备中"
         detail = nil
         failure = nil
-        segments = []
+        transcript = nil
+        translationVersion = nil
+        translationDetail = nil
+        translationFailure = nil
     }
 
     func end() {
         active = false
         clock = nil
-        segments = []
+        transcript = nil
+    }
+
+    func setTranslation(version: String?, failure: String?) {
+        translationVersion = version
+        translationFailure = failure
+        translationDetail = version == nil ? nil : "翻译：等待句子"
+    }
+
+    func applyTranslation(_ event: AISubtitleTranslator.Event) {
+        guard active else { return }
+        switch event {
+        case .translated(_, let total, let usage):
+            translationFailure = nil
+            translationDetail = "翻译：已译 \(total) 句 · 本次 \(usage.prompt + usage.completion) tokens"
+        case .failed(let message):
+            translationFailure = "翻译失败：\(message)（稍后自动重试）"
+        }
     }
 
     func apply(_ event: PlaybackASRStatusEvent) {
@@ -43,9 +66,14 @@ final class AISubtitleLiveStatus: ObservableObject {
             failure = nil
             phase = "AI 字幕：识别中"
             detail = "已识别 \(count) 句" + (lead.map { String(format: " · 领先 %.0f 秒", $0) } ?? "")
-        case .segment(let segment):
-            segments.append(segment)
-            if segments.count > 40 { segments.removeFirst(segments.count - 40) }
+        case .segment:
+            break
+        case .transcript(let value):
+            transcript = value
+        case .covered(let lead):
+            failure = nil
+            phase = "AI 字幕：已识别（缓存）"
+            detail = "共 \(transcript?.count ?? 0) 句" + String(format: " · 领先 %.0f 秒", lead)
         case .failed(let reason, let retry):
             failure = "\(Self.label(reason))：\(reason)" + (retry.map { String(format: "（%.0f 秒后自动重试）", $0) } ?? "")
         case .stopped(let reason):
@@ -55,9 +83,15 @@ final class AISubtitleLiveStatus: ObservableObject {
         }
     }
 
-    /// The recognised sentence that covers `position`, kept on screen a little past its end.
-    func caption(at position: Double) -> String? {
-        segments.last { $0.start - 0.2 <= position && position <= $0.end + 1.5 && !$0.text.isEmpty }?.text
+    /// The sentence on screen at `position` in the chosen mode: (main line, secondary line).
+    func caption(at position: Double, mode: AISubtitleSettings.DisplayMode) -> (String, String?)? {
+        guard let transcript, let segment = transcript.segment(at: position) else { return nil }
+        let zh = translationVersion.flatMap { transcript.translation(of: segment.id, version: $0) }.flatMap { $0.isEmpty ? nil : $0 }
+        switch mode {
+        case .original: return (segment.text, nil)
+        case .chinese: return (zh ?? segment.text, nil)
+        case .bilingual: return zh.map { ($0, segment.text) } ?? (segment.text, nil)
+        }
     }
 
     static func clockText(_ seconds: Double) -> String {
@@ -80,36 +114,56 @@ final class AISubtitleLiveStatus: ObservableObject {
     }
 }
 
-/// Debug overlay on the player: phase line, red failure reason, and the recognised text as a subtitle.
+/// AI subtitles on the player: the captions (self-drawn, option B) and, with 屏幕调试信息 on, the phase line and red
+/// failure reasons.
 struct AISubtitleOverlay: View {
     @ObservedObject private var status = AISubtitleLiveStatus.shared
-    @AppStorage(AISubtitleSettings.validationEnabledKey) private var validationEnabled = false
     @AppStorage(AISubtitleSettings.overlayEnabledKey) private var overlayEnabled = true
+    @AppStorage(AISubtitleSettings.displayModeKey) private var modeRaw = AISubtitleSettings.DisplayMode.bilingual.rawValue
+    @AppStorage(AISubtitleSettings.renderThroughMPVKey) private var renderThroughMPV = false
+
+    private var mode: AISubtitleSettings.DisplayMode { AISubtitleSettings.DisplayMode(rawValue: modeRaw) ?? .bilingual }
 
     var body: some View {
-        if validationEnabled, overlayEnabled, status.active {
+        if status.active {
             ZStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(status.phase).foregroundColor(.white)
-                    if let detail = status.detail { Text(detail).foregroundColor(.white.opacity(0.85)) }
-                    if let failure = status.failure {
-                        Text(failure).foregroundColor(Color(red: 1, green: 0.35, blue: 0.35))
-                        Text("可以停止测试，导出播放日志发给我").foregroundColor(.white.opacity(0.75))
+                if overlayEnabled {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(status.phase).foregroundColor(.white)
+                        if let detail = status.detail { Text(detail).foregroundColor(.white.opacity(0.85)) }
+                        if let detail = status.translationDetail { Text(detail).foregroundColor(.white.opacity(0.85)) }
+                        if let failure = status.failure {
+                            Text(failure).foregroundColor(Color(red: 1, green: 0.35, blue: 0.35))
+                        }
+                        if let failure = status.translationFailure {
+                            Text(failure).foregroundColor(Color(red: 1, green: 0.35, blue: 0.35))
+                        }
+                        if status.failure != nil || status.translationFailure != nil {
+                            Text("可以停止测试，导出播放日志发给我").foregroundColor(.white.opacity(0.75))
+                        }
                     }
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(Color.black.opacity(0.55))
+                    .cornerRadius(6)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(.top, 56)
+                    .padding(.leading, 12)
                 }
-                .font(.system(size: 12, weight: .medium, design: .monospaced))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .background(Color.black.opacity(0.55))
-                .cornerRadius(6)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .padding(.top, 56)
-                .padding(.leading, 12)
 
-                TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-                    if let text = status.clock.flatMap({ status.caption(at: $0.snapshot.position) }) {
-                        Text(text)
-                            .font(.system(size: 18, weight: .semibold))
+                if !renderThroughMPV {
+                    TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                        if let caption = status.clock.flatMap({ status.caption(at: $0.snapshot.position, mode: mode) }) {
+                            VStack(spacing: 2) {
+                                Text(caption.0)
+                                    .font(.system(size: 19, weight: .semibold))
+                                if let second = caption.1 {
+                                    Text(second)
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundColor(.white.opacity(0.85))
+                                }
+                            }
                             .foregroundColor(.white)
                             .shadow(color: .black, radius: 2)
                             .multilineTextAlignment(.center)
@@ -120,6 +174,7 @@ struct AISubtitleOverlay: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                             .padding(.bottom, 64)
                             .padding(.horizontal, 24)
+                        }
                     }
                 }
             }
