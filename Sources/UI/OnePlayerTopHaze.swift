@@ -33,7 +33,7 @@ struct OnePlayerHazedPage<Header: View, Content: View>: View {
                 content(EdgeInsets(top: top, leading: 0, bottom: bottom, trailing: 0))
                     .ignoresSafeArea(.container, edges: [.top, .bottom])
                 OnePlayerTopHaze(profile: headerHeight > 0 ? .header(contentTop: top) : .navigationBar(contentTop: top))
-                header.frame(height: headerHeight)
+                if headerHeight > 0 { OnePlayerTopmostTouchLayer(content: header).frame(height: headerHeight) }
             }
         }
         // Each destination owns a transparent bar, so the haze (not the system bar material) is what content scrolls under.
@@ -45,6 +45,20 @@ extension OnePlayerHazedPage where Header == EmptyView {
     init(@ViewBuilder content: @escaping (EdgeInsets) -> Content) {
         self.init(headerHeight: 0, header: { EmptyView() }, content: content)
     }
+}
+
+/// Hosts SwiftUI in its own UIKit view so it sits above the UIKit lists in the hosting view's subviews.
+/// Drawn over the full-bleed poster wall as plain SwiftUI, the tab pills were hard to hit on device: the list underneath took many taps (Build369).
+struct OnePlayerTopmostTouchLayer<Content: View>: UIViewControllerRepresentable {
+    let content: Content
+
+    func makeUIViewController(context: Context) -> UIHostingController<Content> {
+        let controller = UIHostingController(rootView: content)
+        controller.view.backgroundColor = .clear
+        return controller
+    }
+
+    func updateUIViewController(_ controller: UIHostingController<Content>, context: Context) { controller.rootView = content }
 }
 
 /// Where the haze is solid, where it is clear, and how the backdrop wash runs, in points from the screen top.
