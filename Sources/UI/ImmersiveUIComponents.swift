@@ -305,9 +305,13 @@ extension View {
     func nativeInteractivePop() -> some View { self }
     func immersiveSystemNavigationAppearance() -> some View { background(ImmersiveNavigationAppearanceBridge().frame(width: 0, height: 0)) }
     @ViewBuilder
-    func systemNavigationBarVisible(_ isVisible: Bool) -> some View {
+    private func declaredSystemNavigationBar(_ isVisible: Bool) -> some View {
         if #available(iOS 16.0, *) { toolbar(isVisible ? .visible : .hidden, for: .navigationBar) }
         else { navigationBarHidden(!isVisible) }
+    }
+
+    func systemNavigationBarVisible(_ isVisible: Bool) -> some View {
+        declaredSystemNavigationBar(isVisible).background(NavigationBarFadeTransitionBridge(isBarVisible: isVisible).frame(width: 0, height: 0))
     }
 }
 
