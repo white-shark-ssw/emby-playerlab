@@ -5,8 +5,8 @@
   - 片子只有外文文字字幕时，直接把它翻译成中文；
   - 字幕要领先播放进度准备好，看不出延迟；播 4K 时不能引起掉帧。
 - 分支 / PR：`feat/ai-subtitles`
-- Build / 版本：阶段 1 验证包 0.15.92 / Build384；第二包 0.15.93 / Build385
-- 证据等级：Build384 真机已测（见下）；Build385 代码已写
+- Build / 版本：阶段 1 验证包 0.15.92 / Build384；第二包 0.15.93 / Build385；第三包 0.15.94 / Build386
+- 证据等级：Build384、385 真机已测（见下）；Build386 代码已写
 - 负责人 / 工具：同事的 Claude
 
 ## 用户已确定
@@ -64,6 +64,8 @@
 - Build384 CI 通过（run 47657227181）：sherpa-onnx / onnxruntime 静态链进主程序，MinOS 审计 15.0 通过，IPA 约 28 MB（原 17 MB）。
 - **Build384 真机（2026-12-06 14:03，用户和同事看过日志）**：cache-only-passive 正常，识别期间 Transport 没有反复取消重连；解码 + VAD 实时率 0.02。问题：SenseVoice 加载后 footprint 677→1089 MB（+412 MB，模型文件 228 MB），出现 memory-warning；识别启动在默认中文配音轨，4 秒后切到英语原声没有跟随；片头 48 秒都是配乐，segments=0，没有 ASR 实时率数据。14:04 前后的 66 帧丢帧发生在识别停止之后，与识别无关。
 - **Build385 调整（用户已确认范围）**：ORT 关 CPU arena 和 memory pattern（经 sherpa-onnx 的 provider 配置文件 `cpu:<path>`，键 `EnableCpuMemArena=0`、`EnableMemPattern=0`）；日志记加载前 / 加载后 / 识别峰值，以及 `os_proc_available_memory()`、footprint、模型是否已加载（memory-warning 时、每句、每 30 秒汇总）；`aid` 变化时丢弃旧窗口在新音轨上重开（模型复用）；设置里可指定起始时间，播放走到该点才开始识别。
+- **Build385 真机（14:38）**：memory-warning 时 footprint 1294 MB、availableMB 2081，离上限很远，按警告停止是误判；关 arena / mempattern 后模型成本 412→355 MB；音轨跟随、停止后释放模型正常。两次警告都出现在启动后约 1 秒冲读 120–140 MB 之后，怀疑磁盘读取造成系统级内存压力。seek 后没重启：Build385 窗口一结束（含警告停止）工作线程就退出，只有窗口进行中的跳转会重开。
+- **Build386 调整（用户已确认）**：停止条件改为 availableMB < 600，memory-warning 只记日志；窗口结束后（完成、跟不上、打开失败）挂起等下一次 seek 或换音轨再重开；读取器匀速领先：最多领先播放 60 秒，建立领先时最多 3 倍速，日志每 10 秒一行 `mem`（availableMB、footprint、读取器领先、累计读取 MB）。
 - **暂不做，等 Build385 数据由用户决定**：收小 MPV demuxer-max-bytes / back-bytes（涉及 seek 契约）、increased-memory-limit 权限、内存警告后卸载模型稍后重载。备选（未提给用户）：ORT `session.disable_prepacking` 可能进一步降低 int8 权重的加载占用。
 - 阶段 1 入口：设置 → AI 字幕 → “播放时运行识别验证”，模型在同页手动下载（hf-mirror 优先，再 huggingface；VAD 走 GitHub Release），下载后校验大小和 SHA-256。日志类别 `PlaybackASR`，每句一行（原文、实时率、领先秒数、内存），每 30 秒和结束各一行汇总。
 
@@ -76,4 +78,4 @@
 - 用 Emby 接口提取内嵌字幕：STRM 片源会让 NAS 拉流。
 
 ## 下一步
-Build385 真机验证（普通 1080p / 4K 24 帧、英语或日语对白多的片为主，4K120 只做极端压测）：下载模型、打开验证开关、播 4K 片 5 分钟以上，导出播放日志看 `PlaybackASR` 汇总（RTF ≤ 0.3、memoryWarnings=0）、`MPVFrameHealth` 丢帧与关开关时对比、Transport 有无反复取消重连。不达标就停下来和用户讨论。显示方式（上面的 A / B）在阶段 2 开工时定。
+Build386 真机验证（开播后直接拖到对白段落，连续识别 3–5 分钟；普通 1080p / 4K 24 帧、英语或日语对白多的片为主，4K120 只做极端压测）：下载模型、打开验证开关、播 4K 片 5 分钟以上，导出播放日志看 `PlaybackASR` 汇总（RTF ≤ 0.3、memoryWarnings=0）、`MPVFrameHealth` 丢帧与关开关时对比、Transport 有无反复取消重连。不达标就停下来和用户讨论。显示方式（上面的 A / B）在阶段 2 开工时定。
