@@ -133,13 +133,13 @@ struct PlayerVideoZoomBadge: View {
                 DiagnosticsLogger.shared.playback("PlayerZoom", "reset via badge scale=\(String(format: "%.2f", zoom.scale))")
                 zoom.reset()
             } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 17, weight: .semibold))
-                    Text(zoom.percentText).font(.system(size: 18, weight: .semibold)).monospacedDigit()
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 13.6, weight: .semibold))
+                    Text(zoom.percentText).font(.system(size: 14.4, weight: .semibold)).monospacedDigit()
                 }
                 .foregroundColor(.white)
-                .padding(.horizontal, 20)
-                .frame(height: 42)
+                .padding(.horizontal, 16)
+                .frame(height: 33.6)
                 .background(Color.black.opacity(0.78))
                 .clipShape(Capsule())
                 .contentShape(Capsule())
