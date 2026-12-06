@@ -32,7 +32,7 @@
 |---|---|---|---|---|
 | `tasks/startup-latency.md` | `claude/project-thread-ko2vbh` | Claude | Build371, 374, 377 | 进行中：冷启动起播提速（302 复用连接、空闲 lane 预建连、对冲误取消修复） |
 | `tasks/background-pip.md` | `claude/project-thread-liyahs` | Claude | Build373, 379 | 进行中：挂起自动暂停 / 回前台自动播放失效修复 + 自动画中画 |
-| `tasks/home-refresh-spinner.md` | `fix/home-refresh-spinner-no-carousel` | Claude | Build380 | 进行中：关闭轮播后首页下拉刷新看不到转圈 |
+| `tasks/home-refresh-spinner.md` | `claude/project-thread-ghsc5o` | Claude | Build380 | 进行中：关闭轮播后首页下拉刷新看不到转圈 |
 | `tasks/aether-multi-engine-comparison.md` | 见任务文件 | — | Build235（未出包） | 暂停中，自 2026-08 起未推进 |
 
 ## 模块状态一览
