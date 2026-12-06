@@ -9,6 +9,8 @@ enum OnePlayerHazeMetrics {
     static let maxBlurRadius: CGFloat = 8
     /// 30pt pill with ~2.5pt above and below, so the haze starts clearing just under the pill.
     static let libraryTabStripHeight: CGFloat = 35
+    /// Without a header, content starts about at the navigation title's centre line (Rex-style), so the clear area begins under the title.
+    static let navigationBarOverlap: CGFloat = 24
     /// Eased 1 → 0 ramp; a linear ramp leaves a visible seam where the haze meets clear content.
     static func easeOut(_ t: CGFloat) -> CGFloat { let x = min(1, max(0, t)); return 1 - x * x * (3 - 2 * x) }
 }
@@ -29,7 +31,7 @@ struct OnePlayerHazedPage<Header: View, Content: View>: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let top = proxy.safeAreaInsets.top + headerHeight
+            let top = headerHeight > 0 ? proxy.safeAreaInsets.top + headerHeight : proxy.safeAreaInsets.top - OnePlayerHazeMetrics.navigationBarOverlap
             // The server root lays pages out past the bottom safe area, so a page can report 0 here; the root passes the real inset.
             let bottom = max(proxy.safeAreaInsets.bottom, deviceBottomInset)
             ZStack(alignment: .top) {
