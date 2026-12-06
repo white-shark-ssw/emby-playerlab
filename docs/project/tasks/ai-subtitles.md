@@ -5,8 +5,8 @@
   - 片子只有外文文字字幕时，直接把它翻译成中文；
   - 字幕要领先播放进度准备好，看不出延迟；播 4K 时不能引起掉帧。
 - 分支 / PR：`feat/ai-subtitles`
-- Build / 版本：阶段 1 验证包 0.15.92 / Build384；第二包 0.15.93 / Build385；第三包 0.15.94 / Build386
-- 证据等级：Build384、385 真机已测（见下）；Build386 代码已写
+- Build / 版本：阶段 1 验证包 0.15.92 / Build384；第二包 0.15.93 / Build385；第三包 0.15.94 / Build386；第四包 0.15.95 / Build387
+- 证据等级：Build384–386 真机已测（见下）；Build387 代码已写
 - 负责人 / 工具：同事的 Claude
 
 ## 用户已确定
@@ -66,6 +66,8 @@
 - **Build385 调整（用户已确认范围）**：ORT 关 CPU arena 和 memory pattern（经 sherpa-onnx 的 provider 配置文件 `cpu:<path>`，键 `EnableCpuMemArena=0`、`EnableMemPattern=0`）；日志记加载前 / 加载后 / 识别峰值，以及 `os_proc_available_memory()`、footprint、模型是否已加载（memory-warning 时、每句、每 30 秒汇总）；`aid` 变化时丢弃旧窗口在新音轨上重开（模型复用）；设置里可指定起始时间，播放走到该点才开始识别。
 - **Build385 真机（14:38）**：memory-warning 时 footprint 1294 MB、availableMB 2081，离上限很远，按警告停止是误判；关 arena / mempattern 后模型成本 412→355 MB；音轨跟随、停止后释放模型正常。两次警告都出现在启动后约 1 秒冲读 120–140 MB 之后，怀疑磁盘读取造成系统级内存压力。seek 后没重启：Build385 窗口一结束（含警告停止）工作线程就退出，只有窗口进行中的跳转会重开。
 - **Build386 调整（用户已确认）**：停止条件改为 availableMB < 600，memory-warning 只记日志；窗口结束后（完成、跟不上、打开失败）挂起等下一次 seek 或换音轨再重开；读取器匀速领先：最多领先播放 60 秒，建立领先时最多 3 倍速，日志每 10 秒一行 `mem`（availableMB、footprint、读取器领先、累计读取 MB）。
+- **Build386 真机（15:07，续播起点约 884 s）**：pacing 生效，整场没有 memory-warning。缺陷：读取器没 seek 到窗口起点（seek=0 byte=32307624），一直等文件开头的未缓存数据，segments=0。原因（对照 FFmpeg 8.0 源码）：`av_seek_frame(-1)` 用 `av_find_default_stream_index`，它给未 discard 的流加 200 分，于是选中了音轨；MKV Cues 通常只索引视频，`matroska_read_seek` 失败后退回 generic seek，从第一个 Cluster 往后读。另外 modelCost=667 不可信，因为加载期间播放器自身也在涨内存。
+- **Build387 调整**：seek 显式用视频流（没有视频才用音轨）的容器索引，日志记 seekTarget、seekStream、indexEntries、seekStatus、landedByte，首段音频记时间和字节；seek 失败就结束窗口，不再从头等。模型改为开局 10 秒、播放稳定后再加载。5.1 等含中置声道的音轨下混为 FC 2/3 + FL/FR 各 1/6，环绕和 LFE 不计入，避免音乐压住对白。识别取的是解码后的原始音轨，与设备音量无关。
 - **暂不做，等 Build385 数据由用户决定**：收小 MPV demuxer-max-bytes / back-bytes（涉及 seek 契约）、increased-memory-limit 权限、内存警告后卸载模型稍后重载。备选（未提给用户）：ORT `session.disable_prepacking` 可能进一步降低 int8 权重的加载占用。
 - 阶段 1 入口：设置 → AI 字幕 → “播放时运行识别验证”，模型在同页手动下载（hf-mirror 优先，再 huggingface；VAD 走 GitHub Release），下载后校验大小和 SHA-256。日志类别 `PlaybackASR`，每句一行（原文、实时率、领先秒数、内存），每 30 秒和结束各一行汇总。
 

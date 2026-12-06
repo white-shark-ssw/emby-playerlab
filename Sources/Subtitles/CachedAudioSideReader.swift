@@ -123,6 +123,9 @@ final class CachedAudioSideReader {
     private(set) var codecName = ""
     private(set) var channels: Int32 = 0
     private(set) var sourceSampleRate: Int32 = 0
+    /// Stream whose container index drives seeks: the video track (MKV Cues usually index only video), else the audio track.
+    private(set) var seekStreamIndex: Int32 = -1
+    private(set) var downmix = "default"
 
     private let state: SideReaderAVIOState
     private var avioContext: UnsafeMutablePointer<AVIOContext>?
@@ -171,6 +174,8 @@ final class CachedAudioSideReader {
         }
         guard selected >= 0, let stream = context.pointee.streams[Int(selected)] else { throw SideReaderError.open("no-audio-stream") }
         streamIndex = selected
+        let video = av_find_best_stream(context, AVMEDIA_TYPE_VIDEO, -1, -1, nil, 0)
+        seekStreamIndex = video >= 0 ? video : selected
         for index in 0..<Int(context.pointee.nb_streams) where Int32(index) != selected {
             context.pointee.streams[index]?.pointee.discard = AVDISCARD_ALL
         }
@@ -209,14 +214,18 @@ final class CachedAudioSideReader {
         }
     }
 
-    /// Container-index seek (default stream, normally the video cues/sample table); FFmpeg derives the byte offset.
-    func seek(to seconds: Double) -> Int32 {
-        guard let context = formatContext, let codec = codecContext else { return -1 }
-        let target = Int64(((seconds + startOffsetSeconds) * 1_000_000).rounded())
-        let status = av_seek_frame(context, -1, target, Int32(AVSEEK_FLAG_BACKWARD))
+    /// Seeks through the container index of `seekStreamIndex`; FFmpeg derives the byte offset (MKV: Cues read from the
+    /// cached file tail). Never `-1`/default stream: with every other stream discarded FFmpeg picks the audio track,
+    /// which MKV Cues usually do not index, and falls back to reading forward from the first cluster (Build386 bug).
+    func seek(to seconds: Double) -> (status: Int32, indexEntries: Int32) {
+        guard let context = formatContext, let codec = codecContext, let stream = context.pointee.streams[Int(seekStreamIndex)] else { return (-1, 0) }
+        let base = stream.pointee.time_base
+        guard base.num > 0, base.den > 0 else { return (-1, 0) }
+        let target = Int64(((seconds + startOffsetSeconds) * Double(base.den) / Double(base.num)).rounded())
+        let status = av_seek_frame(context, seekStreamIndex, target, Int32(AVSEEK_FLAG_BACKWARD))
         avcodec_flush_buffers(codec)
         if status >= 0 { discardBefore = seconds }
-        return status
+        return (status, avformat_index_get_entries_count(stream))
     }
 
     func next() -> ReadResult {
@@ -256,7 +265,22 @@ final class CachedAudioSideReader {
             var mono = AVChannelLayout()
             av_channel_layout_default(&mono, 1)
             let status = swr_alloc_set_opts2(&resampler, &mono, AV_SAMPLE_FMT_FLT, 16_000, &frame.pointee.ch_layout, AVSampleFormat(rawValue: frame.pointee.format), frame.pointee.sample_rate, 0, nil)
-            guard status >= 0, resampler != nil, swr_init(resampler) >= 0 else { return nil }
+            guard status >= 0, resampler != nil else { return nil }
+            // Film mixes carry dialogue in the front centre; the default mono fold adds L/R (music) at 0.707 each, which
+            // buries it. With a centre channel: 2/3 centre + 1/6 each front L/R, surrounds and LFE dropped.
+            let inputChannels = Int(frame.pointee.ch_layout.nb_channels)
+            let center = av_channel_layout_index_from_channel(&frame.pointee.ch_layout, AV_CHAN_FRONT_CENTER)
+            if inputChannels > 2, center >= 0 {
+                var matrix = [Double](repeating: 0, count: inputChannels)
+                matrix[Int(center)] = 2.0 / 3.0
+                for side in [AV_CHAN_FRONT_LEFT, AV_CHAN_FRONT_RIGHT] {
+                    let index = av_channel_layout_index_from_channel(&frame.pointee.ch_layout, side)
+                    if index >= 0 { matrix[Int(index)] = 1.0 / 6.0 }
+                }
+                guard swr_set_matrix(resampler, matrix, Int32(inputChannels)) >= 0 else { return nil }
+                downmix = "center-weighted(FC=0.67,FL=FR=0.17,others=0)"
+            }
+            guard swr_init(resampler) >= 0 else { return nil }
         }
         let capacity = swr_get_out_samples(resampler, frame.pointee.nb_samples)
         guard capacity > 0 else { return [] }

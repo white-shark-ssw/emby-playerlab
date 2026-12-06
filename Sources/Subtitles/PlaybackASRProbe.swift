@@ -151,6 +151,12 @@ final class PlaybackASRProbe: @unchecked Sendable {
             cancel()
         }
 
+        // Load the model only once playback has settled, so before/after footprint is not mixed with MPV's start-up growth.
+        let settleStarted = CACurrentMediaTime()
+        let footprintAtStart = Self.footprintMB()
+        while !isCancelled, CACurrentMediaTime() - settleStarted < 10 { Thread.sleep(forTimeInterval: 0.5) }
+        DiagnosticsLogger.shared.playback("PlaybackASR", "settled waitS=10 footprintMB=\(footprintAtStart)->\(Self.footprintMB()) availableMB=\(Self.availableMB()) position=\(String(format: "%.1f", clock.snapshot.position))")
+
         if startAt > 0 {
             DiagnosticsLogger.shared.playback("PlaybackASR", "waiting-for-start startAt=\(String(format: "%.0f", startAt)) position=\(String(format: "%.1f", clock.snapshot.position))")
             // Purely passive: nothing is read until playback itself reaches the chosen point.
@@ -223,8 +229,11 @@ final class PlaybackASRProbe: @unchecked Sendable {
             return "open-failed"
         }
         let openSeconds = CACurrentMediaTime() - wallStarted
-        let seekStatus = windowStart > 1 ? reader.seek(to: windowStart) : 0
-        DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) start window=\(String(format: "%.1f", windowStart))-\(String(format: "%.1f", windowEnd)) stream=\(reader.streamIndex) codec=\(reader.codecName) channels=\(reader.channels) rate=\(reader.sourceSampleRate) openMs=\(Int(openSeconds * 1000)) seek=\(seekStatus) byte=\(reader.byteOffset) path=cache-only-passive lang=\(track.language ?? "nil") \(memoryState())")
+        let headerByte = reader.byteOffset
+        let seek = windowStart > 1 ? reader.seek(to: windowStart) : (status: 0, indexEntries: 0)
+        DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) start window=\(String(format: "%.1f", windowStart))-\(String(format: "%.1f", windowEnd)) stream=\(reader.streamIndex) codec=\(reader.codecName) channels=\(reader.channels) rate=\(reader.sourceSampleRate) openMs=\(Int(openSeconds * 1000)) seekTarget=\(String(format: "%.1f", windowStart)) seekStream=\(reader.seekStreamIndex) indexEntries=\(seek.indexEntries) seekStatus=\(seek.status) headerByte=\(headerByte) landedByte=\(reader.byteOffset) path=cache-only-passive lang=\(track.language ?? "nil") \(memoryState())")
+        // A failed index seek would leave the reader at the first cluster, waiting forever for bytes nobody will cache.
+        guard seek.status >= 0 else { return "seek-failed" }
 
         let vad: SherpaVoiceActivityDetector
         do {
@@ -284,7 +293,10 @@ final class PlaybackASRProbe: @unchecked Sendable {
             decodeSeconds += max(0, CACurrentMediaTime() - decodeStarted - (reader.ioStats.waitSeconds - waitBefore))
             switch result {
             case .samples(let samples, let chunkStart):
-                if timelineOrigin == nil { timelineOrigin = chunkStart }
+                if timelineOrigin == nil {
+                    timelineOrigin = chunkStart
+                    DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) first-audio t=\(String(format: "%.2f", chunkStart)) byte=\(reader.byteOffset) downmix=\(reader.downmix) cacheWaitS=\(String(format: "%.1f", reader.ioStats.waitSeconds))")
+                }
                 let chunkDuration = Double(samples.count) / 16_000
                 decodedEnd = chunkStart + chunkDuration
                 decodingStarted = true
