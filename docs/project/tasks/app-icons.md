@@ -1,9 +1,9 @@
 # 可切换的 App 图标
 
 - 目标：外观设置里可以在几款预设图标间切换桌面图标；切换后桌面图标立即变化、重启后保持。
-- 分支 / PR：`claude/project-thread-d5snbe`（PR 见下）
+- 分支 / PR：`claude/project-thread-d5snbe` / PR #312
 - Build / 版本：0.15.76 / Build358
-- 证据等级：代码已写
+- 证据等级：代码已写，Build IPA run 47620871130 进行中
 - 负责人 / 工具：Claude
 
 ## 方案
