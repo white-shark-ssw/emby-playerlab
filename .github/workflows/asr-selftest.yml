@@ -10,12 +10,16 @@ on:
         description: 要测试的分支、tag 或 commit
         required: true
         default: main
+  # A workflow can only be dispatched once it is on main; until this branch merges, pushes to it run the test.
+  # Remove this trigger when merging.
+  push:
+    branches: [feat/ai-subtitles]
 
 permissions:
   contents: read
 
 concurrency:
-  group: asr-selftest-${{ inputs.ref }}
+  group: asr-selftest-${{ inputs.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -28,7 +32,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.ref || github.ref_name }}
 
       - name: Select Xcode 16.4 and install tools
         run: |
@@ -87,7 +91,7 @@ jobs:
           (cd "$dir" && TEST_RUNNER_ASR_FIXTURES="$FIXTURES" xcodebuild test -project ASRSelfTest.xcodeproj -scheme ASRSelfTest -destination "platform=iOS Simulator,id=$DEVICE_ID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO) 2>&1 | tee asr-selftest.log
           status=${PIPESTATUS[0]}
           {
-            echo "### ASR self-test (${{ inputs.ref }})"
+            echo "### ASR self-test (${{ inputs.ref || github.ref_name }})"
             echo '```'
             grep -E 'ASRSelfTest |PlaybackASR\] (summary|texts|run=[0-9]+ seek end)|Test Case .* (passed|failed)|error:' asr-selftest.log | cut -c1-600 | head -n 120
             echo '```'
