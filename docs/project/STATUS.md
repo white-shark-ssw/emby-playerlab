@@ -22,14 +22,14 @@
 - **2026-12-06 合并**：返回隐藏导航栏的根页时顶部标题随转场渐隐、进入时渐显（PR #315，`5a6457f`，0.15.83 / Build367 真机通过）。
 - **2026-12-06 合并**：库页/结果页铺满 + 顶部渐进朦胧（Rex 式）、设置「库页完全沉浸」默认隐藏分类页签、库页不显示 Dock（PR #314，`711f419`，0.15.86 / Build372 真机通过）。
 - **2026-12-06 合并**：播放器双指缩放画面——捏合缩放 / 缩放后拖动 / 记住缩放大小 / 顶部百分比标识一键重置（PR #317，`1f2fd4b`，Build370 真机通过，合并版 0.15.87 / Build376）。
-- 下一个可用 Build 号：**379**（占号时在下表登记，并把这里加一）。
+- 下一个可用 Build 号：**380**（占号时在下表登记，并把这里加一）。
 
 ## 进行中任务
 
 | 任务文件 | 分支 / PR | 负责人 / 工具 | 已占 Build | 状态 |
 |---|---|---|---|---|
 | `tasks/startup-latency.md` | `claude/project-thread-ko2vbh` | Claude | Build371, 374, 377 | 进行中：冷启动起播提速（302 复用连接、空闲 lane 预建连、对冲误取消修复） |
-| `tasks/background-pip.md` | `claude/project-thread-liyahs` | Claude | Build373 | 进行中：挂起自动暂停 / 回前台自动播放失效修复 + 自动画中画 |
+| `tasks/background-pip.md` | `claude/project-thread-liyahs` | Claude | Build373, 379 | 进行中：挂起自动暂停 / 回前台自动播放失效修复 + 自动画中画 |
 | `tasks/multi-route-cache.md` | `claude/project-thread-hc3qba` | Claude | Build375 | 进行中：同一服务器多条线路共用图片 / 视频缓存（按 Server ID） |
 | — | `claude/project-thread-d5snbe` | Claude | Build378 | 进行中：恢复被 #314 冲掉的 App 图标 project.yml 配置 |
 | `tasks/aether-multi-engine-comparison.md` | 见任务文件 | — | Build235（未出包） | 暂停中，自 2026-08 起未推进 |
