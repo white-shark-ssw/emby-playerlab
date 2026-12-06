@@ -2,15 +2,10 @@ import SwiftUI
 import UIKit
 
 enum OnePlayerHazeMetrics {
-    /// Full haze behind the bar and header; it starts easing out `fadeAbove` over the content top and is clear `fadeBelow` under it.
-    static let fadeAbove: CGFloat = 0
-    static let fadeBelow: CGFloat = 14
-    /// Kept low: larger radii visibly smear artwork edges instead of reading as frosted glass.
-    static let maxBlurRadius: CGFloat = 8
     /// 30pt pill with ~2.5pt above and below, so the haze starts clearing just under the pill.
     static let libraryTabStripHeight: CGFloat = 35
-    /// Without a header, content starts about at the navigation title's centre line (Rex-style), so the clear area begins under the title.
-    static let navigationBarOverlap: CGFloat = 24
+    /// Without a header, the first row rests just under the navigation title (measured against Rex on iPhone 15 Pro Max).
+    static let navigationBarOverlap: CGFloat = 21
     /// Eased 1 → 0 ramp; a linear ramp leaves a visible seam where the haze meets clear content.
     static func easeOut(_ t: CGFloat) -> CGFloat { let x = min(1, max(0, t)); return 1 - x * x * (3 - 2 * x) }
 }
@@ -37,7 +32,7 @@ struct OnePlayerHazedPage<Header: View, Content: View>: View {
             ZStack(alignment: .top) {
                 content(EdgeInsets(top: top, leading: 0, bottom: bottom, trailing: 0))
                     .ignoresSafeArea(.container, edges: [.top, .bottom])
-                OnePlayerTopHaze(contentTop: top)
+                OnePlayerTopHaze(profile: headerHeight > 0 ? .header(contentTop: top) : .navigationBar(contentTop: top))
                 header.frame(height: headerHeight)
             }
         }
@@ -52,20 +47,41 @@ extension OnePlayerHazedPage where Header == EmptyView {
     }
 }
 
-/// Strong blur and a backdrop-coloured wash behind the bar and header, easing to clear just below `contentTop`.
+/// Where the haze is solid, where it is clear, and how the backdrop wash runs, in points from the screen top.
+struct OnePlayerHazeProfile: Equatable {
+    /// Kept low: larger radii visibly smear artwork edges instead of reading as frosted glass.
+    let maxBlurRadius: CGFloat
+    let blurSolidEnd: CGFloat
+    let blurClear: CGFloat
+    let washTop: Double
+    let washAtSolidEnd: Double
+    let washClear: CGFloat
+
+    /// Tab strip pages: full haze behind the pills, clear 14pt under them.
+    static func header(contentTop: CGFloat) -> Self {
+        Self(maxBlurRadius: 8, blurSolidEnd: contentTop, blurClear: contentTop + 14, washTop: 0.55, washAtSolidEnd: 0.22, washClear: contentTop + 14)
+    }
+
+    /// Rex-style: the wash covers the status bar, the blur ramps from the status bar bottom to just under the title,
+    /// so artwork behind the title stays visible but soft.
+    static func navigationBar(contentTop: CGFloat) -> Self {
+        Self(maxBlurRadius: 12, blurSolidEnd: contentTop - 28, blurClear: contentTop + 26, washTop: 0.85, washAtSolidEnd: 0.15, washClear: contentTop - 10)
+    }
+}
+
+/// Variable blur plus a backdrop-coloured wash at the top of the page, both easing out to clear content.
 struct OnePlayerTopHaze: View {
-    let contentTop: CGFloat
+    let profile: OnePlayerHazeProfile
 
     var body: some View {
-        let height = contentTop + OnePlayerHazeMetrics.fadeBelow
-        let solid = height > 0 ? max(0, contentTop - OnePlayerHazeMetrics.fadeAbove) / height : 0
+        let height = max(1, profile.blurClear, profile.washClear)
         ZStack(alignment: .top) {
-            OnePlayerVariableBlur(maxRadius: OnePlayerHazeMetrics.maxBlurRadius, solidFraction: solid)
-                .frame(height: height)
+            OnePlayerVariableBlur(maxRadius: profile.maxBlurRadius, solidFraction: max(0, profile.blurSolidEnd) / profile.blurClear)
+                .frame(height: profile.blurClear)
             // Full-page backdrop masked to the top band, so the wash matches the page gradient pixel for pixel.
             OnePlayerBackdrop()
                 .mask(alignment: .top) {
-                    LinearGradient(stops: Self.washStops(solid: solid), startPoint: .top, endPoint: .bottom)
+                    LinearGradient(stops: Self.washStops(profile, height: height), startPoint: .top, endPoint: .bottom)
                         .frame(height: height)
                 }
         }
@@ -74,11 +90,19 @@ struct OnePlayerTopHaze: View {
         .accessibilityHidden(true)
     }
 
-    private static func washStops(solid: CGFloat) -> [Gradient.Stop] {
-        var stops: [Gradient.Stop] = [.init(color: .black.opacity(0.55), location: 0), .init(color: .black.opacity(0.22), location: solid)]
+    private static func washStops(_ profile: OnePlayerHazeProfile, height: CGFloat) -> [Gradient.Stop] {
+        let solid = min(max(0, profile.blurSolidEnd), profile.washClear) / height
+        let clear = profile.washClear / height
+        var stops: [Gradient.Stop] = [.init(color: .black.opacity(profile.washTop), location: 0)]
+        // Ease from the top value to the solid-end value, then out to zero, so neither end shows a seam.
+        for step in 1...6 {
+            let t = CGFloat(step) / 6
+            let value = profile.washAtSolidEnd + (profile.washTop - profile.washAtSolidEnd) * Double(OnePlayerHazeMetrics.easeOut(t))
+            stops.append(.init(color: .black.opacity(value), location: solid * t))
+        }
         for step in 1...8 {
             let t = CGFloat(step) / 8
-            stops.append(.init(color: .black.opacity(0.22 * OnePlayerHazeMetrics.easeOut(t)), location: solid + (1 - solid) * t))
+            stops.append(.init(color: .black.opacity(profile.washAtSolidEnd * Double(OnePlayerHazeMetrics.easeOut(t))), location: solid + (clear - solid) * t))
         }
         return stops
     }
