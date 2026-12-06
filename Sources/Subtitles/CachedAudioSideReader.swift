@@ -469,7 +469,10 @@ final class CachedAudioSideReader {
                 bytes.clearTimeout()
                 if bytes.abandonReason != nil { break }
                 report.candidates += 1
-                guard let cluster = bytes.findCluster(atOrBefore: candidate) else { continue }
+                guard let cluster = bytes.findCluster(atOrBefore: candidate) else {
+                    if bytes.abandonReason == bytes.timeoutReason { report.uncachedAnchors += 1 }
+                    continue
+                }
                 let clusterSeconds = Double(cluster.timestamp) * timeBase - startOffsetSeconds
                 guard clusterSeconds <= seconds + 0.5, clusterSeconds > (report.clusterSeconds ?? -.infinity) else { continue }
                 chosen = cluster
@@ -496,7 +499,11 @@ final class CachedAudioSideReader {
             bytes.clearTimeout()
             bytes.maxWaitSeconds = fullWait
             if let reason = bytes.abandonReason { return .failed(reason, report) }
-            guard let chosen else { return .failed("no-cached-anchor-before-window", report) }
+            guard let chosen, let clusterSeconds = report.clusterSeconds else { return .failed("no-cached-anchor-before-window", report) }
+            // Decoding from there would read bytes MPV never fetched for this position: give up instead of waiting.
+            if seconds - clusterSeconds > Self.maximumLandingBacklogSeconds {
+                return .failed(report.uncachedAnchors > 0 ? "seek-landed-outside-cache" : "no-mpv-read-near-window", report)
+            }
             bytes.timeoutReason = "seek-landed-outside-cache"
             do {
                 let spliced = try SideDemuxer(bytes: bytes, splice: (headerEnd, chosen.offset))
@@ -627,6 +634,8 @@ struct SideReaderStartReport {
     var target: Double = 0
     var candidates = 0
     var walkedClusters = 0
+    /// MPV read these bytes, but they are no longer in the Session Cache.
+    var uncachedAnchors = 0
     var anchorByte: Int64?
     var clusterByte: Int64?
     var clusterSeconds: Double?
@@ -639,7 +648,7 @@ struct SideReaderStartReport {
     var summary: String {
         func seconds(_ value: Double?) -> String { value.map { String(format: "%.2f", $0) } ?? "nil" }
         func byte(_ value: Int64?) -> String { value.map(String.init) ?? "nil" }
-        return "method=\(method) target=\(String(format: "%.2f", target)) candidates=\(candidates) walkedClusters=\(walkedClusters) anchorByte=\(byte(anchorByte)) clusterByte=\(byte(clusterByte)) clusterT=\(seconds(clusterSeconds)) firstAudioPTS=\(seconds(firstAudioPTS)) firstAudioByte=\(byte(firstAudioByte)) indexEntries=\(indexEntries.map { String($0) } ?? "nil") seekErrorS=\(seconds(errorSeconds))"
+        return "method=\(method) target=\(String(format: "%.2f", target)) candidates=\(candidates) walkedClusters=\(walkedClusters) uncachedAnchors=\(uncachedAnchors) anchorByte=\(byte(anchorByte)) clusterByte=\(byte(clusterByte)) clusterT=\(seconds(clusterSeconds)) firstAudioPTS=\(seconds(firstAudioPTS)) firstAudioByte=\(byte(firstAudioByte)) indexEntries=\(indexEntries.map { String($0) } ?? "nil") seekErrorS=\(seconds(errorSeconds))"
     }
 }
 
