@@ -233,13 +233,13 @@ final class SessionStore: ObservableObject {
 
     func client(for stored: EmbySession) throws -> EmbyAPIClient {
         guard let token = KeychainStore.get(account: stored.tokenAccount) else { throw EmbyAPIError.missingSession }
-        return EmbyAPIClient(baseURL: stored.serverURL, accessToken: token, userId: stored.user.id, serverName: stored.serverName)
+        return EmbyAPIClient(baseURL: stored.serverURL, accessToken: token, userId: stored.user.id, serverName: stored.serverName, serverId: stored.serverId)
     }
 
     func clientForBestRoute(for stored: EmbySession) async throws -> EmbyAPIClient {
         guard let token = KeychainStore.get(account: stored.tokenAccount) else { throw EmbyAPIError.missingSession }
         let candidates = routes(for: stored)
-        guard candidates.count > 1 else { return EmbyAPIClient(baseURL: candidates.first ?? stored.serverURL, accessToken: token, userId: stored.user.id, serverName: stored.serverName) }
+        guard candidates.count > 1 else { return EmbyAPIClient(baseURL: candidates.first ?? stored.serverURL, accessToken: token, userId: stored.user.id, serverName: stored.serverName, serverId: stored.serverId) }
 
         let winner: URL? = await withTaskGroup(of: URL?.self) { group in
             for url in candidates {
@@ -263,7 +263,7 @@ final class SessionStore: ObservableObject {
         guard let winner else { throw SessionStoreError.noAvailableRoute }
         rememberRouteWinner(winner, for: stored)
         DiagnosticsLogger.shared.log("Session", "Route selected server=\(stored.serverName) route=\(SensitiveRedactor.redact(url: winner) ?? winner.absoluteString)")
-        return EmbyAPIClient(baseURL: winner, accessToken: token, userId: stored.user.id, serverName: stored.serverName)
+        return EmbyAPIClient(baseURL: winner, accessToken: token, userId: stored.user.id, serverName: stored.serverName, serverId: stored.serverId)
     }
 
     func remove(_ stored: EmbySession) async {
