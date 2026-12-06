@@ -146,14 +146,19 @@ final class PassiveCacheBytes {
         return nil
     }
 
-    /// The last valid Cluster that starts at or before `anchor`. MPV reads forward from where it starts, so the bytes
-    /// before one of its reads are cached, while the bytes after its newest read may not be yet.
+    /// The last valid Cluster that starts at or before `anchor`: MPV reads forward from where it starts, so the bytes
+    /// before one of its reads are usually cached, while the bytes after its newest read may not be yet. The first read
+    /// after an MPV seek has nothing cached before it; then the first Cluster after the anchor is used.
     func findCluster(atOrBefore anchor: Int64, limit: Int64 = 64 * 1_048_576) -> ClusterHead? {
         let chunk: Int64 = 1_048_576
         var windowEnd = min(contentLength, anchor + 4)
         while windowEnd > 3, anchor - windowEnd < limit {
             let windowStart = max(0, windowEnd - chunk)
-            guard let data = fetchExact(offset: windowStart, length: Int(windowEnd - windowStart)), data.count >= 4 else { return nil }
+            guard let data = fetchExact(offset: windowStart, length: Int(windowEnd - windowStart)), data.count >= 4 else {
+                guard abandonReason == timeoutReason else { return nil }
+                clearTimeout()
+                return findCluster(from: anchor, limit: limit)
+            }
             var matches: [Int] = []
             data.withUnsafeBytes { raw in
                 let bytes = raw.bindMemory(to: UInt8.self)

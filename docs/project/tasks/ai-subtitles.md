@@ -5,8 +5,8 @@
   - 片子只有外文文字字幕时，直接把它翻译成中文；
   - 字幕要领先播放进度准备好，看不出延迟；播 4K 时不能引起掉帧。
 - 分支 / PR：`feat/ai-subtitles`
-- Build / 版本：阶段 1 验证包 0.15.92 / Build384；第二包 0.15.93 / Build385；第三包 0.15.94 / Build386；第四包 0.15.95 / Build387
-- 证据等级：Build384–386 真机已测（见下）；Build387 代码已写
+- Build / 版本：阶段 1 验证包 0.15.92 / Build384；第二包 0.15.93 / Build385；第三包 0.15.94 / Build386；第四包 0.15.95 / Build387；第五包 0.15.96 / Build388
+- 证据等级：Build384–387 真机已测（见下）；Build388 CI 自测见下
 - 负责人 / 工具：同事的 Claude
 
 ## 用户已确定
@@ -68,6 +68,13 @@
 - **Build386 调整（用户已确认）**：停止条件改为 availableMB < 600，memory-warning 只记日志；窗口结束后（完成、跟不上、打开失败）挂起等下一次 seek 或换音轨再重开；读取器匀速领先：最多领先播放 60 秒，建立领先时最多 3 倍速，日志每 10 秒一行 `mem`（availableMB、footprint、读取器领先、累计读取 MB）。
 - **Build386 真机（15:07，续播起点约 884 s）**：pacing 生效，整场没有 memory-warning。缺陷：读取器没 seek 到窗口起点（seek=0 byte=32307624），一直等文件开头的未缓存数据，segments=0。原因（对照 FFmpeg 8.0 源码）：`av_seek_frame(-1)` 用 `av_find_default_stream_index`，它给未 discard 的流加 200 分，于是选中了音轨；MKV Cues 通常只索引视频，`matroska_read_seek` 失败后退回 generic seek，从第一个 Cluster 往后读。另外 modelCost=667 不可信，因为加载期间播放器自身也在涨内存。
 - **Build387 调整**：seek 显式用视频流（没有视频才用音轨）的容器索引，日志记 seekTarget、seekStream、indexEntries、seekStatus、landedByte，首段音频记时间和字节；seek 失败就结束窗口，不再从头等。模型改为开局 10 秒、播放稳定后再加载。5.1 等含中置声道的音轨下混为 FC 2/3 + FL/FR 各 1/6，环绕和 LFE 不计入，避免音乐压住对白。识别取的是解码后的原始音轨，与设备音量无关。
+- **Build387 真机**：落点错误。landedByte=1,300,871,163，而 MPV 在 1098 s 真实读的是 2,685,475,692；indexEntries=293 只覆盖约 9 分钟（Cues 不全）。另外 FFmpeg 的 MKV 按字节 seek 不重置解析状态，`matroska_resync` 会跳回旧位置，所以按字节 seek 本身也不可靠。
+- **Build388 调整（用户指定）**：
+  - 起点：`MPVUnifiedStreamBridge` 记录 MPV 真实读过的字节（`PlaybackReadTrace`：每次跳读的首个读、顺序读每 4 MB 一个，最多 512 个），旁路读取器从这些字节往回找 Cluster（1F43B675 + 合法 size + E7 时间戳），取时间不晚于目标的最新一个，再按 Cluster size 逐个前移到目标前最后一个 Cluster；把文件头 [0, 第一个 Cluster) 和该 Cluster 之后的字节拼成一个只顺序读的输入交给 FFmpeg，读到的第一个音频包 pts 做校验（早于目标 >30 s 或晚于目标 >2 s 就停止并记原因）。MKV 不再用 Cues；非 MKV 仍用容器索引。
+  - 快速失败：任何缓存等待超过 5 秒（`OnePlayer.AISubtitles.MaxCacheWaitSeconds` 可改）就结束本轮，原因写进 outcome（header-not-cached、seek-landed-outside-cache、no-mpv-read-near-window、cache-wait-timeout 等）。读取器不读过 MPV 最新顺序读的前沿，避免把“MPV 还没读到”误判成超时。
+  - 日志：seek 前 `seek begin`、seek 后 `seek end`（方法、候选数、Cluster 字节和时间、首个音频 pts / 字节、误差）；每轮一行 `PlaybackASR summary`（verdict=PASS/FAIL/INTERRUPTED、原因、segments、RTF、asrRTF、平均 / 最小领先、最低 availableMB、memoryWarnings、seek 误差）和一行 `texts`（前 10 句）。
+  - CI 自测：`ASR Self-Test` workflow（macOS runner），`say` + ffmpeg 合成 15 分钟 MKV（5.1 AC-3 对白在中置 + 响亮音乐，另一条立体声 AAC 不同对白，前 20 s 无对白，Cues 在尾部），在模拟器里用真实的 PlaybackASRProbe / 旁路读取器 / VAD / SenseVoice 跑 7 个场景；测试装置模拟 MPV 的读取和 Session Cache。workflow 进 main 之前，推送到 `feat/ai-subtitles` 时自动跑（合并时去掉 push 触发）。不通过不出包。
+- **发布前自检清单**：从 0 播（含无对白片头）= CI test1；续播 / 从中间开始 = CI test2 + test3（部分缓存）；拖动进度条 = CI test5（中途 seek 重开）+ 代码按播放跳变 >5 s 重开；切音轨 = CI test4；缓存被清掉 / 缓存缺口 = CI test6 / test7（限时放弃并给原因）；4K120 = CI 不覆盖，只靠 pacing + MPV 前沿限制和真机日志的 availableMB / MPVFrameHealth。
 - **暂不做，等 Build385 数据由用户决定**：收小 MPV demuxer-max-bytes / back-bytes（涉及 seek 契约）、increased-memory-limit 权限、内存警告后卸载模型稍后重载。备选（未提给用户）：ORT `session.disable_prepacking` 可能进一步降低 int8 权重的加载占用。
 - 阶段 1 入口：设置 → AI 字幕 → “播放时运行识别验证”，模型在同页手动下载（hf-mirror 优先，再 huggingface；VAD 走 GitHub Release），下载后校验大小和 SHA-256。日志类别 `PlaybackASR`，每句一行（原文、实时率、领先秒数、内存），每 30 秒和结束各一行汇总。
 
@@ -80,4 +87,4 @@
 - 用 Emby 接口提取内嵌字幕：STRM 片源会让 NAS 拉流。
 
 ## 下一步
-Build386 真机验证（开播后直接拖到对白段落，连续识别 3–5 分钟；普通 1080p / 4K 24 帧、英语或日语对白多的片为主，4K120 只做极端压测）：下载模型、打开验证开关、播 4K 片 5 分钟以上，导出播放日志看 `PlaybackASR` 汇总（RTF ≤ 0.3、memoryWarnings=0）、`MPVFrameHealth` 丢帧与关开关时对比、Transport 有无反复取消重连。不达标就停下来和用户讨论。显示方式（上面的 A / B）在阶段 2 开工时定。
+Build388 真机验收：从有对白的地方播 3–5 分钟，导出播放日志看 `PlaybackASR summary` 是否 PASS、`seek end` 误差、`texts` 是否对得上；同时看 `MPVFrameHealth` 和 Transport 有无反复取消重连。不达标就停下来和用户讨论。显示方式（上面的 A / B）在阶段 2 开工时定。

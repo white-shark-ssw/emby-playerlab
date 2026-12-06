@@ -231,7 +231,8 @@ final class RunCollector: @unchecked Sendable {
 }
 
 final class ASRSelfTests: XCTestCase {
-    static let speed = 2.0
+    /// Real time: the reader's lead and the behind-playback check are judged against the same clock as on device.
+    static let speed = 1.0
     static let similarityThreshold = 0.6
     static let landingToleranceSeconds = 5.0
 
@@ -244,6 +245,9 @@ final class ASRSelfTests: XCTestCase {
         configuration.catchUpSpeed = 30
         // The simulator reports no jetsam headroom (os_proc_available_memory = 0); memory limits are checked on device.
         configuration.lowMemoryThresholdMB = 0
+        // Device acceptance is RTF <= 0.3 (checked in the device log). The CI simulator VM is slower and its first
+        // inferences are cold, so CI only guards against a pipeline that cannot keep up at all.
+        configuration.maximumRTF = 0.5
         return configuration
     }
 
