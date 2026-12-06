@@ -132,12 +132,14 @@ struct V3HomeOwnedRefreshControl: UIViewRepresentable {
         private let indicator = UIActivityIndicatorView(style: .medium)
         private var contentOffsetObservation: NSKeyValueObservation?
         private var restingTopInset: CGFloat = 0
+        /// 转圈中心距顶部安全区的距离与颜色：轮播开启时在服务器按钮同一行（白色）；关闭轮播时该行盖着毛玻璃，转圈要放到毛玻璃下沿之下（跟随系统前景色）。
+        var indicatorTop: CGFloat = 18
+        var indicatorColor: UIColor = UIColor.white.withAlphaComponent(0.96)
 
         init(onRefresh: @escaping (@escaping () -> Void) -> Void) {
             self.onRefresh = onRefresh
             super.init()
             refreshControl.addTarget(self, action: #selector(refreshTriggered), for: .valueChanged)
-            indicator.color = UIColor.white.withAlphaComponent(0.96)
             indicator.hidesWhenStopped = false
             indicator.isUserInteractionEnabled = false
             indicator.alpha = 0
@@ -197,12 +199,13 @@ struct V3HomeOwnedRefreshControl: UIViewRepresentable {
             indicator.transform = CGAffineTransform(rotationAngle: max(0, pull) / 60 * .pi)
         }
 
-        /// 转圈放在滚动视图的父视图里（不随内容滚动），位置在顶部安全区下方，与服务器按钮同一行。
+        /// 转圈放在滚动视图的父视图里（不随内容滚动），位置在顶部安全区下方 `indicatorTop` 处。
         private func placeIndicator(over scrollView: UIScrollView) {
             guard let host = scrollView.superview else { return }
             if indicator.superview !== host { indicator.removeFromSuperview(); host.addSubview(indicator) }
             let safeTop = host.window?.safeAreaInsets.top ?? host.safeAreaInsets.top
-            indicator.center = CGPoint(x: scrollView.frame.midX, y: scrollView.frame.minY + safeTop + 18)
+            indicator.color = indicatorColor
+            indicator.center = CGPoint(x: scrollView.frame.midX, y: scrollView.frame.minY + safeTop + indicatorTop)
             indicator.layer.zPosition = 1001
             host.bringSubviewToFront(indicator)
         }

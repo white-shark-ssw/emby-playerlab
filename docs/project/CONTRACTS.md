@@ -95,7 +95,7 @@
 - 首页下拉刷新（Build325，用户真机通过）：`EmbyHomeScrollOffsetObserverV3` 始终按实际滚动位置计算位移（扣除刷新控件加的顶部留白），不在刷新期间钉住拉伸，这样大图和下方内容不会错位。首页自有的 `UIRefreshControl` 只负责触发刷新、始终不可见；转圈是一个固定在顶部安全区下方的 `UIActivityIndicatorView`，下拉时逐渐显现，刷新时旋转，结束后淡出。不要再尝试移动或改色系统转圈：沉浸式布局下它会被灵动岛挡住，也会被系统重新排版覆盖（Build319/321/323 已验证无效）。
 - Dock：统一的视口宿主负责安全区、键盘和内容避让；页面根视图只声明是否可见。（Build294）
 - Dock 外观（visual-polish，Build342 真机通过）：悬浮胶囊，左右留 16pt，底边距 `max(12, 安全区 - 12)`；内容避让一律走 `ServerDockMetrics.contentBottomPadding`；切换页签时高亮胶囊用弹簧动画从上一个页签滑过去（每页各自持有 Dock 实例，靠 `ServerDockHighlightMemory` 记住上一个页签）。
-- 首页关闭轮播（visual-polish，Build342 真机通过）：内容同样铺满到状态栏下，顶部是渐隐毛玻璃 + 悬浮的毛玻璃服务器按钮/关闭按钮。
+- 首页关闭轮播（visual-polish，Build342 真机通过）：内容同样铺满到状态栏下，顶部是渐隐毛玻璃 + 悬浮的毛玻璃服务器按钮/关闭按钮。关闭轮播时下拉刷新同样走首页自有的固定转圈（系统转圈会落在状态栏和毛玻璃下面看不见），位置在毛玻璃下沿之下（安全区下方 66pt），颜色跟随系统前景色。`UIScrollView.setTopContentInset` 在刷新中不改顶部留白：刷新时系统把自己的高度加进 `contentInset.top`、结束时再减掉，中途覆盖会让刷新后整页被顶上去。（Build382 真机通过）
 - 页面背景（visual-polish，Build342 真机通过）：轮播开启时所有页面沿用轮播当前已停稳页的底色（`OnePlayerBackdropTint`，只由轮播停稳时写入、轮播无条目时清空）；关闭轮播时用深/浅两套固定渐变 `OnePlayerBackdrop`。详情页、选集页保留按海报取色。
 - 搜索：首次加载 9 条 + 每次增量 6 条随机推荐（用 `ExcludeItemIds` 排除已有项）；搜索状态的生命周期跟随 Dock 页签。（Build256）
 - 搜索框 / 历史胶囊（search-glass-placeholder，Build360 真机通过）：与服务器页搜索框同一外观，`onePlayerCard(cornerRadius: 10)`、高 36；历史胶囊同 `cardFill` + `cardStroke`。Dock 同款 `.ultraThinMaterial` 毛玻璃在深色下发灰，已被否。

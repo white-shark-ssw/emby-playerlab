@@ -141,10 +141,10 @@ struct V3EmbyHomeView: View {
     private func homeScroll(width: CGFloat, viewportHeight: CGFloat, immersive: Bool, topInset: CGFloat = 0) -> some View {
         let heroTrackingLimit = AdaptiveHeroRevealMetrics.detailForegroundBaseHeight(width: width, viewportHeight: viewportHeight) + min(132, viewportHeight * 0.16) + 24
         let heroHeight = immersive ? AdaptiveHeroRevealMetrics.detailForegroundBaseHeight(width: width, viewportHeight: viewportHeight) + V3HomeCarouselNativeLayout.displayHeightAdjustment(displayRange: carouselDisplayRange, viewportHeight: viewportHeight) : topInset + V3ServerHeaderMetrics.controlHeight + V3ServerHeaderMetrics.bottomPadding
-        return EmbyPosterSections(sections: homePosterSections, queryIdentity: "home|\(session.serverId)|\(session.user.id)", topHeight: heroHeight, topPadding: immersive ? 2 : 18, sectionGap: 24, bottomPadding: ServerDockMetrics.contentBottomPadding(bottomInset: dockBottomInset), isLoading: model.isLoading && model.libraries.isEmpty, error: model.errorMessage, isActive: isHomeActive && posterDetailItem == nil && posterLibrary == nil && !isCarouselDetailPresented, scrollToTopToken: scrollToTopToken, onRefresh: immersive ? nil : { completion in Task { await refreshHome(); completion() } }, onHomeOffset: { value in
+        return EmbyPosterSections(sections: homePosterSections, queryIdentity: "home|\(session.serverId)|\(session.user.id)", topHeight: heroHeight, topPadding: immersive ? 2 : 18, sectionGap: 24, bottomPadding: ServerDockMetrics.contentBottomPadding(bottomInset: dockBottomInset), isLoading: model.isLoading && model.libraries.isEmpty, error: model.errorMessage, isActive: isHomeActive && posterDetailItem == nil && posterLibrary == nil && !isCarouselDetailPresented, scrollToTopToken: scrollToTopToken, onHomeOffset: { value in
             guard immersive, isHomeActive else { return }
             heroScrollState.update(max(-heroTrackingLimit, value))
-        }, onHomeRefresh: immersive ? { completion in Task { await refreshHome(); completion() } } : nil, top: Group {
+        }, onHomeRefresh: { completion in Task { await refreshHome(); completion() } }, homeRefreshIndicatorTop: immersive ? 18 : V3ServerHeaderMetrics.controlHeight + V3ServerHeaderMetrics.bottomPadding + 22, homeRefreshIndicatorColor: immersive ? UIColor.white.withAlphaComponent(0.96) : .label, top: Group {
             if immersive { immersiveCarouselHero(width: width, viewportHeight: viewportHeight) }
             else { Color.clear.frame(height: 1) }
         })
