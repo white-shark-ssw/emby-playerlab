@@ -16,6 +16,10 @@ struct PlayerSettingsView: View {
     @AppStorage(PlayerPreferenceKeys.defaultScaleMode) private var defaultScaleMode = PlayerVideoScaleMode.fit.rawValue
     @AppStorage(PlayerPreferenceKeys.controlsAutoHideSeconds) private var controlsAutoHideSeconds = 3.0
     @AppStorage(PlayerPreferenceKeys.autoLoadNextEpisode) private var autoLoadNextEpisode = true
+    @AppStorage(PlayerPreferenceKeys.pinchZoomEnabled) private var pinchZoomEnabled = true
+    @AppStorage(PlayerPreferenceKeys.zoomPanEnabled) private var zoomPanEnabled = true
+    @AppStorage(PlayerPreferenceKeys.rememberZoomScale) private var rememberZoomScale = false
+    @AppStorage(PlayerPreferenceKeys.tapBadgeToResetZoom) private var tapBadgeToResetZoom = true
 
     private let seekIntervals = [5, 10, 15, 20, 30, 60]
     private let temporaryRates = [1.5, 1.75, 2.0, 2.5, 3.0]
@@ -56,6 +60,14 @@ struct PlayerSettingsView: View {
                 }
                 Toggle("音量刻度震动", isOn: $volumeHapticsEnabled)
                 Toggle("播放器独立亮度", isOn: $independentBrightnessEnabled)
+            }
+            .onePlayerRowBackground()
+
+            Section(header: Text("双指")) {
+                Toggle("缩放画面", isOn: $pinchZoomEnabled)
+                Toggle("缩放后拖动", isOn: $zoomPanEnabled)
+                Toggle("记住缩放大小", isOn: $rememberZoomScale)
+                Toggle("单击重置画面", isOn: $tapBadgeToResetZoom)
             }
             .onePlayerRowBackground()
 

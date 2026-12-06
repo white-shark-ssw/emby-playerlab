@@ -242,6 +242,8 @@ struct EmbyPosterWall: UIViewControllerRepresentable {
     var allowsRefresh: Bool = true
     var horizontalPadding: CGFloat = EmbyPosterGridMetrics.horizontalPadding
     var topPadding: CGFloat = 8
+    /// Content inset under a floating header (`OnePlayerHazedPage`); the refresh control sits below it.
+    var topContentInset: CGFloat = 0
     var imagePixelWidth: Int? = nil
     var loadAheadItemCount: Int = EmbyPosterGridMetrics.loadAheadItemCount
     var landingHeader: EmbyPosterLandingHeaderInput? = nil
@@ -360,6 +362,7 @@ final class EmbyPosterWallController: UIViewController, UICollectionViewDataSour
             flow.itemSize.height = itemHeight
         }
         collection.contentInset.bottom = value.bottomPadding
+        collection.setTopContentInset(value.topContentInset)
         if width > 0 { applyItems(value) }
         if footerChanged { flow.invalidateLayout(); updateFooter() }
         // UIKit ends deceleration even when endRefreshing is called on an inactive control.

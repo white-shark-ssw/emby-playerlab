@@ -12,6 +12,7 @@
 - MPV 是默认引擎；MDK、Aether 只能手动选择，不做自动回退。（D005）
 - UIKit 可以管宿主视图几何，但不接管 MoltenVK/MPV 的 `CAMetalLayer` delegate、drawable 或 swapchain。（D006）
 - 必须保持：Emby 进度 / Resume 同步，异常短片和提前 EOF 的容错，播放诊断日志。
+- 起播（Build374–377）：302 解析用 `URLSession.shared`，与 Emby API 共用连接；只在点击播放后解析，不在详情页提前请求 115 直链（用户否决，浪费请求）。首个 slot 启动时空闲 lane 发 1 字节请求预建 CDN 连接；紧急对冲前若目标段已在缓存则不对冲。剩余起播耗时主要是服务器出链（0.03–0.8 s 波动）和 CDN 带宽。
 - 高负载渲染（Build356）：渲染量（MPV 实测宽 × 高 × min(container-fps × 倍速, 屏幕刷新率)）超过 4K60 时，scale/dscale/cscale 改 bilinear 并关 correct/linear-downscaling、sigmoid-upscaling，且优先于画质增强；在 file-loaded 和每次换倍速时判断，不依赖 Emby 帧率。iPhone 15 Pro Max 上 VideoToolbox 解 4K HEVC 10bit 约 126 帧/秒封顶，4K120 的 2x 跟不上：长按松手时画面落后声音 > 0.5 秒就按关键帧路径跳到 `audio-pts`。不要在运行时改 `vd-lavc-framedrop`（会重启解码器，切换瞬间出现大量 HEVC 缺参考帧错误）。
 
 ## 双击 Seek 与音量手势（Build307–314，用户确认后合并）
@@ -25,6 +26,11 @@
 - 拖动进度条松手的 seek、以及 PiP 中的 seek，仍走原有的关键帧路径。
 - 已知限制：在关键帧间隔长的片源上（例如 4K HEVC，间隔可达约 9 秒），智能模式停手后会有 1–3 秒的可见回跳。这是“立即出画面 + 落点准确”的固有代价，换播放引擎也无法消除。`vd-lavc-framedrop=nonref` 在 VideoToolbox 硬解下对校准提速无可见效果，已撤回，不要重试。
 - 音量手势松手时上报最后写入的目标值，不读取尚未生效的 `outputVolume`。（Build307 真机通过）
+
+## 双指缩放画面（Build370 真机通过，PR #317 合并版 Build376）
+
+- 缩放 / 拖动只是 SwiftUI `scaleEffect + offset` 显示变换（`PlayerVideoZoomEffect` ViewModifier），不改 surface bounds、不触发 MPV 重新布局、不碰 CAMetalLayer；捏合与双指拖动在 `PlaybackGestureOverlay` 里同时识别，共用 `GestureOwner.zoom`，与单指手势互斥。范围 50%–500%，松手离 100% 不到 4% 吸回。
+- 设置“双指”：缩放画面 / 缩放后拖动 / 记住缩放大小（只记倍数，默认关）/ 单击重置画面。顶部“⤡ 百分比”标识只在调整过后出现，随控制层自动隐藏时间消失，点击一键重置。（Build370 真机通过）
 
 ## 音轨 / 字幕 🔒（Build344）
 
@@ -63,6 +69,8 @@
 - 库内容排序使用复合键防分页重复/漏项：所有库（含混合库）的“加入日期”走 `DateCreated,SortName`，发行日期走 `ProductionYear,PremiereDate,SortName`，其余可并列键追加 `,SortName`；Emby 混合库中 `Movie`/`Video` 的 `DateLastContentAdded` 为空，不得隐式替换 `DateCreated`，仅纯剧集库（`tvshows`）额外提供“剧集更新日期”（`DateLastContentAdded,DateCreated,SortName`）。（Build313 真机通过）
 - 首页媒体管理页在用户未手动拖动排过序时完全跟随 Emby `/Views` 顺序（仅切开关不触发自定义排序，拖回与 Emby 一致时自动恢复跟随）；已手动排序时新增库按其在 Emby 中的相对位置插入；列表底部通过 `safeAreaInset` 按 `ServerDockMetrics.contentBottomPadding` 避让 Dock 与 Home 指示条，不动态翻转 `serverDockPage(isVisible:)`；媒体管理打开时用 `serverDockPage(isDockHidden:)` 以透明度隐藏 Dock，宿主保留。（Build322 真机通过；隐藏 Dock 为 visual-polish 用户要求）
 
+- 库页 / 结果页顶部朦胧（library-top-haze，Build372 真机通过）：`OnePlayerHazedPage` 让 UIKit 列表铺满全屏、用 `contentInset.top` 让出顶部，顶部叠私有 `variableBlur` 渐进模糊 + 同页背景色洗色（无页签时按 Rex 实测：内容起点在导航栏底上方 21pt，洗色只盖状态栏，模糊从状态栏下沿渐变到标题下方）。设置 › 通用「库页完全沉浸」默认开 = 隐藏库页分类页签；关闭时页签用 Dock 同款滑动胶囊，必须放在独立 UIKit 层（`OnePlayerTopmostTouchLayer`），否则点击会被下面的海报墙抢走。适用库页、类别/文件夹子页、演员、标签/类型筛选、搜索结果、收藏分类。
+- 库页及其类别/文件夹子页不显示 Dock（`serverDockPage(isVisible: false)`，底部留白 = 安全区 + 20），首页 push 进库页时不再两侧各一个 Dock。（library-top-haze，Build372 真机通过）
 - 海报外观（visual-polish，Build342 真机通过）：圆角 12、0.75pt 动态 hairline、标题年份居中；库页三列两侧留白 20（≈122pt），首页横排卡宽 110；设置页统一用 `OnePlayerSettingsRow`（单色线性图标、56pt 行高、20pt 圆角半透明卡片），不放说明文字。
 - App 图标（app-icons，Build365 真机通过）：外观设置提供 默认 / 光晕 / 织线 三款，源图在 `scripts/assets/app-icons/`（SVG 与绘制脚本在 `src/`），CI 由 `generate_oneplayer_icons.py` 出各尺寸；光晕的资源名沿用 `OnePlayerAltIcon`（Build IPA 校验依赖它）。切换走私有 `_setAlternateIconName:completionHandler:` 不弹系统提示，缺失时退回公开 API。不支持用户上传图片（iOS 只认编进包里的图标）。
 - TrollStore 换图标需要具体的 `application-identifier`：构建后用 `Config/OnePlayer.entitlements` 重签主程序（`TROLLTROLL.com.embyplayerlab.app`），否则 TrollStore 补的是通配 `TROLLTROLL.*`，换图标报 OSStatus -54。keychain 分组保持 `TROLLTROLL.*` 不变，改了会读不到已存的服务器凭据。
@@ -76,6 +84,7 @@
 ## 服务器与登录 🔒
 
 - `SessionStore` 持有服务器配置；同一服务器的多条线路必须解析到同一个 Server ID。（D014）
+- 图片磁盘缓存与视频持久缓存按 Server ID 区分，不按线路地址：同一服务器的多条线路共用一份。图片 URL 用不会发出的 fragment 携带 Server ID，键只取 `Items/...` 之后的路径和去掉 token 的 query；视频键为 `server:<id>|itemId|mediaSourceId|size|container`，内容是否一致仍由长度/ETag/Last-Modified 校验。（multi-route-cache）
 - AccessToken 和密码分开存在 Keychain；密码不进 UserDefaults、明文配置或日志。开启 iCloud 同步时，密码另存一个可同步的 Keychain 项。（D014）
 - 自动启动先用缓存的首页内容渲染，线路选择和在线刷新随后进行。（D014A）
 - 没有“服务器列表”一级界面：启动直接进入上次使用的服务器（`SessionStore.session`，按设备记在 UserDefaults）；首页左上角菜单可直接切换，Dock 第 3 个页签“服务器”负责增删改与切换（Dock 顺序：首页、收藏、服务器、搜索、设置），切换时整个服务器根视图按 Server ID 重建。不再有“自动启动”开关。服务器卡片显示电影/剧集数（`Items/Counts`，兼作连通检查，绿/红点）；添加/编辑服务器 sheet 用自绘标题栏 + iOS 16 `.fraction(0.92)` 高度（不用系统 .large，避免背后页面逐帧缩放掉帧）。（single-server-launch，Build353 真机通过）

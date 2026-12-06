@@ -50,6 +50,9 @@ private struct PlayerSessionScreen: View {
     @AppStorage(PlayerPreferenceKeys.autoPictureInPicture) private var autoPictureInPicture = false
     @AppStorage(PlayerPreferenceKeys.controlsAutoHideSeconds) private var controlsAutoHideSeconds = 3.0
     @AppStorage(PlayerPreferenceKeys.autoLoadNextEpisode) private var autoLoadNextEpisode = true
+    @AppStorage(PlayerPreferenceKeys.pinchZoomEnabled) private var pinchZoomEnabled = true
+    @AppStorage(PlayerPreferenceKeys.zoomPanEnabled) private var zoomPanEnabled = true
+    @AppStorage(PlayerPreferenceKeys.tapBadgeToResetZoom) private var tapBadgeToResetZoom = true
     @AppStorage(PlayerPresentationPreferenceKeys.motionSmoothingMode) private var motionSmoothingRaw = MotionSmoothingMode.off.rawValue
     @AppStorage(PlayerPresentationPreferenceKeys.videoEnhancementEnabled) private var videoEnhancementEnabled = false
 
@@ -78,6 +81,8 @@ private struct PlayerSessionScreen: View {
     @State private var gestureResetGeneration = 0
     @State private var bufferingDownloadSpeed: Double = 0
     @State private var episodeSwitchTask: Task<Void, Never>?
+    /// 用 @State 持有而不观察：缩放每帧变化只刷新 PlayerVideoZoomEffect / PlayerVideoZoomBadge，不重算整个播放页。
+    @State private var videoZoom = PlayerVideoZoomModel()
 
     init(source: ResolvedPlaybackSource, client: EmbyAPIClient, preference: PlayerEnginePreference, episodeCoordinator: PlayerEpisodeCoordinator, onSwitchSource: @escaping (ResolvedPlaybackSource) -> Void) {
         let storedEngineRaw = UserDefaults.standard.string(forKey: PlayerPreferenceKeys.enginePreference)
@@ -96,13 +101,17 @@ private struct PlayerSessionScreen: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            playerSurface.ignoresSafeArea()
+            playerSurface.modifier(PlayerVideoZoomEffect(zoom: videoZoom)).ignoresSafeArea()
 
             if isClosing { Color.black.ignoresSafeArea().allowsHitTesting(false) }
 
             if !isClosing {
                 PlaybackGestureOverlay(
                     volumeHapticsEnabled: volumeHapticsEnabled,
+                    zoom: videoZoom,
+                    pinchZoomEnabled: pinchZoomEnabled,
+                    zoomPanEnabled: zoomPanEnabled,
+                    zoomBadgeHideSeconds: controlsAutoHideSeconds,
                     resetGeneration: gestureResetGeneration,
                     onSingleTap: toggleControls,
                     onLeftDoubleTap: { controller.seek(by: -Double(backwardSeconds)) },
@@ -134,6 +143,9 @@ private struct PlayerSessionScreen: View {
 
                 controls
                 centerPlaybackControls
+                PlayerVideoZoomBadge(zoom: videoZoom, controlsVisible: controlsVisible, tapToReset: tapBadgeToResetZoom)
+                    .allowsHitTesting(!playbackSettingsPresented && !episodePanelPresented)
+                    .zIndex(14)
 
                 if let feedback = controller.seekFeedback {
                     VStack {

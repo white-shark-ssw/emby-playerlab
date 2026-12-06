@@ -5,12 +5,15 @@ final class EmbyAPIClient {
     let accessToken: String?
     let userId: String?
     let serverName: String?
+    /// Emby Server ID：同一服务器的多条线路共用，图片/视频缓存按它而不是线路地址区分。
+    let serverId: String?
 
-    init(baseURL: URL, accessToken: String? = nil, userId: String? = nil, serverName: String? = nil) {
+    init(baseURL: URL, accessToken: String? = nil, userId: String? = nil, serverName: String? = nil, serverId: String? = nil) {
         self.baseURL = baseURL
         self.accessToken = accessToken
         self.userId = userId
         self.serverName = serverName
+        self.serverId = serverId
     }
 
     func publicInfo() async throws -> PublicSystemInfo {
@@ -194,6 +197,8 @@ final class EmbyAPIClient {
         if let tag, !tag.isEmpty { query.append(URLQueryItem(name: "Tag", value: tag)) }
         if let accessToken, !accessToken.isEmpty { query.append(URLQueryItem(name: "api_key", value: accessToken)) }
         components?.queryItems = query
+        // fragment 不会随 HTTP 请求发出，只供图片磁盘缓存识别服务器，让多条线路命中同一份缓存。
+        if let serverId, !serverId.isEmpty { components?.fragment = EmbyImageDiskCache.serverFragment(serverId) }
         return components?.url
     }
 
@@ -240,7 +245,7 @@ final class EmbyAPIClient {
         }
         components.queryItems = items
         guard let finalURL = components.url else { throw EmbyAPIError.invalidPlaybackURL }
-        return ResolvedPlaybackSource(itemId: itemId, itemName: itemName, mediaSource: mediaSource, playSessionId: playSessionId, initialPlaybackPositionTicks: initialPlaybackPositionTicks, url: finalURL, headers: safeMediaHeaders(mediaSource.requiredHTTPHeaders ?? [:]), externalSubtitles: externalSubtitles(itemId: itemId, mediaSource: mediaSource))
+        return ResolvedPlaybackSource(itemId: itemId, itemName: itemName, mediaSource: mediaSource, playSessionId: playSessionId, initialPlaybackPositionTicks: initialPlaybackPositionTicks, url: finalURL, serverId: serverId, headers: safeMediaHeaders(mediaSource.requiredHTTPHeaders ?? [:]), externalSubtitles: externalSubtitles(itemId: itemId, mediaSource: mediaSource))
     }
 
     func reportStart(source: ResolvedPlaybackSource, position: Double, paused: Bool) async { _ = await report(path: "Sessions/Playing", eventName: nil, source: source, position: position, paused: paused) }

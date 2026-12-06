@@ -10,6 +10,10 @@ enum PlaybackVerticalAdjustment {
 
 struct PlaybackGestureOverlay: UIViewRepresentable {
     let volumeHapticsEnabled: Bool
+    let zoom: PlayerVideoZoomModel
+    let pinchZoomEnabled: Bool
+    let zoomPanEnabled: Bool
+    let zoomBadgeHideSeconds: Double
     let resetGeneration: Int
     let onSingleTap: () -> Void
     let onLeftDoubleTap: () -> Void
@@ -28,6 +32,7 @@ struct PlaybackGestureOverlay: UIViewRepresentable {
     func makeCoordinator() -> Coordinator {
         Coordinator(
             volumeHapticsEnabled: volumeHapticsEnabled,
+            zoom: zoom,
             resetGeneration: resetGeneration,
             onSingleTap: onSingleTap,
             onLeftDoubleTap: onLeftDoubleTap,
@@ -85,6 +90,21 @@ struct PlaybackGestureOverlay: UIViewRepresentable {
         longPress.delegate = context.coordinator
         view.addGestureRecognizer(longPress)
 
+        let pinch = UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePinch(_:)))
+        pinch.cancelsTouchesInView = false
+        pinch.delegate = context.coordinator
+        view.addGestureRecognizer(pinch)
+        context.coordinator.pinchRecognizer = pinch
+
+        let zoomPan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleZoomPan(_:)))
+        zoomPan.minimumNumberOfTouches = 2
+        zoomPan.maximumNumberOfTouches = 2
+        zoomPan.cancelsTouchesInView = false
+        zoomPan.delegate = context.coordinator
+        view.addGestureRecognizer(zoomPan)
+        context.coordinator.zoomPanRecognizer = zoomPan
+
+        context.coordinator.applyZoomSettings(pinchEnabled: pinchZoomEnabled, panEnabled: zoomPanEnabled, badgeHideSeconds: zoomBadgeHideSeconds)
         return view
     }
 
@@ -103,6 +123,7 @@ struct PlaybackGestureOverlay: UIViewRepresentable {
         context.coordinator.onAdjustmentBegan = onAdjustmentBegan
         context.coordinator.onAdjustmentChanged = onAdjustmentChanged
         context.coordinator.onAdjustmentEnded = onAdjustmentEnded
+        context.coordinator.applyZoomSettings(pinchEnabled: pinchZoomEnabled, panEnabled: zoomPanEnabled, badgeHideSeconds: zoomBadgeHideSeconds)
         context.coordinator.applyResetGeneration(resetGeneration)
     }
 
@@ -111,6 +132,8 @@ struct PlaybackGestureOverlay: UIViewRepresentable {
             case verticalAdjustment
             case screenScrub
             case temporaryRate
+            /// 双指缩放与双指拖动共用：两个识别器同时进行，最后一个结束时释放。
+            case zoom
         }
 
         var volumeHapticsEnabled: Bool
@@ -128,6 +151,13 @@ struct PlaybackGestureOverlay: UIViewRepresentable {
         var onAdjustmentChanged: (_ adjustment: PlaybackVerticalAdjustment, _ value: Double) -> Void
         var onAdjustmentEnded: (_ adjustment: PlaybackVerticalAdjustment, _ value: Double) -> Void
         weak var volumeSlider: UISlider?
+        weak var pinchRecognizer: UIPinchGestureRecognizer?
+        weak var zoomPanRecognizer: UIPanGestureRecognizer?
+        let zoom: PlayerVideoZoomModel
+        private var pinchZoomEnabled = true
+        private var zoomPanEnabled = true
+        private var zoomBadgeHideSeconds = 3.0
+        private var activeZoomRecognizers = 0
 
         private var resetGeneration: Int
         private var gestureOwner: GestureOwner?
@@ -142,6 +172,7 @@ struct PlaybackGestureOverlay: UIViewRepresentable {
 
         init(
             volumeHapticsEnabled: Bool,
+            zoom: PlayerVideoZoomModel,
             resetGeneration: Int,
             onSingleTap: @escaping () -> Void,
             onLeftDoubleTap: @escaping () -> Void,
@@ -158,6 +189,7 @@ struct PlaybackGestureOverlay: UIViewRepresentable {
             onAdjustmentEnded: @escaping (_ adjustment: PlaybackVerticalAdjustment, _ value: Double) -> Void
         ) {
             self.volumeHapticsEnabled = volumeHapticsEnabled
+            self.zoom = zoom
             self.resetGeneration = resetGeneration
             self.onSingleTap = onSingleTap
             self.onLeftDoubleTap = onLeftDoubleTap
@@ -178,6 +210,64 @@ struct PlaybackGestureOverlay: UIViewRepresentable {
             guard generation != resetGeneration else { return }
             resetGeneration = generation
             resetActiveInteraction()
+        }
+
+        func applyZoomSettings(pinchEnabled: Bool, panEnabled: Bool, badgeHideSeconds: Double) {
+            pinchZoomEnabled = pinchEnabled
+            zoomPanEnabled = panEnabled
+            zoomBadgeHideSeconds = badgeHideSeconds
+        }
+
+        @objc func handlePinch(_ recognizer: UIPinchGestureRecognizer) {
+            guard let view = recognizer.view else { return }
+            switch recognizer.state {
+            case .began:
+                beginZoomInteraction()
+                recognizer.scale = 1
+            case .changed:
+                guard gestureOwner == .zoom else { return }
+                let location = recognizer.location(in: view)
+                let focal = CGPoint(x: location.x - view.bounds.midX, y: location.y - view.bounds.midY)
+                zoom.pinch(by: recognizer.scale, focal: focal, viewport: view.bounds.size)
+                recognizer.scale = 1
+            case .ended, .cancelled, .failed:
+                endZoomInteraction()
+            default:
+                break
+            }
+        }
+
+        @objc func handleZoomPan(_ recognizer: UIPanGestureRecognizer) {
+            guard let view = recognizer.view else { return }
+            switch recognizer.state {
+            case .began:
+                beginZoomInteraction()
+                recognizer.setTranslation(.zero, in: view)
+            case .changed:
+                guard gestureOwner == .zoom else { return }
+                zoom.pan(by: recognizer.translation(in: view), viewport: view.bounds.size)
+                recognizer.setTranslation(.zero, in: view)
+            case .ended, .cancelled, .failed:
+                endZoomInteraction()
+            default:
+                break
+            }
+        }
+
+        private func beginZoomInteraction() {
+            guard gestureOwner == nil || gestureOwner == .zoom else { return }
+            if gestureOwner == nil { zoom.interactionBegan() }
+            gestureOwner = .zoom
+            activeZoomRecognizers += 1
+        }
+
+        private func endZoomInteraction() {
+            guard gestureOwner == .zoom, activeZoomRecognizers > 0 else { return }
+            activeZoomRecognizers -= 1
+            guard activeZoomRecognizers == 0 else { return }
+            gestureOwner = nil
+            zoom.interactionEnded(badgeHideAfter: zoomBadgeHideSeconds)
+            DiagnosticsLogger.shared.playback("PlayerZoom", "end scale=\(String(format: "%.2f", zoom.scale)) offset=\(Int(zoom.offset.width)),\(Int(zoom.offset.height))")
         }
 
         @objc func handleSingleTap(_ recognizer: UITapGestureRecognizer) {
@@ -283,9 +373,11 @@ struct PlaybackGestureOverlay: UIViewRepresentable {
             case .temporaryRate: onTemporaryRateEnded()
             case .screenScrub: onScreenScrubCancelled()
             case .verticalAdjustment: finishAdjustment()
+            case .zoom: zoom.interactionEnded(badgeHideAfter: zoomBadgeHideSeconds)
             case .none: break
             }
             gestureOwner = nil
+            activeZoomRecognizers = 0
             activeAdjustment = nil
             lastAppliedAdjustmentTick = -1
         }
@@ -335,6 +427,13 @@ struct PlaybackGestureOverlay: UIViewRepresentable {
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            if gestureRecognizer === pinchRecognizer {
+                return pinchZoomEnabled && (gestureOwner == nil || gestureOwner == .zoom)
+            }
+            if gestureRecognizer === zoomPanRecognizer {
+                // 拖动本身只在画面已缩放后生效（见 PlayerVideoZoomModel.pan）；允许和缩放同时开始，捏合途中也能挪动。
+                return zoomPanEnabled && (zoom.isAdjusted || pinchZoomEnabled) && (gestureOwner == nil || gestureOwner == .zoom)
+            }
             guard gestureOwner == nil else { return false }
             if let pan = gestureRecognizer as? UIPanGestureRecognizer, let view = pan.view {
                 let velocity = pan.velocity(in: view)
@@ -346,6 +445,9 @@ struct PlaybackGestureOverlay: UIViewRepresentable {
             return true
         }
 
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            let zoomRecognizers: [UIGestureRecognizer?] = [pinchRecognizer, zoomPanRecognizer]
+            return zoomRecognizers.contains { $0 === gestureRecognizer } && zoomRecognizers.contains { $0 === otherGestureRecognizer }
+        }
     }
 }

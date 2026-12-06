@@ -438,10 +438,12 @@ private struct V3GlobalSearchServerGridView: View {
     }
 
     var body: some View {
-        EmbyPosterResultsPage(items: model.items, revision: model.posterRevision, replacement: 0, client: client, queryIdentity: "search|\(term)", isLoading: model.isInitialLoading, hasLoaded: model.hasLoaded, error: model.errorMessage, emptyText: "未找到相关内容", bottomPadding: ServerDockMetrics.contentBottomPadding(bottomInset: dockBottomInset), onApproachingEnd: {
-            guard model.hasMore else { return }
-            Task { await model.loadNextPage() }
-        })
+        OnePlayerHazedPage { insets in
+            EmbyPosterResultsPage(items: model.items, revision: model.posterRevision, replacement: 0, client: client, queryIdentity: "search|\(term)", isLoading: model.isInitialLoading, hasLoaded: model.hasLoaded, error: model.errorMessage, emptyText: "未找到相关内容", bottomPadding: ServerDockMetrics.contentBottomPadding(bottomInset: dockBottomInset), onApproachingEnd: {
+                guard model.hasMore else { return }
+                Task { await model.loadNextPage() }
+            }, topContentInset: insets.top)
+        }
         .navigationTitle(serverName)
         .navigationBarTitleDisplayMode(.inline)
         .systemNavigationBarVisible(true)
