@@ -67,7 +67,7 @@ struct V3LibraryBrowserView: View {
     }
 
     var body: some View {
-        OnePlayerHazedPage(headerHeight: OnePlayerHazeMetrics.libraryTabStripHeight) { tabStrip } content: { insets in tabContent(insets) }
+        OnePlayerHazedPage(headerHeight: OnePlayerHazeMetrics.libraryTabStripHeight, headerLift: OnePlayerHazeMetrics.libraryTabStripLift) { tabStrip } content: { insets in tabContent(insets) }
         .navigationTitle(library.name)
         .navigationBarTitleDisplayMode(.inline)
         .systemNavigationBarVisible(true)

@@ -3,11 +3,14 @@ import UIKit
 
 enum OnePlayerHazeMetrics {
     /// Full haze behind the bar and header; it starts easing out `fadeAbove` over the content top and is clear `fadeBelow` under it.
-    static let fadeAbove: CGFloat = 2
-    static let fadeBelow: CGFloat = 24
+    static let fadeAbove: CGFloat = 0
+    static let fadeBelow: CGFloat = 14
     /// Kept low: larger radii visibly smear artwork edges instead of reading as frosted glass.
     static let maxBlurRadius: CGFloat = 8
-    static let libraryTabStripHeight: CGFloat = 38
+    /// 30pt pill with ~2.5pt above and below, so the haze starts clearing just under the pill.
+    static let libraryTabStripHeight: CGFloat = 35
+    /// Tucks the strip up into the empty bottom of the navigation bar; kept small because the bar takes touches in its bounds.
+    static let libraryTabStripLift: CGFloat = 4
     /// Eased 1 → 0 ramp; a linear ramp leaves a visible seam where the haze meets clear content.
     static func easeOut(_ t: CGFloat) -> CGFloat { let x = min(1, max(0, t)); return 1 - x * x * (3 - 2 * x) }
 }
@@ -16,26 +19,28 @@ enum OnePlayerHazeMetrics {
 /// (variable blur + backdrop wash) softens whatever scrolls beneath them. `content` receives the insets it must keep clear.
 struct OnePlayerHazedPage<Header: View, Content: View>: View {
     let headerHeight: CGFloat
+    let headerLift: CGFloat
     let header: Header
     let content: (EdgeInsets) -> Content
     @Environment(\.serverDockBottomInset) private var deviceBottomInset
 
-    init(headerHeight: CGFloat = 0, @ViewBuilder header: () -> Header, @ViewBuilder content: @escaping (EdgeInsets) -> Content) {
+    init(headerHeight: CGFloat = 0, headerLift: CGFloat = 0, @ViewBuilder header: () -> Header, @ViewBuilder content: @escaping (EdgeInsets) -> Content) {
         self.headerHeight = headerHeight
+        self.headerLift = headerLift
         self.header = header()
         self.content = content
     }
 
     var body: some View {
         GeometryReader { proxy in
-            let top = proxy.safeAreaInsets.top + headerHeight
+            let top = proxy.safeAreaInsets.top + headerHeight - headerLift
             // The server root lays pages out past the bottom safe area, so a page can report 0 here; the root passes the real inset.
             let bottom = max(proxy.safeAreaInsets.bottom, deviceBottomInset)
             ZStack(alignment: .top) {
                 content(EdgeInsets(top: top, leading: 0, bottom: bottom, trailing: 0))
                     .ignoresSafeArea(.container, edges: [.top, .bottom])
                 OnePlayerTopHaze(contentTop: top)
-                header.frame(height: headerHeight)
+                header.frame(height: headerHeight).offset(y: -headerLift)
             }
         }
         // Each destination owns a transparent bar, so the haze (not the system bar material) is what content scrolls under.
@@ -45,7 +50,7 @@ struct OnePlayerHazedPage<Header: View, Content: View>: View {
 
 extension OnePlayerHazedPage where Header == EmptyView {
     init(@ViewBuilder content: @escaping (EdgeInsets) -> Content) {
-        self.init(headerHeight: 0, header: { EmptyView() }, content: content)
+        self.init(headerHeight: 0, headerLift: 0, header: { EmptyView() }, content: content)
     }
 }
 
