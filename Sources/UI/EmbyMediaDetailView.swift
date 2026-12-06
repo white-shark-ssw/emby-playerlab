@@ -1127,10 +1127,12 @@ private struct EmbyDetailFilterResultsView: View {
     }
 
     var body: some View {
-        EmbyPosterResultsPage(items: model.items, revision: model.posterRevision, replacement: model.posterReplacement, client: client, content: .plainMedia, queryIdentity: "detail-filter|\(filter.id)", isLoading: model.isInitialLoading, hasLoaded: model.hasLoaded, error: model.errorMessage, emptyText: "暂无相关内容", bottomPadding: 86, onApproachingEnd: {
-            guard model.hasMore else { return }
-            Task { await model.loadNextPage() }
-        })
+        OnePlayerHazedPage { insets in
+            EmbyPosterResultsPage(items: model.items, revision: model.posterRevision, replacement: model.posterReplacement, client: client, content: .plainMedia, queryIdentity: "detail-filter|\(filter.id)", isLoading: model.isInitialLoading, hasLoaded: model.hasLoaded, error: model.errorMessage, emptyText: "暂无相关内容", bottomPadding: insets.bottom + 20, onApproachingEnd: {
+                guard model.hasMore else { return }
+                Task { await model.loadNextPage() }
+            }, topContentInset: insets.top)
+        }
         .systemNavigationBarVisible(true)
         .navigationTitle(filter.name)
         .navigationBarTitleDisplayMode(.inline)

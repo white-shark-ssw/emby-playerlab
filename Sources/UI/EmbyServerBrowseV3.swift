@@ -56,9 +56,10 @@ struct V3LibraryBrowserView: View {
     let client: EmbyAPIClient
     @StateObject private var model: V3LibraryBrowserViewModel
     @State private var selectedTab = V3LibraryTab.items
+    @AppStorage(LibraryPresentationSettingsKey.fullyImmersive) private var fullyImmersive = true
     @State private var nativePosterSelection: LibraryItem?
     @State private var suggestionSelection: LibraryItem?
-    @Environment(\.serverDockBottomInset) private var dockBottomInset
+    @Namespace private var tabPillSpace
 
     init(library: LibraryItem, client: EmbyAPIClient) {
         self.library = library
@@ -67,26 +68,26 @@ struct V3LibraryBrowserView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            tabStrip
-            tabContent
-        }
+        // Fully immersive hides the tab strip, so the page always shows the main items tab.
+        OnePlayerHazedPage(headerHeight: fullyImmersive ? 0 : OnePlayerHazeMetrics.libraryTabStripHeight) { if !fullyImmersive { tabStrip } } content: { insets in tabContent(insets) }
         .navigationTitle(library.name)
         .navigationBarTitleDisplayMode(.inline)
         .systemNavigationBarVisible(true)
-        .immersiveSystemNavigationAppearance()
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) { sortMenu.disabled(!selectedTab.supportsSorting).opacity(selectedTab.supportsSorting ? 1 : 0.35) }
+            ToolbarItem(placement: .navigationBarTrailing) { sortMenu.disabled(!activeTab.supportsSorting).opacity(activeTab.supportsSorting ? 1 : 0.35) }
         }
         .onePlayerBackdrop()
-        .serverDockPage()
+        // No Dock on the library stack: a push from Home would otherwise show one Dock on each side of the transition.
+        .serverDockPage(isVisible: false)
         .nativeInteractivePop()
-        .task(id: selectedTab) { await model.load(tab: selectedTab) }
+        .task(id: activeTab) { await model.load(tab: activeTab) }
         .onReceive(NotificationCenter.default.publisher(for: EmbyUserDataChange.notification)) { notification in
             guard let source = notification.object as? EmbyAPIClient, source === client, let itemID = notification.userInfo?[EmbyUserDataChange.itemIDKey] as? String else { return }
             Task { await model.refreshUserData(itemID: itemID) }
         }
     }
+
+    private var activeTab: V3LibraryTab { fullyImmersive ? .items : selectedTab }
 
     private var contentTitle: String {
         switch library.collectionType?.lowercased() {
@@ -97,51 +98,66 @@ struct V3LibraryBrowserView: View {
         }
     }
 
+    // Floats on the haze: the selected tab carries the Dock's soft pill and it slides between tabs.
     private var tabStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 18) {
-                ForEach(V3LibraryTab.allCases) { tab in
-                    Button {
-                        guard selectedTab != tab else { return }
-                        selectedTab = tab
-                    } label: {
-                        VStack(spacing: 5) {
+        ScrollViewReader { reader in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    ForEach(V3LibraryTab.allCases) { tab in
+                        let selected = selectedTab == tab
+                        Button {
+                            guard !selected else { return }
+                            selectedTab = tab
+                        } label: {
                             Text(tab.title(contentTitle: contentTitle))
-                                .font(.system(size: 15, weight: selectedTab == tab ? .semibold : .regular))
-                                .foregroundColor(selectedTab == tab ? .blue : .secondary)
+                                .font(.system(size: 15, weight: selected ? .semibold : .medium))
+                                .foregroundColor(selected ? .primary : .secondary)
                                 .fixedSize(horizontal: true, vertical: false)
-                            Capsule()
-                                .fill(selectedTab == tab ? Color.blue : Color.clear)
-                                .frame(height: 2)
+                                .padding(.horizontal, 14)
+                                .frame(height: 30)
+                                .background {
+                                    if selected {
+                                        Capsule().fill(Color.primary.opacity(0.12))
+                                            .overlay(Capsule().strokeBorder(Color(uiColor: OnePlayerSurface.cardStroke), lineWidth: 0.5))
+                                            .matchedGeometryEffect(id: "tab-pill", in: tabPillSpace)
+                                    }
+                                }
+                                // The whole strip height is tappable, not just the 30pt pill.
+                                .frame(maxHeight: .infinity)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .id(tab)
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(.horizontal, 12)
+                .frame(maxHeight: .infinity)
+                // Scoped to the strip so switching tabs never animates the content below.
+                .animation(.spring(response: 0.38, dampingFraction: 0.78), value: selectedTab)
             }
-            .padding(.horizontal, 14)
+            .onChange(of: selectedTab) { tab in withAnimation(.easeOut(duration: 0.25)) { reader.scrollTo(tab, anchor: .center) } }
         }
-        .frame(height: 44)
     }
 
     @ViewBuilder
-    private var tabContent: some View {
-        switch selectedTab {
-        case .items: nativeItemsTab
+    private func tabContent(_ insets: EdgeInsets) -> some View {
+        switch activeTab {
+        case .items: nativeItemsTab(insets)
         case .trailers, .collections, .favorites:
-            pagedPosterTab(selectedTab)
+            pagedPosterTab(activeTab, insets: insets)
         case .suggestions:
-            suggestionsTab
+            suggestionsTab(insets)
         case .genres:
-            genresTab
+            genresTab(insets)
         case .folders:
-            foldersTab
+            foldersTab(insets)
         }
     }
 
-    private var nativeItemsTab: some View {
-        EmbyPosterWall(items: model.items(for: .items), revision: model.posterRevision, replacement: model.posterReplacement, client: client,
+    private func nativeItemsTab(_ insets: EdgeInsets) -> some View {
+        EmbyPosterWall(items: model.items(for: .items), revision: model.posterRevision, replacement: model.posterReplacement, client: client, topContentInset: insets.top,
             isLoading: model.isLoading(tab: .items), hasLoaded: model.hasLoaded(tab: .items), error: model.errorMessage(for: .items),
-            emptyText: "暂无\(contentTitle)内容", bottomPadding: ServerDockMetrics.contentBottomPadding(bottomInset: dockBottomInset), isActive: nativePosterSelection == nil,
+            emptyText: "暂无\(contentTitle)内容", bottomPadding: v3LibraryBottomPadding(insets), isActive: nativePosterSelection == nil,
             onApproachingEnd: { if model.hasMore(tab: .items) { Task { await model.loadNextPage(tab: .items) } } },
             onRefresh: { Task { await model.refresh(tab: .items) } },
             onSelect: { item in if nativePosterSelection == nil { nativePosterSelection = item } })
@@ -159,17 +175,17 @@ struct V3LibraryBrowserView: View {
             .frame(width: 0, height: 0).hidden()
     }
 
-    private func pagedPosterTab(_ tab: V3LibraryTab) -> some View {
+    private func pagedPosterTab(_ tab: V3LibraryTab, insets: EdgeInsets) -> some View {
         V3LibraryPosterPage(items: model.items(for: tab), revision: model.revision(for: tab), replacement: model.replacement(for: tab), client: client,
-            queryIdentity: "\(library.id)|\(tab.rawValue)", isLoading: model.isLoading(tab: tab), hasLoaded: model.hasLoaded(tab: tab), error: model.errorMessage(for: tab),
+            insets: insets, queryIdentity: "\(library.id)|\(tab.rawValue)", isLoading: model.isLoading(tab: tab), hasLoaded: model.hasLoaded(tab: tab), error: model.errorMessage(for: tab),
             emptyText: tab == .favorites ? "这个媒体库还没有收藏内容" : "暂无\(tab.title(contentTitle: contentTitle))内容",
             onApproachingEnd: { if model.hasMore(tab: tab) { Task { await model.loadNextPage(tab: tab) } } },
             onRefresh: { Task { await model.refresh(tab: tab) } })
             .id(tab)
     }
 
-    private var suggestionsTab: some View {
-        EmbyPosterSections(sections: suggestionPosterSections, queryIdentity: "suggestions|\(library.id)", topPadding: 8, sectionGap: 28, bottomPadding: ServerDockMetrics.contentBottomPadding(bottomInset: dockBottomInset), isLoading: model.isLoading(tab: .suggestions) && !model.hasSuggestionContent, emptyText: model.hasLoaded(tab: .suggestions) ? "暂无建议内容" : nil, error: model.errorMessage(for: .suggestions), isActive: suggestionSelection == nil, onRefresh: { completion in Task { await model.refresh(tab: .suggestions); completion() } }, top: EmptyView())
+    private func suggestionsTab(_ insets: EdgeInsets) -> some View {
+        EmbyPosterSections(sections: suggestionPosterSections, queryIdentity: "suggestions|\(library.id)", topPadding: 8, topContentInset: insets.top, sectionGap: 28, bottomPadding: v3LibraryBottomPadding(insets), isLoading: model.isLoading(tab: .suggestions) && !model.hasSuggestionContent, emptyText: model.hasLoaded(tab: .suggestions) ? "暂无建议内容" : nil, error: model.errorMessage(for: .suggestions), isActive: suggestionSelection == nil, onRefresh: { completion in Task { await model.refresh(tab: .suggestions); completion() } }, top: EmptyView())
             .background(
                 NavigationLink(isActive: Binding(get: { suggestionSelection != nil }, set: { if !$0 { suggestionSelection = nil } })) {
                     if let item = suggestionSelection { EmbyPosterDetailDestination(item: item, client: client) }
@@ -196,16 +212,16 @@ struct V3LibraryBrowserView: View {
         return sections
     }
 
-    private var genresTab: some View {
+    private func genresTab(_ insets: EdgeInsets) -> some View {
         V3LibraryPosterPage(items: model.genres, revision: model.genreRevision, replacement: model.genreRevision, client: client,
-            destination: .genre(library: library), queryIdentity: "\(library.id)|genres", isLoading: model.isLoading(tab: .genres), hasLoaded: model.hasLoaded(tab: .genres),
+            insets: insets, destination: .genre(library: library), queryIdentity: "\(library.id)|genres", isLoading: model.isLoading(tab: .genres), hasLoaded: model.hasLoaded(tab: .genres),
             error: model.errorMessage(for: .genres), emptyText: "这个媒体库暂无类别", onRefresh: { Task { await model.refresh(tab: .genres) } })
             .id(V3LibraryTab.genres)
     }
 
-    private var foldersTab: some View {
+    private func foldersTab(_ insets: EdgeInsets) -> some View {
         V3LibraryPosterPage(items: model.folderItems, revision: model.folderRevision, replacement: model.folderRevision, client: client,
-            destination: .folders, queryIdentity: "\(library.id)|folders", isLoading: model.isLoading(tab: .folders), hasLoaded: model.hasLoaded(tab: .folders),
+            insets: insets, destination: .folders, queryIdentity: "\(library.id)|folders", isLoading: model.isLoading(tab: .folders), hasLoaded: model.hasLoaded(tab: .folders),
             error: model.errorMessage(for: .folders), emptyText: "这个媒体库暂无文件夹内容", onRefresh: { Task { await model.refresh(tab: .folders) } })
             .id(V3LibraryTab.folders)
     }
@@ -226,17 +242,23 @@ struct V3LibraryBrowserView: View {
                 sortOrderButton(.descending)
             }
         } label: {
-            Image(systemName: "arrow.up.arrow.down").font(.system(size: 20))
+            // Small glass chip in the tab pill's language instead of a bare 20pt toolbar glyph.
+            Image(systemName: "arrow.up.arrow.down")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(.primary)
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(Color.primary.opacity(0.10)))
+                .overlay(Circle().strokeBorder(Color(uiColor: OnePlayerSurface.cardStroke), lineWidth: 0.5))
         }
         .accessibilityLabel("排序")
     }
 
     private func sortButton(_ title: String, key: String) -> some View {
-        Button { Task { await model.changeSort(to: key, tab: selectedTab) } } label: { if model.sortBy == key { Label(title, systemImage: "checkmark") } else { Text(title) } }
+        Button { Task { await model.changeSort(to: key, tab: activeTab) } } label: { if model.sortBy == key { Label(title, systemImage: "checkmark") } else { Text(title) } }
     }
 
     private func sortOrderButton(_ order: V3LibrarySortOrder) -> some View {
-        Button { Task { await model.changeSortOrder(to: order, tab: selectedTab) } } label: { if model.sortOrder == order { Label(order.title, systemImage: "checkmark") } else { Text(order.title) } }
+        Button { Task { await model.changeSortOrder(to: order, tab: activeTab) } } label: { if model.sortOrder == order { Label(order.title, systemImage: "checkmark") } else { Text(order.title) } }
     }
 
     private func emptyState(text: String) -> some View {
@@ -645,6 +667,7 @@ private struct V3LibraryPosterPage: View {
     let revision: Int
     let replacement: Int
     let client: EmbyAPIClient
+    let insets: EdgeInsets
     var destination: V3LibraryPosterDestination = .media
     let queryIdentity: String
     let isLoading: Bool
@@ -654,12 +677,11 @@ private struct V3LibraryPosterPage: View {
     var onApproachingEnd: () -> Void = {}
     let onRefresh: () -> Void
     @State private var selection: LibraryItem?
-    @Environment(\.serverDockBottomInset) private var dockBottomInset
 
     var body: some View {
-        EmbyPosterWall(items: items, revision: revision, replacement: replacement, client: client, content: destination.content, queryIdentity: queryIdentity,
+        EmbyPosterWall(items: items, revision: revision, replacement: replacement, client: client, content: destination.content, queryIdentity: queryIdentity, topContentInset: insets.top,
             isLoading: isLoading, hasLoaded: hasLoaded, error: error, emptyText: emptyText,
-            bottomPadding: ServerDockMetrics.contentBottomPadding(bottomInset: dockBottomInset), isActive: selection == nil,
+            bottomPadding: v3LibraryBottomPadding(insets), isActive: selection == nil,
             onApproachingEnd: onApproachingEnd, onRefresh: onRefresh, onSelect: { if selection == nil { selection = $0 } })
             .background(NavigationLink(destination: Group {
                 if let item = selection {
@@ -689,14 +711,16 @@ private struct V3LibraryGenreGridView: View {
     }
 
     var body: some View {
-        V3LibraryPosterPage(items: model.items, revision: model.posterRevision, replacement: model.posterReplacement, client: client,
-            queryIdentity: "\(library.id)|genre|\(genre.name)", isLoading: model.isLoading, hasLoaded: model.hasLoaded, error: model.errorMessage, emptyText: "这个类别暂无内容",
-            onApproachingEnd: { if model.hasMore { Task { await model.loadNextPage() } } }, onRefresh: { Task { await model.refresh() } })
+        OnePlayerHazedPage { insets in
+            V3LibraryPosterPage(items: model.items, revision: model.posterRevision, replacement: model.posterReplacement, client: client, insets: insets,
+                queryIdentity: "\(library.id)|genre|\(genre.name)", isLoading: model.isLoading, hasLoaded: model.hasLoaded, error: model.errorMessage, emptyText: "这个类别暂无内容",
+                onApproachingEnd: { if model.hasMore { Task { await model.loadNextPage() } } }, onRefresh: { Task { await model.refresh() } })
+        }
         .navigationTitle(genre.name)
         .navigationBarTitleDisplayMode(.inline)
         .systemNavigationBarVisible(true)
         .onePlayerBackdrop()
-        .serverDockPage()
+        .serverDockPage(isVisible: false)
         .nativeInteractivePop()
         .onAppear { if !model.hasLoaded { Task { await model.refresh() } } }
     }
@@ -760,6 +784,9 @@ private final class V3LibraryGenreGridViewModel: ObservableObject {
     }
 }
 
+/// Library pages have no Dock; keep the last row clear of the home indicator.
+private func v3LibraryBottomPadding(_ insets: EdgeInsets) -> CGFloat { insets.bottom + 20 }
+
 private func v3LibraryIsBrowsableFolder(_ item: LibraryItem) -> Bool { ["folder", "collectionfolder"].contains(item.type?.lowercased() ?? "") }
 
 private struct V3LibraryFolderBrowserView: View {
@@ -774,14 +801,16 @@ private struct V3LibraryFolderBrowserView: View {
     }
 
     var body: some View {
-        V3LibraryPosterPage(items: model.items, revision: model.posterRevision, replacement: model.posterRevision, client: client,
-            destination: .folders, queryIdentity: "folder|\(folder.id)", isLoading: model.isLoading, hasLoaded: model.hasLoaded, error: model.errorMessage,
-            emptyText: "这个文件夹暂无内容", onRefresh: { Task { await model.load(force: true) } })
+        OnePlayerHazedPage { insets in
+            V3LibraryPosterPage(items: model.items, revision: model.posterRevision, replacement: model.posterRevision, client: client, insets: insets,
+                destination: .folders, queryIdentity: "folder|\(folder.id)", isLoading: model.isLoading, hasLoaded: model.hasLoaded, error: model.errorMessage,
+                emptyText: "这个文件夹暂无内容", onRefresh: { Task { await model.load(force: true) } })
+        }
         .navigationTitle(folder.name)
         .navigationBarTitleDisplayMode(.inline)
         .systemNavigationBarVisible(true)
         .onePlayerBackdrop()
-        .serverDockPage()
+        .serverDockPage(isVisible: false)
         .nativeInteractivePop()
         .onAppear { if !model.hasLoaded { Task { await model.load() } } }
     }
@@ -877,10 +906,12 @@ private struct V3FavoriteCategoryGridView: View {
     }
 
     var body: some View {
-        EmbyPosterResultsPage(items: model.items, revision: model.posterRevision, replacement: model.posterReplacement, client: client, content: isPeople ? .people : .media, queryIdentity: "favorite|\(includeItemType)", isLoading: model.isInitialLoading, hasLoaded: model.hasLoaded, error: model.errorMessage, emptyText: "暂无收藏", bottomPadding: ServerDockMetrics.contentBottomPadding(bottomInset: dockBottomInset), onApproachingEnd: {
-            guard model.hasMore else { return }
-            Task { await model.loadNextPage() }
-        })
+        OnePlayerHazedPage { insets in
+            EmbyPosterResultsPage(items: model.items, revision: model.posterRevision, replacement: model.posterReplacement, client: client, content: isPeople ? .people : .media, queryIdentity: "favorite|\(includeItemType)", isLoading: model.isInitialLoading, hasLoaded: model.hasLoaded, error: model.errorMessage, emptyText: "暂无收藏", bottomPadding: ServerDockMetrics.contentBottomPadding(bottomInset: dockBottomInset), onApproachingEnd: {
+                guard model.hasMore else { return }
+                Task { await model.loadNextPage() }
+            }, topContentInset: insets.top)
+        }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .systemNavigationBarVisible(true)

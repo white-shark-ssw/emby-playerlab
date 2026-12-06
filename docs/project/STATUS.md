@@ -20,16 +20,17 @@
 - **2026-12-06 合并**：搜索框/历史胶囊同服务器页卡片样式 + 全局封面占位图换成半透明渐变（PR #313，`b60e5d4`，0.15.78 / Build360 真机通过）。
 - **2026-12-06 合并**：外观设置可切换 App 图标（默认 / 光晕 / 织线，不弹系统提示；TrollStore 具体 app id 修复 -54）（PR #312，`6e7a002`，0.15.79 / Build365 真机通过）。
 - **2026-12-06 合并**：返回隐藏导航栏的根页时顶部标题随转场渐隐、进入时渐显（PR #315，`5a6457f`，0.15.83 / Build367 真机通过）。
-- 下一个可用 Build 号：**375**（占号时在下表登记，并把这里加一）。
+- **2026-12-06 合并**：库页/结果页铺满 + 顶部渐进朦胧（Rex 式）、设置「库页完全沉浸」默认隐藏分类页签、库页不显示 Dock（PR #314，`711f419`，0.15.86 / Build372 真机通过）。
+- **2026-12-06 合并**：播放器双指缩放画面——捏合缩放 / 缩放后拖动 / 记住缩放大小 / 顶部百分比标识一键重置（PR #317，`1f2fd4b`，Build370 真机通过，合并版 0.15.87 / Build376）。
+- 下一个可用 Build 号：**378**（占号时在下表登记，并把这里加一）。
 
 ## 进行中任务
 
 | 任务文件 | 分支 / PR | 负责人 / 工具 | 已占 Build | 状态 |
 |---|---|---|---|---|
-| `tasks/library-top-haze.md` | `claude/project-thread-tccwfl` | Claude | Build361–364, 366, 368–369, 372 | 进行中：库页/搜索结果页铺满 + 顶部渐进朦胧遮罩，库页隐藏 Dock |
-| `tasks/pinch-zoom.md` | `claude/project-thread-7x852i` | Claude | Build370 | 进行中：播放器双指缩放/拖动/记住大小/悬浮标识一键重置 |
-| `tasks/startup-latency.md` | `claude/project-thread-ko2vbh` | Claude | Build371, 374 | 进行中：冷启动起播提速（302 解析复用 Emby 连接 + 分阶段耗时日志） |
+| `tasks/startup-latency.md` | `claude/project-thread-ko2vbh` | Claude | Build371, 374, 377 | 进行中：冷启动起播提速（302 复用连接、空闲 lane 预建连、对冲误取消修复） |
 | `tasks/background-pip.md` | `claude/project-thread-liyahs` | Claude | Build373 | 进行中：挂起自动暂停 / 回前台自动播放失效修复 + 自动画中画 |
+| `tasks/multi-route-cache.md` | `claude/project-thread-hc3qba` | Claude | Build375 | 进行中：同一服务器多条线路共用图片 / 视频缓存（按 Server ID） |
 | `tasks/aether-multi-engine-comparison.md` | 见任务文件 | — | Build235（未出包） | 暂停中，自 2026-08 起未推进 |
 
 ## 模块状态一览
@@ -45,7 +46,7 @@
 | 旋转 / 渲染层 | 稳定；Build320 起 `resizeAspect` 防出屏 |
 | PiP | 🔒 Build320（Build173 架构 + 返回 resync / 快进关键帧对齐） |
 | 详情页导航 / 沉浸式顶部栏 | 🔒 Build313 真机通过（静态透明外观，统一显隐，PR #298 已合并） |
-| 库页面 | 🔒 混合/剧集复合排序（Build313，PR #298）与媒体管理页顺序/底部避让（Build322，PR #300）均已真机通过并合并 |
+| 库页面 | 🔒 混合/剧集复合排序（Build313，PR #298）与媒体管理页顺序/底部避让（Build322，PR #300）均已真机通过并合并；顶部朦胧 / 完全沉浸 / 无 Dock（Build372，PR #314） |
 | 首页轮播 | 🔒 Build293；下拉刷新 Build325 |
 | 底部 Dock | 🔒 Build294；悬浮胶囊外观 Build342 |
 | 海报墙 / 海报返回保留 | 🔒 Build303 / Build306；外观 Build342 |

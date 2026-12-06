@@ -116,11 +116,16 @@ struct OnePlayerServerSettingsView: View {
 
 private struct GeneralSettingsView: View {
     @AppStorage(DetailPresentationSettingsKey.fullyImmersive) private var fullyImmersiveDetail = true
+    @AppStorage(LibraryPresentationSettingsKey.fullyImmersive) private var fullyImmersiveLibrary = true
 
     var body: some View {
         Form {
             Section(header: Text("详情页")) {
                 Toggle("详情页完全沉浸", isOn: $fullyImmersiveDetail)
+            }
+            .onePlayerRowBackground()
+            Section(header: Text("媒体库")) {
+                Toggle("库页完全沉浸", isOn: $fullyImmersiveLibrary)
             }
             .onePlayerRowBackground()
         }
