@@ -72,8 +72,8 @@ private struct PlayerSessionScreen: View {
     @State private var initialOrientationWorkItem: DispatchWorkItem?
     @State private var closeDismissWorkItem: DispatchWorkItem?
     @State private var originalScreenBrightness: CGFloat?
-    @State private var wasAutoPausedForBackground = false
     @State private var backgroundVideoSuspended = false
+    @State private var resumeCandidateAfterBackground = false
     @State private var audioInterruptionActive = false
     @State private var gestureResetGeneration = 0
     @State private var bufferingDownloadSpeed: Double = 0
@@ -195,7 +195,7 @@ private struct PlayerSessionScreen: View {
             episodePanelPresented = false
             if !isClosing && !isSwitchingEpisode { AppOrientationCoordinator.shared.restoreMainInterfaceOrientation() }
             resetTransientInteractions(reason: isSwitchingEpisode ? "episode-switch" : "disappear")
-            wasAutoPausedForBackground = false
+            resumeCandidateAfterBackground = false
             pictureInPictureController.stopAndDetach()
             restoreOriginalBrightnessIfNeeded()
             DiagnosticsLogger.shared.app("PlayerLifecycle", "onDisappear immediate stop closing=\(isClosing) episodeSwitch=\(isSwitchingEpisode)")
@@ -740,24 +740,25 @@ private struct PlayerSessionScreen: View {
             restoreOriginalBrightnessIfNeeded()
             let pipOwnsVideo = pictureInPictureController.isActive || pictureInPictureController.expectsBackgroundPresentation
             if pauseWhenBackgrounded, !audioInterruptionActive, controller.playbackControlIsPlaying, !pipOwnsVideo, !isExternalPlaybackActive {
-                wasAutoPausedForBackground = controller.pausePlayback()
-                DiagnosticsLogger.shared.playback("Lifecycle", "background autoPause=\(wasAutoPausedForBackground)")
+                let paused = controller.pausePlayback()
+                DiagnosticsLogger.shared.playback("Lifecycle", "background autoPause=\(paused)")
             } else {
-                wasAutoPausedForBackground = false
                 DiagnosticsLogger.shared.playback("Lifecycle", "background preserve playback pip=\(pictureInPictureController.isActive) pipState=\(pictureInPictureController.presentationState) external=\(isExternalPlaybackActive) wantsPlayback=\(controller.playbackControlIsPlaying) pauseEnabled=\(pauseWhenBackgrounded)")
             }
+            resumeCandidateAfterBackground = !pipOwnsVideo && !isExternalPlaybackActive && !controller.snapshot.didReachEnd
             if !pipOwnsVideo, !isExternalPlaybackActive { suspendVideoForBackground() }
         case .active:
             setPlaybackIdleTimerDisabled(true, reason: "scene-active")
             updateIndependentBrightnessForPlaybackContext()
             syncAutomaticPictureInPicture(reason: "foreground")
-            let shouldResume = wasAutoPausedForBackground && resumeWhenForegrounded && !audioInterruptionActive
-            wasAutoPausedForBackground = false
+            // “回到前台自动播放”独立生效：进过后台（非 PiP）回来时，不管是挂起自动暂停还是手动暂停，都恢复播放。
+            let shouldResume = resumeCandidateAfterBackground && resumeWhenForegrounded && !audioInterruptionActive && !controller.playbackControlIsPlaying
+            resumeCandidateAfterBackground = false
             if backgroundVideoSuspended {
                 restoreVideoAfterBackground(resumePlayback: shouldResume)
             } else if shouldResume, controller.resumePlayback() {
                 applyPresentationPreferences()
-                DiagnosticsLogger.shared.playback("Lifecycle", "foreground resumed app-auto-paused playback")
+                DiagnosticsLogger.shared.playback("Lifecycle", "foreground resumed playback")
             } else {
                 DiagnosticsLogger.shared.playback("Lifecycle", "foreground no-auto-resume enabled=\(resumeWhenForegrounded) shouldResume=\(shouldResume) interruption=\(audioInterruptionActive)")
             }
@@ -787,9 +788,16 @@ private struct PlayerSessionScreen: View {
         renderer.resumeInlineRendererAfterPictureInPicture(targetPosition: target) { success, actual in
             let elapsed = Int((CACurrentMediaTime() - startedAt) * 1000)
             DiagnosticsLogger.shared.playback("Lifecycle", "foreground video-track restore success=\(success) target=\(String(format: "%.3f", target)) actual=\(actual.map { String(format: "%.3f", $0) } ?? "nil") ms=\(elapsed) resume=\(resumePlayback)")
+            let gate = PlayerSurfacePresentationGate.shared
+            if gate.isHolding {
+                // 回前台时渲染器刷新和视频轨恢复同时进行，刷新可能在视频轨就绪前超时，闸门就一直不放（Build379 黑屏日志 epoch=15）。视频轨就绪后重放一次。
+                let orientation = gate.targetOrientation
+                gate.replay(targetOrientation: orientation, reason: "background-video-restore")
+                gate.armRelease(targetOrientation: orientation, reason: "background-video-restore")
+            }
             guard resumePlayback, UIApplication.shared.applicationState == .active, controller.resumePlayback() else { return }
             applyPresentationPreferences()
-            DiagnosticsLogger.shared.playback("Lifecycle", "foreground resumed app-auto-paused playback after video restore")
+            DiagnosticsLogger.shared.playback("Lifecycle", "foreground resumed playback after video restore")
         }
     }
 
@@ -799,7 +807,7 @@ private struct PlayerSessionScreen: View {
         switch type {
         case .began:
             audioInterruptionActive = true
-            wasAutoPausedForBackground = false
+            resumeCandidateAfterBackground = false
             resetTransientInteractions(reason: "audio-interruption")
             let paused = controller.pausePlayback()
             DiagnosticsLogger.shared.playback("AudioInterruption", "began pauseIssued=\(paused)")

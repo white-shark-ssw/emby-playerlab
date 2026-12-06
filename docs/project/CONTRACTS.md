@@ -38,7 +38,7 @@
 - PiP 快进：MPV 落到关键帧（前一关键帧更近时也 snap），PiP 不做整 GOP 预解码；关键帧查询预算 150 ms。等待 MPV 落地期间忽略 AVKit 的 setPlaying(false)，其余系统暂停延后 150 ms，被 skip 取消。
 - 旋转：`CAMetalLayer.contentsGravity = .resizeAspect`，drawable 滞后时不拉伸。
 - 自动画中画（设置项，默认关）：播放中预备 PiP 会话（采样管线只解一帧后暂停，承载层放在 MPV 画面下方），`canStartPictureInPictureAutomaticallyFromInline` 交给系统在进后台时启动；willStart 时把采样管线 seek 到 MPV 当前位置再放开，didStart 后照常 `vid=no`，不再调 suspend。
-- 前后台生命周期：播放页由 UIKit 模态的 UIHostingController 承载，SwiftUI `scenePhase` 不更新，挂起暂停 / 回前台播放必须监听 `UIApplication` 通知。回前台只恢复因挂起而自动暂停的播放。非 PiP 进后台时关视频轨（`vid=no`），回前台重开视频轨并精确 seek 后再恢复播放：iOS 后台会作废 VideoToolbox 会话，否则 MPV 会掉到软解。
+- 前后台生命周期：播放页由 UIKit 模态的 UIHostingController 承载，SwiftUI `scenePhase` 不更新，挂起暂停 / 回前台播放必须监听 `UIApplication` 通知。“回到前台自动播放”独立于挂起暂停：进过后台（非 PiP）回来时，手动暂停的也恢复。非 PiP 进后台时关视频轨（`vid=no`），回前台重开视频轨并精确 seek 后再恢复播放，之后展示闸门若仍 hold 就 replay 一次：iOS 后台会作废 VideoToolbox 会话，否则 MPV 会掉到软解。
 
 ## 导航 🔒
 
