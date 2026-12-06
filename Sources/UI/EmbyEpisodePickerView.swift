@@ -207,7 +207,7 @@ struct EmbyEpisodePickerView: View {
                     AsyncImage(url: client.imageURL(itemId: episode.preferredPrimaryImageItemId, maxWidth: 620, tag: episode.preferredPrimaryImageTag)) { phase in
                         switch phase {
                         case .success(let image): image.resizable().aspectRatio(contentMode: .fill)
-                        default: Color(uiColor: .secondarySystemBackground)
+                        default: OnePlayerArtworkPlaceholder(systemImage: nil, seed: episode.id)
                         }
                     }
                     .frame(width: 132, height: 76)
