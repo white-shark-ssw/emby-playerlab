@@ -84,3 +84,5 @@
 - 首页关闭轮播（visual-polish，Build342 真机通过）：内容同样铺满到状态栏下，顶部是渐隐毛玻璃 + 悬浮的毛玻璃服务器按钮/关闭按钮。
 - 页面背景（visual-polish，Build342 真机通过）：轮播开启时所有页面沿用轮播当前已停稳页的底色（`OnePlayerBackdropTint`，只由轮播停稳时写入、轮播无条目时清空）；关闭轮播时用深/浅两套固定渐变 `OnePlayerBackdrop`。详情页、选集页保留按海报取色。
 - 搜索：首次加载 9 条 + 每次增量 6 条随机推荐（用 `ExcludeItemIds` 排除已有项）；搜索状态的生命周期跟随 Dock 页签。（Build256）
+- 搜索框 / 历史胶囊（search-glass-placeholder，Build360 真机通过）：与服务器页搜索框同一外观，`onePlayerCard(cornerRadius: 10)`、高 36；历史胶囊同 `cardFill` + `cardStroke`。Dock 同款 `.ultraThinMaterial` 毛玻璃在深色下发灰，已被否。
+- 封面占位（search-glass-placeholder，Build359 真机通过）：缺图/加载失败统一用 `OnePlayerArtworkPlaceholder`（UIKit 用 `OnePlayerArtworkPlaceholderView`）：按条目 ID 稳定取色相的半透明斜向渐变 + 细线图标，图片背后不再垫 `secondarySystemBackground` 黑底。

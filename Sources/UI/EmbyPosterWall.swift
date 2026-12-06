@@ -69,7 +69,7 @@ final class EmbyPosterImageRequest: Equatable {
 enum EmbyPosterCardKind { case media, plainMedia, person, genre, folder
     var hasYear: Bool { self == .media || self == .plainMedia }
     var textHeight: CGFloat { self == .media ? 42 : (self == .plainMedia ? 40 : 24) }
-    var placeholder: String { self == .genre ? "rectangle.stack.fill" : (self == .folder ? "folder.fill" : "play.rectangle") }
+    var placeholder: String { self == .genre ? "rectangle.stack" : (self == .folder ? "folder" : "film") }
 }
 
 enum EmbyPosterWallContent { case media, plainMedia, people, genres, folders
@@ -109,7 +109,7 @@ struct EmbyPosterRecord: Equatable {
 final class EmbyPosterCell: UICollectionViewCell {
     static let reuseID = "EmbyPosterCell"
     private let artwork = UIImageView()
-    private let placeholder = UIImageView(image: UIImage(systemName: "play.rectangle"))
+    private let placeholder = OnePlayerArtworkPlaceholderView()
     private let title = UILabel()
     private let year = UILabel()
     private let progress = UIView()
@@ -129,9 +129,8 @@ final class EmbyPosterCell: UICollectionViewCell {
 
     private func install() {
         artwork.contentMode = .scaleAspectFill; artwork.clipsToBounds = true
-        artwork.backgroundColor = .secondarySystemBackground
+        artwork.backgroundColor = .clear
         artwork.layer.cornerRadius = OnePlayerSurface.posterCornerRadius; artwork.layer.cornerCurve = .continuous; artwork.applyPosterHairline()
-        placeholder.tintColor = .tertiaryLabel; placeholder.contentMode = .scaleAspectFit
         title.font = .preferredFont(forTextStyle: .subheadline); title.textColor = .label
         year.font = .preferredFont(forTextStyle: .caption1); year.textColor = .secondaryLabel
         title.lineBreakMode = .byTruncatingTail; year.lineBreakMode = .byTruncatingTail
@@ -139,7 +138,7 @@ final class EmbyPosterCell: UICollectionViewCell {
         progress.backgroundColor = .systemBlue
         badge.font = .systemFont(ofSize: 11, weight: .bold); badge.textColor = .white; badge.textAlignment = .center
         badge.clipsToBounds = true; badgeCheck.tintColor = .white; badgeCheck.contentMode = .scaleAspectFit
-        [artwork, placeholder, title, year, badge].forEach(contentView.addSubview)
+        [placeholder, artwork, title, year, badge].forEach(contentView.addSubview)
         artwork.addSubview(progress)
         folderBadge.backgroundColor = UIColor.black.withAlphaComponent(0.55); folderBadge.layer.cornerRadius = 7; folderBadge.layer.cornerCurve = .continuous
         folderIcon.tintColor = .white; folderIcon.contentMode = .scaleAspectFit
@@ -159,7 +158,7 @@ final class EmbyPosterCell: UICollectionViewCell {
         let width = bounds.width
         let height = floor(width / EmbyPosterGridMetrics.posterAspectRatio)
         artwork.frame = CGRect(x: 0, y: 0, width: width, height: height)
-        placeholder.frame = CGRect(x: (width - 28) / 2, y: (height - 28) / 2, width: 28, height: 28)
+        placeholder.frame = artwork.frame
         title.frame = CGRect(x: 0, y: height + 4, width: width, height: 20)
         year.frame = CGRect(x: 0, y: height + (record?.kind == .plainMedia ? 24 : 26), width: width, height: 16)
         progress.frame = CGRect(x: 0, y: height - 3, width: width * CGFloat(record?.progress ?? 0), height: 3)
@@ -177,7 +176,7 @@ final class EmbyPosterCell: UICollectionViewCell {
         if record == value { activate(); return }
         let requestChanged = record?.id != value.id || record?.url != value.url
         if requestChanged { deactivate(); artwork.image = value.url.flatMap(preparation.readyImage) }
-        if record?.kind != value.kind { placeholder.image = UIImage(systemName: value.kind.placeholder) }
+        placeholder.configure(systemImage: value.kind.placeholder, seed: value.id)
         record = value
         folderBadge.isHidden = value.kind != .folder
         title.text = value.name; year.text = value.year; year.isHidden = value.year == nil

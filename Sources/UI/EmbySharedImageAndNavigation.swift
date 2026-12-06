@@ -271,8 +271,7 @@ struct EmbyCachedRemoteImage: View {
             if let image = loader.image {
                 Image(uiImage: image).resizable().aspectRatio(contentMode: contentMode)
             } else if showsPlaceholder {
-                Color(uiColor: .secondarySystemBackground)
-                Image(systemName: placeholderSystemImage).font(.system(size: 24, weight: .medium)).foregroundColor(.secondary.opacity(0.62))
+                OnePlayerArtworkPlaceholder(systemImage: placeholderSystemImage, seed: OnePlayerArtworkPlaceholderStyle.seed(for: url))
                 if showsLoadingIndicator && loader.isLoading { ProgressView() }
             }
         }
