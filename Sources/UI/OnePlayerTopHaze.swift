@@ -4,8 +4,11 @@ import UIKit
 enum OnePlayerHazeMetrics {
     /// 30pt pill with ~2.5pt above and below, so the haze starts clearing just under the pill.
     static let libraryTabStripHeight: CGFloat = 35
-    /// Without a header, the first row rests just under the navigation title (measured against Rex on iPhone 15 Pro Max).
+    /// Without a header, the haze profile is anchored this far above the navigation bar bottom (measured against Rex on iPhone 15 Pro Max).
     static let navigationBarOverlap: CGFloat = 21
+    /// Without a header, the list's top inset sits this far below the navigation bar bottom, so the resting first row
+    /// (plus the list's own 8pt top padding) starts ~49pt under the title centre like Rex, fully below the haze.
+    static let navigationBarRestingInset: CGFloat = 19
     /// Eased 1 → 0 ramp; a linear ramp leaves a visible seam where the haze meets clear content.
     static func easeOut(_ t: CGFloat) -> CGFloat { let x = min(1, max(0, t)); return 1 - x * x * (3 - 2 * x) }
 }
@@ -26,13 +29,14 @@ struct OnePlayerHazedPage<Header: View, Content: View>: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let top = headerHeight > 0 ? proxy.safeAreaInsets.top + headerHeight : proxy.safeAreaInsets.top - OnePlayerHazeMetrics.navigationBarOverlap
+            let hazeTop = headerHeight > 0 ? proxy.safeAreaInsets.top + headerHeight : proxy.safeAreaInsets.top - OnePlayerHazeMetrics.navigationBarOverlap
+            let top = headerHeight > 0 ? hazeTop : proxy.safeAreaInsets.top + OnePlayerHazeMetrics.navigationBarRestingInset
             // The server root lays pages out past the bottom safe area, so a page can report 0 here; the root passes the real inset.
             let bottom = max(proxy.safeAreaInsets.bottom, deviceBottomInset)
             ZStack(alignment: .top) {
                 content(EdgeInsets(top: top, leading: 0, bottom: bottom, trailing: 0))
                     .ignoresSafeArea(.container, edges: [.top, .bottom])
-                OnePlayerTopHaze(profile: headerHeight > 0 ? .header(contentTop: top) : .navigationBar(contentTop: top))
+                OnePlayerTopHaze(profile: headerHeight > 0 ? .header(contentTop: hazeTop) : .navigationBar(contentTop: hazeTop))
                 if headerHeight > 0 { OnePlayerTopmostTouchLayer(content: header).frame(height: headerHeight) }
             }
         }
