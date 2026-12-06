@@ -2,7 +2,7 @@ import Foundation
 
 struct PlayerPiPBehaviorState: Equatable {
     enum PlaybackState: String { case playing, paused, stopped }
-    enum PresentationState: String { case idle, preparing, starting, active, returning, closing, backgroundPaused, recovering }
+    enum PresentationState: String { case idle, armed, preparing, starting, active, returning, closing, backgroundPaused, recovering }
     enum ExitIntent: String { case none, returnToPlayer, pauseAndSuspend, failureFallback, detach }
     enum SeekState: Equatable {
         case idle

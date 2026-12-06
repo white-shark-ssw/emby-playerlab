@@ -13,6 +13,7 @@ enum PlayerPreferenceKeys {
     static let independentBrightnessValue = "player.independentBrightnessValue"
     static let pauseWhenBackgrounded = "player.pauseWhenBackgrounded"
     static let resumeWhenForegrounded = "player.resumeWhenForegrounded"
+    static let autoPictureInPicture = "player.autoPictureInPicture"
     static let defaultScaleMode = "player.defaultScaleMode"
     static let controlsAutoHideSeconds = "player.controlsAutoHideSeconds"
     static let autoLoadNextEpisode = "player.autoLoadNextEpisode"

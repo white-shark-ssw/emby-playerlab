@@ -97,6 +97,11 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
     private var backgroundObserver: NSObjectProtocol?
     private var pendingForegroundRendererRestore: (() -> Void)?
     private var homeRequested = false
+    private var automaticStart = false
+    private var automaticArmBlockedItemID: String?
+    private var resignActiveObserver: NSObjectProtocol?
+    var onSessionReset: (() -> Void)?
+    var isAutomaticArmed: Bool { behavior.presentation == .armed }
     private var returnRendererReady = false
     private var returnRendererRestoreInProgress = false
     private var returnActualPosition: Double?
@@ -116,11 +121,13 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
         super.init()
         foregroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.handleForegroundActive() } }
         backgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.handleBackgroundEntered() } }
+        resignActiveObserver = NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.refreshArmedFrame(reason: "will-resign-active") } }
     }
 
     deinit {
         if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
         if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
+        if let resignActiveObserver { NotificationCenter.default.removeObserver(resignActiveObserver) }
     }
 
     func toggle(using playbackController: PlayerController) {
@@ -128,6 +135,7 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
             beginReturnToPlayer(reason: "app-toggle", systemCompletion: nil, manualForeground: true)
             return
         }
+        if behavior.presentation == .armed { reset(reason: "manual-over-armed") }
         guard behavior.presentation == .idle else {
             DiagnosticsLogger.shared.playback("PiPState", "toggle ignored presentation=\(behavior.presentation.rawValue) exit=\(behavior.exitIntent.rawValue)")
             return
@@ -149,7 +157,29 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
         reset(reason: "detach")
     }
 
-    private func prepare(using playbackController: PlayerController) {
+    /// 自动画中画：先准备好 PiP 会话（只解一帧后暂停），由系统在 App 进入后台时自动启动。
+    func armAutomatic(using playbackController: PlayerController) {
+        guard behavior.presentation == .idle, automaticArmBlockedItemID != playbackController.source.itemId else { return }
+        prepare(using: playbackController, automatic: true)
+    }
+
+    func disarmAutomatic(reason: String) {
+        guard behavior.presentation == .armed else { return }
+        reset(reason: "auto-disarm-\(reason)")
+    }
+
+    func updateAutomaticPlayback(isPlaying: Bool) {
+        guard behavior.presentation == .armed else { return }
+        let requested: PlayerPiPBehaviorState.PlaybackState = isPlaying ? .playing : .paused
+        guard behavior.playback != requested else { return }
+        behavior.playback = requested
+        clock.setPlaying(isPlaying)
+        syncTimebaseToClock()
+        controller?.invalidatePlaybackState()
+        DiagnosticsLogger.shared.playback("PiPAuto", "armed playback=\(requested.rawValue)")
+    }
+
+    private func prepare(using playbackController: PlayerController, automatic: Bool = false) {
         guard AVPictureInPictureController.isPictureInPictureSupported() else { onPossibleChanged?(false); return }
         guard let session = PlaybackTransportSessionRegistry.shared.session(itemId: playbackController.source.itemId) else {
             DiagnosticsLogger.shared.playback("PiPState", "prepare failed reason=no-active-unified-session item=\(playbackController.source.itemId)")
@@ -164,6 +194,7 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
         self.playbackController = playbackController
         activeSession = session
         behavior.beginSession(isPlaying: playbackController.playbackControlIsPlaying)
+        if automatic { behavior.presentation = .armed }
         clock.reset(position: playbackController.snapshot.position, playing: behavior.playback == .playing)
         inlineRenderer = (playbackController.engine as? PlayerPiPInlineRendererControlling) ?? (sourceView as? PlayerPiPInlineRendererControlling)
         if let provider = playbackController.engine as? PlayerPiPSeekLandingProviding {
@@ -175,7 +206,12 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
         let host = PlayerPiPSourceHostView(frame: sourceView.frame)
         host.autoresizingMask = sourceView.autoresizingMask
         host.alpha = 0
-        if let parent = sourceView.superview { parent.insertSubview(host, aboveSubview: sourceView) } else { sourceView.addSubview(host) }
+        if automatic, let parent = sourceView.superview {
+            // 预备期间放在 MPV 画面下方：在窗口里可见（系统自动启动需要），但被实时画面挡住，不露出静止帧。
+            host.alpha = 1
+            sourceSurfaceRevealed = true
+            parent.insertSubview(host, belowSubview: sourceView)
+        } else if let parent = sourceView.superview { parent.insertSubview(host, aboveSubview: sourceView) } else { sourceView.addSubview(host) }
         sourceHostView = host
 
         let layer = host.displayLayer
@@ -196,18 +232,21 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
         let systemController = AVPictureInPictureController(contentSource: contentSource)
         systemController.delegate = self
         systemController.requiresLinearPlayback = false
+        systemController.canStartPictureInPictureAutomaticallyFromInline = automatic
         controller = systemController
         observePossible(systemController)
 
         firstVisibleSampleEnqueued = false
-        sourceSurfaceRevealed = false
+        sourceSurfaceRevealed = automatic && sourceSurfaceRevealed
         let activePipeline = PlayerPiPSamplePipeline(session: session, startPosition: clock.position())
         pipeline = activePipeline
         bindActivePipeline(activePipeline)
-        activePipeline.setPaused(behavior.playback != .playing)
+        activePipeline.setPaused(automatic || behavior.playback != .playing)
         activeGeneration = activePipeline.start()
-        prepareStandbyPipelineIfNeeded(startPosition: clock.position())
-        scheduleStartTimeout()
+        if !automatic {
+            prepareStandbyPipelineIfNeeded(startPosition: clock.position())
+            scheduleStartTimeout()
+        }
         DiagnosticsLogger.shared.playback("PiPState", "session prepared playback=\(behavior.playback.rawValue) presentation=\(behavior.presentation.rawValue) position=\(String(format: "%.3f", clock.position())) generation=\(activeGeneration) renderer=\(inlineRenderer == nil ? "none" : "engine-or-surface")")
     }
 
@@ -334,6 +373,51 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
                 self.behavior.presentation = .recovering
                 self.controller?.stopPictureInPicture()
             }
+        }
+    }
+
+    private func refreshArmedFrame(reason: String) {
+        guard behavior.presentation == .armed, behavior.playback == .playing, let pipeline, let playbackController else { return }
+        let position = playbackController.snapshot.position
+        displayLayer?.flush()
+        firstVisibleSampleEnqueued = false
+        activeGeneration = pipeline.seek(to: position)
+        DiagnosticsLogger.shared.playback("PiPAuto", "armed frame refresh reason=\(reason) position=\(String(format: "%.3f", position)) generation=\(activeGeneration)")
+    }
+
+    private func promoteArmedSessionForAutomaticStart() {
+        guard let playbackController, let pipeline else { return }
+        automaticStart = true
+        behavior.presentation = .starting
+        behavior.playback = playbackController.playbackControlIsPlaying ? .playing : .paused
+        if let host = sourceHostView, let parent = host.superview { parent.bringSubviewToFront(host) }
+        let position = playbackController.snapshot.position
+        displayLayer?.flush()
+        firstVisibleSampleEnqueued = false
+        clock.reset(position: position, playing: behavior.playback == .playing)
+        syncTimebaseToClock()
+        activeGeneration = pipeline.seek(to: position)
+        pipeline.setPaused(behavior.playback != .playing)
+        prepareStandbyPipelineIfNeeded(startPosition: position)
+        scheduleStartTimeout()
+        DiagnosticsLogger.shared.playback("PiPAuto", "system auto-start promote position=\(String(format: "%.3f", position)) playback=\(behavior.playback.rawValue) generation=\(activeGeneration) appState=\(UIApplication.shared.applicationState.rawValue)")
+    }
+
+    private func suspendRendererAfterAutomaticStart() {
+        // 系统自动启动时 App 已在离开前台，不再调用 suspend 回桌面；homeRequested 让点回 App 时走正常的返回流程。
+        homeRequested = true
+        guard !inlineRendererSuspended, !rendererSuspending, let inlineRenderer else { return }
+        rendererSuspending = true
+        DiagnosticsLogger.shared.playback("PiPState", "video-track suspend begin phase=auto-start playback=\(behavior.playback.rawValue)")
+        inlineRenderer.suspendInlineRendererForPictureInPicture { [weak self] success in
+            guard let self else { return }
+            self.rendererSuspending = false
+            self.inlineRendererSuspended = success
+            DiagnosticsLogger.shared.playback("PiPState", "video-track suspend success=\(success) phase=auto-start")
+            guard !success else { return }
+            self.behavior.exitIntent = .failureFallback
+            self.behavior.presentation = .recovering
+            self.controller?.stopPictureInPicture()
         }
     }
 
@@ -699,6 +783,9 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
             controller?.stopPictureInPicture()
         } else if behavior.presentation == .preparing || behavior.presentation == .starting {
             failAndRecover(reason: reason)
+        } else if behavior.presentation == .armed {
+            automaticArmBlockedItemID = playbackController?.source.itemId
+            reset(reason: "auto-arm-failed-\(reason)")
         }
     }
 
@@ -1041,6 +1128,7 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
         firstVisibleSampleEnqueued = false; sourceSurfaceRevealed = false
         inlineRendererSuspended = false; rendererSuspending = false
         homeRequested = false
+        automaticStart = false
         returnRendererReady = false; returnRendererRestoreInProgress = false; returnActualPosition = nil
         returnRendererReadyHostTime = nil; returnFinalBridgeAlignmentApplied = false
         returnSystemStopped = false; returnSurfaceReplayRequested = false; returnPostStopRetryCount = 0
@@ -1051,10 +1139,12 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
         onActiveChanged?(false)
         onPossibleChanged?(AVPictureInPictureController.isPictureInPictureSupported())
         DiagnosticsLogger.shared.playback("PiPState", "reset reason=\(reason)")
+        onSessionReset?()
     }
 
     func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
-        DiagnosticsLogger.shared.playback("PiPState", "system-will-start playback=\(behavior.playback.rawValue)")
+        DiagnosticsLogger.shared.playback("PiPState", "system-will-start playback=\(behavior.playback.rawValue) presentation=\(behavior.presentation.rawValue)")
+        if behavior.presentation == .armed { promoteArmedSessionForAutomaticStart() }
     }
 
     func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
@@ -1063,8 +1153,8 @@ final class PlayerPiPSessionCoordinator: NSObject, @preconcurrency AVPictureInPi
         behavior.exitIntent = .none
         onActiveChanged?(true)
         AppOrientationCoordinator.shared.beginPictureInPictureRestoreOrientationHold()
-        DiagnosticsLogger.shared.playback("PiPState", "system-started playback=\(behavior.playback.rawValue) orientationHold=true")
-        prepareRendererForHomeAfterSystemStart()
+        DiagnosticsLogger.shared.playback("PiPState", "system-started playback=\(behavior.playback.rawValue) orientationHold=true automatic=\(automaticStart)")
+        if automaticStart { suspendRendererAfterAutomaticStart() } else { prepareRendererForHomeAfterSystemStart() }
     }
 
     func pictureInPictureControllerWillStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
