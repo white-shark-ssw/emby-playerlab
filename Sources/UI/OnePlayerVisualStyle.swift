@@ -79,10 +79,10 @@ enum OnePlayerArtworkPlaceholderStyle {
     }
 
     static func colors(seed: String, dark: Bool) -> [UIColor] {
-        let hue = hue(for: seed), shifted = (hue + 0.08).truncatingRemainder(dividingBy: 1)
+        let base = hue(for: seed), shifted = (base + 0.08).truncatingRemainder(dividingBy: 1)
         return dark
-            ? [UIColor(hue: hue, saturation: 0.42, brightness: 0.62, alpha: 0.34), UIColor(hue: shifted, saturation: 0.30, brightness: 0.40, alpha: 0.16)]
-            : [UIColor(hue: hue, saturation: 0.22, brightness: 0.98, alpha: 0.80), UIColor(hue: shifted, saturation: 0.10, brightness: 1.00, alpha: 0.50)]
+            ? [UIColor(hue: base, saturation: 0.42, brightness: 0.62, alpha: 0.34), UIColor(hue: shifted, saturation: 0.30, brightness: 0.40, alpha: 0.16)]
+            : [UIColor(hue: base, saturation: 0.22, brightness: 0.98, alpha: 0.80), UIColor(hue: shifted, saturation: 0.10, brightness: 1.00, alpha: 0.50)]
     }
 
     static func symbolColor(dark: Bool) -> UIColor { dark ? UIColor(white: 1, alpha: 0.50) : UIColor(white: 0, alpha: 0.26) }

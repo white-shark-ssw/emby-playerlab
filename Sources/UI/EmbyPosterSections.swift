@@ -87,7 +87,7 @@ final class EmbyPosterWideCell: UICollectionViewCell {
         title.font = .systemFont(ofSize: UIFont.preferredFont(forTextStyle: .subheadline).pointSize, weight: library ? .medium : .semibold)
         title.textAlignment = library ? .center : .left
         subtitle.isHidden = library; progress.isHidden = library || value.poster.progress <= 0
-        placeholder.configure(systemImage: library ? "rectangle.stack" : "film", seed: value.poster.id); placeholder.isHidden = artwork.image != nil
+        placeholder.configure(systemImage: library ? "rectangle.stack" : (value.style == .person ? "person" : "film"), seed: value.poster.id); placeholder.isHidden = artwork.image != nil
         accessibilityLabel = [value.poster.name, value.subtitle].filter { !$0.isEmpty }.joined(separator: ", ")
         setNeedsLayout(); activate()
     }
