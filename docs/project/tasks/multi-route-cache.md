@@ -3,7 +3,7 @@
 - 目标：同一 Emby 服务器加了多条线路后，A 线路缓存的图片和视频，B 线路直接命中，不重新下载。
 - 分支 / PR：`claude/project-thread-hc3qba`
 - Build / 版本：0.15.88 / Build375
-- 证据等级：代码已写
+- 证据等级：IPA 已出（Build375，PR #320）
 - 负责人 / 工具：Claude
 
 ## 方案
