@@ -19,7 +19,7 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: "YES"
     CLANG_ENABLE_MODULES: "YES"
     MARKETING_VERSION: "0.15.88"
-    CURRENT_PROJECT_VERSION: "376"
+    CURRENT_PROJECT_VERSION: "378"
 
 
 targets:
@@ -38,13 +38,13 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.embyplayerlab.app
         MARKETING_VERSION: "0.15.88"
-        CURRENT_PROJECT_VERSION: "376"
+        CURRENT_PROJECT_VERSION: "378"
         PRODUCT_NAME: "OnePlayer"
         PRODUCT_MODULE_NAME: EmbyPlayerLab
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: "NO"
         ASSETCATALOG_COMPILER_APPICON_NAME: OnePlayerIcon
-        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "OnePlayerAltIcon"
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "OnePlayerAltIcon OnePlayerIconWeave"
         GENERATE_INFOPLIST_FILE: "NO"
         INFOPLIST_FILE: Config/Info.plist
         CODE_SIGNING_ALLOWED: "NO"
@@ -52,6 +52,18 @@ targets:
         CODE_SIGN_IDENTITY: ""
         DEVELOPMENT_TEAM: ""
         SWIFT_OBJC_BRIDGING_HEADER: Config/EmbyPlayerLab-Bridging-Header.h
+        # The entitlements script re-signs the built executable in place, which the user-script sandbox forbids.
+        ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+    postBuildScripts:
+      # TrollStore's fallback for unsigned apps is application-identifier "TROLLTROLL.*"; LaunchServices then rejects
+      # setAlternateIconName with OSStatus -54. Same entitlements, but with the concrete app id; keychain groups unchanged.
+      - name: Embed TrollStore entitlements
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - $(SRCROOT)/Config/OnePlayer.entitlements
+        script: |
+          set -e
+          /usr/bin/codesign --force --sign - --entitlements "$SRCROOT/Config/OnePlayer.entitlements" "$TARGET_BUILD_DIR/$EXECUTABLE_PATH"
     scheme:
       testTargets: []
       gatherCoverageData: false
