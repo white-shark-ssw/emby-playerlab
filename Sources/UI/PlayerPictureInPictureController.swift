@@ -29,6 +29,15 @@ final class PlayerPictureInPictureController: ObservableObject {
 
     var isAutomaticArmed: Bool { sessionCoordinator.isAutomaticArmed }
     var presentationState: String { sessionCoordinator.behavior.presentation.rawValue }
+    /// PiP 正在接管或即将由系统自动接管画面（预备中且在播放），此时进后台不暂停、不关视频轨。
+    var expectsBackgroundPresentation: Bool {
+        let behavior = sessionCoordinator.behavior
+        switch behavior.presentation {
+        case .idle: return false
+        case .armed: return behavior.playback == .playing
+        default: return true
+        }
+    }
 
     func syncAutomatic(enabled: Bool, using playbackController: PlayerController, reason: String) {
         guard enabled else { sessionCoordinator.disarmAutomatic(reason: reason); return }
