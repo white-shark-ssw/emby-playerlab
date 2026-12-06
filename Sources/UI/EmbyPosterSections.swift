@@ -257,6 +257,8 @@ struct EmbyPosterSections<Top: View>: UIViewControllerRepresentable {
     var onRefresh: ((@escaping () -> Void) -> Void)? = nil
     var onHomeOffset: ((CGFloat) -> Void)? = nil
     var onHomeRefresh: ((@escaping () -> Void) -> Void)? = nil
+    var homeRefreshIndicatorTop: CGFloat = 18
+    var homeRefreshIndicatorColor: UIColor = UIColor.white.withAlphaComponent(0.96)
     let top: Top
 
     func makeUIViewController(context: Context) -> EmbyPosterSectionsController {
@@ -267,7 +269,7 @@ struct EmbyPosterSections<Top: View>: UIViewControllerRepresentable {
     }
     func updateUIViewController(_ controller: EmbyPosterSectionsController, context: Context) {
         (controller.topHost as? UIHostingController<EmbyPosterSectionTopContent<Top>>)?.rootView = EmbyPosterSectionTopContent(content: top)
-        controller.update(sections: sections, query: queryIdentity, topHeight: topHeight, topPadding: topPadding, topInset: topContentInset, gap: sectionGap, bottom: bottomPadding, loading: isLoading, empty: emptyText, error: error, active: isActive, topToken: scrollToTopToken, refresh: onRefresh, homeOffset: onHomeOffset, homeRefresh: onHomeRefresh)
+        controller.update(sections: sections, query: queryIdentity, topHeight: topHeight, topPadding: topPadding, topInset: topContentInset, gap: sectionGap, bottom: bottomPadding, loading: isLoading, empty: emptyText, error: error, active: isActive, topToken: scrollToTopToken, refresh: onRefresh, homeOffset: onHomeOffset, homeRefresh: onHomeRefresh, homeRefreshIndicator: (homeRefreshIndicatorTop, homeRefreshIndicatorColor))
     }
     static func dismantleUIViewController(_ controller: EmbyPosterSectionsController, coordinator: ()) { controller.dispose() }
 }
@@ -331,7 +333,7 @@ final class EmbyPosterSectionsController: UIViewController, UICollectionViewData
     override func viewWillDisappear(_ animated: Bool) { super.viewWillDisappear(animated); visible = false; collection.scrollsToTop = false; rows.forEach { $0.suspend() }; displayLink?.invalidate(); displayLink = nil; reportFrames(); trace("disappear") }
     override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); visible = true; activateResources() }
     var rows: [EmbyPosterHorizontalRow] { collection.visibleCells.compactMap { $0 as? EmbyPosterHorizontalRow } }
-    func update(sections next: [EmbyPosterSection], query: String, topHeight: CGFloat, topPadding: CGFloat, topInset: CGFloat, gap: CGFloat, bottom: CGFloat, loading: Bool, empty: String?, error: String?, active: Bool, topToken: Int, refresh: ((@escaping () -> Void) -> Void)?, homeOffset: ((CGFloat) -> Void)?, homeRefresh: ((@escaping () -> Void) -> Void)?) {
+    func update(sections next: [EmbyPosterSection], query: String, topHeight: CGFloat, topPadding: CGFloat, topInset: CGFloat, gap: CGFloat, bottom: CGFloat, loading: Bool, empty: String?, error: String?, active: Bool, topToken: Int, refresh: ((@escaping () -> Void) -> Void)?, homeOffset: ((CGFloat) -> Void)?, homeRefresh: ((@escaping () -> Void) -> Void)?, homeRefreshIndicator: (top: CGFloat, color: UIColor)) {
         let started = CACurrentMediaTime()
         defer { work.record(.apply, milliseconds: (CACurrentMediaTime() - started) * 1000) }
         loadViewIfNeeded()
@@ -360,7 +362,8 @@ final class EmbyPosterSectionsController: UIViewController, UICollectionViewData
         } else { offsetBridge?.detach(); offsetBridge = nil }
         if let homeRefresh {
             if ownedRefresh == nil { ownedRefresh = V3HomeOwnedRefreshControl.Coordinator(onRefresh: homeRefresh) }
-            ownedRefresh?.onRefresh = homeRefresh; ownedRefresh?.attach(from: collection)
+            ownedRefresh?.onRefresh = homeRefresh; ownedRefresh?.indicatorTop = homeRefreshIndicator.top; ownedRefresh?.indicatorColor = homeRefreshIndicator.color
+            ownedRefresh?.attach(from: collection)
         } else {
             ownedRefresh?.detach(); ownedRefresh = nil
             let control: UIRefreshControl? = refresh == nil ? nil : refreshControl
