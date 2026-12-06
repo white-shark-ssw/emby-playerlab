@@ -25,7 +25,7 @@
 | 任务文件 | 分支 / PR | 负责人 / 工具 | 已占 Build | 状态 |
 |---|---|---|---|---|
 | `tasks/app-icons.md` | `claude/project-thread-d5snbe` | Claude | Build358–360, 365 | 进行中：外观设置可切换预设 App 图标 |
-| `tasks/library-top-haze.md` | `claude/project-thread-tccwfl` | Claude | Build361–364 | 进行中：库页/搜索结果页铺满 + 顶部渐进朦胧遮罩，库页隐藏 Dock |
+| `tasks/library-top-haze.md` | `claude/project-thread-tccwfl` | Claude | Build361–365 | 进行中：库页/搜索结果页铺满 + 顶部渐进朦胧遮罩，库页隐藏 Dock |
 | `tasks/aether-multi-engine-comparison.md` | 见任务文件 | — | Build235（未出包） | 暂停中，自 2026-08 起未推进 |
 
 ## 模块状态一览
