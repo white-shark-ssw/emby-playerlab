@@ -56,6 +56,7 @@ struct V3LibraryBrowserView: View {
     let client: EmbyAPIClient
     @StateObject private var model: V3LibraryBrowserViewModel
     @State private var selectedTab = V3LibraryTab.items
+    @AppStorage(LibraryPresentationSettingsKey.fullyImmersive) private var fullyImmersive = true
     @State private var nativePosterSelection: LibraryItem?
     @State private var suggestionSelection: LibraryItem?
     @Namespace private var tabPillSpace
@@ -67,23 +68,26 @@ struct V3LibraryBrowserView: View {
     }
 
     var body: some View {
-        OnePlayerHazedPage(headerHeight: OnePlayerHazeMetrics.libraryTabStripHeight, headerLift: OnePlayerHazeMetrics.libraryTabStripLift) { tabStrip } content: { insets in tabContent(insets) }
+        // Fully immersive hides the tab strip, so the page always shows the main items tab.
+        OnePlayerHazedPage(headerHeight: fullyImmersive ? 0 : OnePlayerHazeMetrics.libraryTabStripHeight) { if !fullyImmersive { tabStrip } } content: { insets in tabContent(insets) }
         .navigationTitle(library.name)
         .navigationBarTitleDisplayMode(.inline)
         .systemNavigationBarVisible(true)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) { sortMenu.disabled(!selectedTab.supportsSorting).opacity(selectedTab.supportsSorting ? 1 : 0.35) }
+            ToolbarItem(placement: .navigationBarTrailing) { sortMenu.disabled(!activeTab.supportsSorting).opacity(activeTab.supportsSorting ? 1 : 0.35) }
         }
         .onePlayerBackdrop()
         // No Dock on the library stack: a push from Home would otherwise show one Dock on each side of the transition.
         .serverDockPage(isVisible: false)
         .nativeInteractivePop()
-        .task(id: selectedTab) { await model.load(tab: selectedTab) }
+        .task(id: activeTab) { await model.load(tab: activeTab) }
         .onReceive(NotificationCenter.default.publisher(for: EmbyUserDataChange.notification)) { notification in
             guard let source = notification.object as? EmbyAPIClient, source === client, let itemID = notification.userInfo?[EmbyUserDataChange.itemIDKey] as? String else { return }
             Task { await model.refreshUserData(itemID: itemID) }
         }
     }
+
+    private var activeTab: V3LibraryTab { fullyImmersive ? .items : selectedTab }
 
     private var contentTitle: String {
         switch library.collectionType?.lowercased() {
@@ -137,10 +141,10 @@ struct V3LibraryBrowserView: View {
 
     @ViewBuilder
     private func tabContent(_ insets: EdgeInsets) -> some View {
-        switch selectedTab {
+        switch activeTab {
         case .items: nativeItemsTab(insets)
         case .trailers, .collections, .favorites:
-            pagedPosterTab(selectedTab, insets: insets)
+            pagedPosterTab(activeTab, insets: insets)
         case .suggestions:
             suggestionsTab(insets)
         case .genres:
@@ -250,11 +254,11 @@ struct V3LibraryBrowserView: View {
     }
 
     private func sortButton(_ title: String, key: String) -> some View {
-        Button { Task { await model.changeSort(to: key, tab: selectedTab) } } label: { if model.sortBy == key { Label(title, systemImage: "checkmark") } else { Text(title) } }
+        Button { Task { await model.changeSort(to: key, tab: activeTab) } } label: { if model.sortBy == key { Label(title, systemImage: "checkmark") } else { Text(title) } }
     }
 
     private func sortOrderButton(_ order: V3LibrarySortOrder) -> some View {
-        Button { Task { await model.changeSortOrder(to: order, tab: selectedTab) } } label: { if model.sortOrder == order { Label(order.title, systemImage: "checkmark") } else { Text(order.title) } }
+        Button { Task { await model.changeSortOrder(to: order, tab: activeTab) } } label: { if model.sortOrder == order { Label(order.title, systemImage: "checkmark") } else { Text(order.title) } }
     }
 
     private func emptyState(text: String) -> some View {

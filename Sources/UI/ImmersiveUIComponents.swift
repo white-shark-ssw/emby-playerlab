@@ -13,6 +13,11 @@ enum DetailPresentationSettingsKey {
     static let fullyImmersive = "ui.detailFullyImmersive"
 }
 
+enum LibraryPresentationSettingsKey {
+    /// On (default): the library page hides its tab strip and shows only the main items wall.
+    static let fullyImmersive = "ui.libraryFullyImmersive"
+}
+
 private struct DetailPagePresentationModifier: ViewModifier {
     @AppStorage(DetailPresentationSettingsKey.fullyImmersive) private var fullyImmersive = true
 
