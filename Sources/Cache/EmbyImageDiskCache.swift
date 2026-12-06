@@ -62,14 +62,24 @@ actor EmbyImageDiskCache {
         writesSincePrune = 0
     }
 
+    static let serverFragmentPrefix = "oneplayer-server="
+    static func serverFragment(_ serverId: String) -> String { serverFragmentPrefix + serverId }
+
     private func stableKey(for url: URL) -> String {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url.absoluteString }
+        let fragment = components.fragment
+        components.fragment = nil
         components.queryItems = (components.queryItems ?? []).filter { item in
             let name = item.name.lowercased()
             return name != "api_key" && name != "x-emby-token" && name != "token"
         }.sorted { lhs, rhs in
             if lhs.name == rhs.name { return (lhs.value ?? "") < (rhs.value ?? "") }
             return lhs.name < rhs.name
+        }
+        // 带 Server ID 的图片去掉线路的 scheme/host/端口/路径前缀，只保留 Items/... 之后的部分，多条线路共用一份。
+        if let fragment, fragment.hasPrefix(Self.serverFragmentPrefix),
+           let path = components.percentEncodedPath.range(of: "/Items/", options: .backwards).map({ String(components.percentEncodedPath[$0.lowerBound...]) }) {
+            return "emby-server:\(fragment.dropFirst(Self.serverFragmentPrefix.count))\(path)?\(components.percentEncodedQuery ?? "")"
         }
         return components.string ?? url.absoluteString
     }
