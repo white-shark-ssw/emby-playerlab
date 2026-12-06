@@ -57,6 +57,8 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
     private var keyframeIndexRetrySession: TransportDataSession?
     private var keyframeIndexRetryContentLength: Int64 = 0
     private var keyframeIndex: OnePlayerKeyframeIndex?
+    private let asrClock = PlaybackASRClock()
+    private var asrProbe: PlaybackASRProbe?
     private static let keyframeIndexRetryDelays: [TimeInterval] = [1, 2, 4, 8, 16]
     private static let keyframeLookupBudgetMs: Double = 20
     private static let pictureInPictureKeyframeLookupBudgetMs: Double = 150
@@ -999,6 +1001,8 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         keyframeIndexRetrySession = nil
         keyframeIndexRetryContentLength = 0
         keyframeIndex = nil
+        asrProbe?.cancel()
+        asrProbe = nil
         pendingRendererLayout = nil
         streamPrepareTask?.cancel()
         streamPrepareTask = nil
@@ -1225,6 +1229,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             frameHealthChain &+= 1
             scheduleFrameHealthSample(handle: handle, chain: frameHealthChain, previous: nil)
             if let session = sharedTransportSession, let bridge = streamBridge { startKeyframeIndexSupport(session: session, contentLength: bridge.contentLength) }
+            startASRProbeIfEnabled(handle: handle)
             emitOnMain()
         case MPV_EVENT_VIDEO_RECONFIG:
             logVideoOutputGeometry(handle: handle, reason: "video-reconfig")
@@ -1344,6 +1349,25 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         attemptKeyframeIndexBuild(generation: generation)
     }
 
+    /// AI 字幕阶段 1 验证：设置打开时，用只读缓存的旁路读取器识别接下来 5 分钟音频，只写日志。
+    private func startASRProbeIfEnabled(handle: OpaquePointer) {
+        asrProbe?.cancel()
+        asrProbe = nil
+        guard AISubtitleSettings.validationEnabled else { return }
+        guard let session = sharedTransportSession, let bridge = streamBridge else {
+            DiagnosticsLogger.shared.playback("PlaybackASR", "skip reason=no-shared-transport-session")
+            return
+        }
+        var position = Double(0)
+        if getProperty(handle: handle, name: "time-pos", format: MPV_FORMAT_DOUBLE, value: &position) >= 0, position.isFinite { asrClock.update(position) }
+        let ffIndex = getStringProperty(handle: handle, name: "current-tracks/audio/ff-index").flatMap(Int32.init)
+        let language = getStringProperty(handle: handle, name: "current-tracks/audio/lang")
+        DiagnosticsLogger.shared.playback("PlaybackASR", "scheduled ffIndex=\(ffIndex.map(String.init) ?? "nil") lang=\(language ?? "nil") bytes=\(bridge.contentLength) size=\(integerProperty(handle: handle, name: "width"))x\(integerProperty(handle: handle, name: "height"))")
+        let probe = PlaybackASRProbe(session: session, contentLength: bridge.contentLength, audioStreamIndex: ffIndex, audioLanguage: language, clock: asrClock)
+        asrProbe = probe
+        probe.start()
+    }
+
     private func attemptKeyframeIndexBuild(generation: UInt64) {
         guard !isStopping, keyframeIndexGeneration == generation, keyframeIndex == nil, keyframeIndexTask == nil, let session = keyframeIndexRetrySession, keyframeIndexRetryContentLength > 0 else { return }
         keyframeIndexRetryWorkItem?.cancel()
@@ -1415,6 +1439,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             var value = Double(0)
             if getProperty(handle: handle, name: name, format: MPV_FORMAT_DOUBLE, value: &value) >= 0, value.isFinite {
                 snapshot.position = value
+                asrClock.update(value)
                 rebuildBufferedRange()
                 let now = CACurrentMediaTime()
                 if pendingSeek != nil || now - lastPositionEmission >= 0.25 {

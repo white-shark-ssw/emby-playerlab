@@ -442,6 +442,15 @@ actor UnifiedMediaTransportSession: TransportDataSession {
         return data
     }
 
+    /// Side reader (AI subtitles): waits up to `timeout` for bytes the playback path fetches anyway.
+    /// Unlike every other read it installs no demand, refill, seek priority or playback-byte authority.
+    func readCachedPassively(offset: Int64, length: Int, timeout: TimeInterval) async -> Data? {
+        guard !stopped, length > 0, offset >= 0, let resolved = resource, let store else { return nil }
+        guard offset < resolved.contentLength else { return Data() }
+        let requested = min(length, Int(resolved.contentLength - offset))
+        return try? await store.readWhenAvailable(offset: offset, maximumLength: requested, timeout: timeout)
+    }
+
     @discardableResult
     private func enqueueKeyframeMetadataRefill(offset: Int64, requested: Int, resource: TransportResolvedResource) -> Range<Int64>? {
         guard !stopped, let store, requested > 0, offset >= 0, offset < resource.contentLength else { return nil }

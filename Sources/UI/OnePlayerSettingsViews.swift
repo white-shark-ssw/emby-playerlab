@@ -87,6 +87,8 @@ struct OnePlayerServerSettingsView: View {
                         OnePlayerSettingsDivider()
                         NavigationLink(destination: PlayerSettingsView()) { OnePlayerSettingsRow("播放设置", systemImage: "play.rectangle") }
                         OnePlayerSettingsDivider()
+                        NavigationLink(destination: AISubtitleSettingsView()) { OnePlayerSettingsRow("AI 字幕", systemImage: "captions.bubble") }
+                        OnePlayerSettingsDivider()
                         NavigationLink(destination: CacheSettingsView()) { OnePlayerSettingsRow("缓存管理", systemImage: "internaldrive") }
                         OnePlayerSettingsDivider()
                         NavigationLink(destination: LogSettingsView()) { OnePlayerSettingsRow("日志", systemImage: "doc.text") }

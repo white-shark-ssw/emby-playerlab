@@ -4,9 +4,9 @@
   - 片子没有字幕时，在手机本地识别对白生成原文，再翻译成中文；
   - 片子只有外文文字字幕时，直接把它翻译成中文；
   - 字幕要领先播放进度准备好，看不出延迟；播 4K 时不能引起掉帧。
-- 分支 / PR：`feat/ai-subtitles`（未开）
-- Build / 版本：开工后在 STATUS 占号
-- 证据等级：仅规划（2026-12-06 与用户讨论确定，用户本人的 Claude 起草）
+- 分支 / PR：`feat/ai-subtitles`
+- Build / 版本：阶段 1 验证包 0.15.92 / Build384
+- 证据等级：阶段 1 代码已写（规划 2026-12-06 与用户讨论确定）
 - 负责人 / 工具：同事的 Claude
 
 ## 用户已确定
@@ -58,6 +58,11 @@
 3. **外文字幕翻译**：先做外挂文字字幕（整个文件一次性翻完），再做内嵌文字字幕（复用旁路读取器）。验收：带英文或日文字幕、没有中文的片子能出中文。
 4. **上传回 Emby**（最后做，先验证接口）。
 
+## 进展与结论
+- **sherpa-onnx 接入（2026-12-06 核实）**：用本地 SwiftPM 包 `Packages/SherpaOnnxKit`，引用官方 v2.0.3 静态 xcframework（对象 minos 13.0）+ 它构建时用的 onnxruntime 1.28.2 静态 xcframework（minos 13.0）。上游 Package.swift 依赖的 onnxruntime-libs 1.28.1 二进制是 minos 15.1，会让 App 超过 iOS 15.0，所以没用上游包。两个库都不含 FFmpeg；与 MPVKit 1.0.0 全部静态库比对导出符号，除 libc++ 模板实例外无重名。Swift 侧直接调 C API（`SherpaOnnxC`），没有拷官方 2700 行的封装。
+- **旁路读取器**：`UnifiedMediaTransportSession.readCachedPassively` 只在 Session Cache 的存储上等字节（`readWhenAvailable`），不登记需求、不补洞、不调 prioritize / confirm。FFmpeg AVIO 的 seek 只改游标；开局 seek 用 `av_seek_frame(-1, …)` 走容器索引。播放位置跳变（>5 s）就从新位置重开一轮；播放超过读取器 3 s 视为跟不上，结束并记录。
+- 阶段 1 入口：设置 → AI 字幕 → “播放时运行识别验证”，模型在同页手动下载（hf-mirror 优先，再 huggingface；VAD 走 GitHub Release），下载后校验大小和 SHA-256。日志类别 `PlaybackASR`，每句一行（原文、实时率、领先秒数、内存），每 30 秒和结束各一行汇总。
+
 ## 否决过的方案
 - 在 Emby 服务器端生成字幕：要先通过 STRM 把整片拉到 NAS，违反硬约束，也做不到实时。
 - 每种语言一个识别模型（Rex 的做法）：体积大，SenseVoice 一个模型就能覆盖主要语言。
@@ -67,4 +72,4 @@
 - 用 Emby 接口提取内嵌字幕：STRM 片源会让 NAS 拉流。
 
 ## 下一步
-开 `feat/ai-subtitles`，在 STATUS 登记并占 Build 号，从阶段 1 开始：先核实 sherpa-onnx iOS 产物的最低系统版本和集成方式（SwiftPM 或 xcframework），再做“只读缓存的低优先级音频旁路读取器 + SenseVoice”验证包。显示方式（上面的 A / B）在阶段 2 开工时定。
+Build384 出包后真机验证：下载模型、打开验证开关、播 4K 片 5 分钟以上，导出播放日志看 `PlaybackASR` 汇总（RTF ≤ 0.3、memoryWarnings=0）、`MPVFrameHealth` 丢帧与关开关时对比、Transport 有无反复取消重连。不达标就停下来和用户讨论。显示方式（上面的 A / B）在阶段 2 开工时定。

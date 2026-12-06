@@ -1,0 +1,135 @@
+import Foundation
+#if canImport(SherpaOnnxKit)
+import SherpaOnnxKit
+
+struct SpeechRecognitionResult {
+    let text: String
+    let language: String
+}
+
+/// Copies Swift strings into C strings that stay valid until `release()`; sherpa-onnx copies config strings on create.
+private final class CStringArena {
+    private var pointers: [UnsafeMutablePointer<CChar>] = []
+
+    func make(_ value: String) -> UnsafePointer<CChar> {
+        let pointer = strdup(value)!
+        pointers.append(pointer)
+        return UnsafePointer(pointer)
+    }
+
+    func release() {
+        pointers.forEach { free($0) }
+        pointers.removeAll()
+    }
+
+    deinit { release() }
+}
+
+/// sherpa-onnx offline recognizer built from a catalog entry. Not thread-safe: one instance per side-reader run.
+final class SherpaOfflineSpeechRecognizer {
+    private let recognizer: OpaquePointer
+
+    init(descriptor: SpeechModelDescriptor, numThreads: Int32) throws {
+        guard let kind = descriptor.kind, let tokens = descriptor.tokensFileName else { throw SherpaSpeechError.unsupported(descriptor.id) }
+        let directory = SpeechModelStore.directory(for: descriptor)
+        let arena = CStringArena()
+        defer { arena.release() }
+
+        var config = SherpaOnnxOfflineRecognizerConfig()
+        config.feat_config.sample_rate = 16_000
+        config.feat_config.feature_dim = 80
+        config.decoding_method = arena.make("greedy_search")
+        config.model_config.tokens = arena.make(directory.appendingPathComponent(tokens).path)
+        config.model_config.num_threads = numThreads
+        config.model_config.provider = arena.make("cpu")
+        switch kind {
+        case .senseVoice:
+            config.model_config.sense_voice.model = arena.make(directory.appendingPathComponent(descriptor.modelFileName).path)
+            config.model_config.sense_voice.language = arena.make("auto")
+            config.model_config.sense_voice.use_itn = 1
+        case .whisper, .paraformer:
+            throw SherpaSpeechError.unsupported(descriptor.id)
+        }
+        guard let created = SherpaOnnxCreateOfflineRecognizer(&config) else { throw SherpaSpeechError.createFailed(descriptor.id) }
+        recognizer = created
+    }
+
+    deinit { SherpaOnnxDestroyOfflineRecognizer(recognizer) }
+
+    func recognize(_ samples: UnsafeBufferPointer<Float>) -> SpeechRecognitionResult {
+        guard let stream = SherpaOnnxCreateOfflineStream(recognizer) else { return SpeechRecognitionResult(text: "", language: "") }
+        defer { SherpaOnnxDestroyOfflineStream(stream) }
+        SherpaOnnxAcceptWaveformOffline(stream, 16_000, samples.baseAddress, Int32(samples.count))
+        SherpaOnnxDecodeOfflineStream(recognizer, stream)
+        guard let result = SherpaOnnxGetOfflineStreamResult(stream) else { return SpeechRecognitionResult(text: "", language: "") }
+        defer { SherpaOnnxDestroyOfflineRecognizerResult(result) }
+        let text = result.pointee.text.map { String(cString: $0) } ?? ""
+        let language = result.pointee.lang.map { String(cString: $0) } ?? ""
+        return SpeechRecognitionResult(text: text, language: language)
+    }
+}
+
+struct SpeechSegment {
+    /// Sample index (16 kHz) since the detector was created.
+    let startSample: Int64
+    let samples: [Float]
+}
+
+/// Silero VAD: splits a continuous 16 kHz mono stream at pauses into sentence-sized segments.
+final class SherpaVoiceActivityDetector {
+    static let windowSize = 512
+    private let detector: OpaquePointer
+
+    init(descriptor: SpeechModelDescriptor, maxSpeechSeconds: Float) throws {
+        let arena = CStringArena()
+        defer { arena.release() }
+        var config = SherpaOnnxVadModelConfig()
+        config.silero_vad.model = arena.make(SpeechModelStore.directory(for: descriptor).appendingPathComponent(descriptor.modelFileName).path)
+        config.silero_vad.threshold = 0.5
+        config.silero_vad.min_silence_duration = 0.3
+        config.silero_vad.min_speech_duration = 0.25
+        config.silero_vad.window_size = Int32(Self.windowSize)
+        config.silero_vad.max_speech_duration = maxSpeechSeconds
+        config.sample_rate = 16_000
+        config.num_threads = 1
+        config.provider = arena.make("cpu")
+        guard let created = SherpaOnnxCreateVoiceActivityDetector(&config, 60) else { throw SherpaSpeechError.createFailed(descriptor.id) }
+        detector = created
+    }
+
+    deinit { SherpaOnnxDestroyVoiceActivityDetector(detector) }
+
+    /// `samples.count` must be `windowSize`.
+    func accept(_ samples: UnsafeBufferPointer<Float>) {
+        SherpaOnnxVoiceActivityDetectorAcceptWaveform(detector, samples.baseAddress, Int32(samples.count))
+    }
+
+    func flush() { SherpaOnnxVoiceActivityDetectorFlush(detector) }
+
+    func popSegments() -> [SpeechSegment] {
+        var segments: [SpeechSegment] = []
+        while SherpaOnnxVoiceActivityDetectorEmpty(detector) == 0 {
+            if let segment = SherpaOnnxVoiceActivityDetectorFront(detector) {
+                let count = Int(segment.pointee.n)
+                let samples = count > 0 && segment.pointee.samples != nil ? Array(UnsafeBufferPointer(start: segment.pointee.samples, count: count)) : []
+                segments.append(SpeechSegment(startSample: Int64(segment.pointee.start), samples: samples))
+                SherpaOnnxDestroySpeechSegment(segment)
+            }
+            SherpaOnnxVoiceActivityDetectorPop(detector)
+        }
+        return segments
+    }
+}
+
+enum SherpaSpeechError: LocalizedError {
+    case unsupported(String)
+    case createFailed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unsupported(let id): return "暂不支持的识别模型：\(id)"
+        case .createFailed(let id): return "识别模型加载失败：\(id)"
+        }
+    }
+}
+#endif
