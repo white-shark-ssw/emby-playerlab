@@ -24,13 +24,13 @@
 - **2026-12-06 合并**：播放器双指缩放画面——捏合缩放 / 缩放后拖动 / 记住缩放大小 / 顶部百分比标识一键重置（PR #317，`1f2fd4b`，Build370 真机通过，合并版 0.15.87 / Build376）。
 - **2026-12-06 合并**：同一服务器多条线路共用图片 / 视频缓存，缓存键按 Server ID 而非线路地址（PR #320，`a28a18e`，Build375 真机通过；合并后 main 为 0.15.88 / Build376）。
 - **2026-12-06 合并**：恢复被 #314 合并冲掉的 App 图标构建配置（织线备用图标、TrollStore entitlements 重签脚本；PR #321，`cd3c57a`，Build378 包已核对）。
+- **2026-12-06 合并**：冷启动起播提速——302 解析复用 Emby 连接、空闲 lane 预建 CDN 连接、紧急对冲误取消修复（PR #318，`a4314f2`，Build374 真机：解析 0.4–4.2 s → 0.1–0.7 s；Build377 续播场景未单独真机验证）。
 - 下一个可用 Build 号：**383**（占号时在下表登记，并把这里加一）。
 
 ## 进行中任务
 
 | 任务文件 | 分支 / PR | 负责人 / 工具 | 已占 Build | 状态 |
 |---|---|---|---|---|
-| `tasks/startup-latency.md` | `claude/project-thread-ko2vbh` | Claude | Build371, 374, 377 | 进行中：冷启动起播提速（302 复用连接、空闲 lane 预建连、对冲误取消修复） |
 | `tasks/background-pip.md` | `claude/project-thread-liyahs` | Claude | Build373, 379, 381 | 进行中：挂起自动暂停 / 回前台自动播放失效修复 + 自动画中画 |
 | `tasks/home-refresh-spinner.md` | `claude/project-thread-ghsc5o` | Claude | Build380, 382 | 进行中：关闭轮播后首页下拉刷新看不到转圈 |
 | `tasks/aether-multi-engine-comparison.md` | 见任务文件 | — | Build235（未出包） | 暂停中，自 2026-08 起未推进 |
