@@ -23,7 +23,7 @@
 
 | 任务文件 | 分支 / PR | 负责人 / 工具 | 已占 Build | 状态 |
 |---|---|---|---|---|
-| `tasks/app-icons.md` | `claude/project-thread-d5snbe` | Claude | Build358 | 进行中：外观设置可切换预设 App 图标 |
+| `tasks/app-icons.md` | `claude/project-thread-d5snbe` | Claude | Build358–359 | 进行中：外观设置可切换预设 App 图标 |
 | `tasks/search-glass-placeholder.md` | `claude/project-thread-8nvz0o` | Claude | Build359 | 进行中：搜索框/历史胶囊毛玻璃 + 全局封面占位图 |
 | `tasks/aether-multi-engine-comparison.md` | 见任务文件 | — | Build235（未出包） | 暂停中，自 2026-08 起未推进 |
 
