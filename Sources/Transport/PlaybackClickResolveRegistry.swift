@@ -10,22 +10,24 @@ final class PlaybackClickResolveRegistry: @unchecked Sendable {
 
     private let lock = NSLock()
     private var entries: [String: Entry] = [:]
-    private let ttl: TimeInterval = 10
+    // 与详情页 PlaybackInfo 的 60 秒复用窗口对齐：详情页提前解析的结果在点击时仍可接上。
+    private let ttl: TimeInterval = 60
 
     private init() {}
 
-    func arm(source: ResolvedPlaybackSource) {
+    func arm(source: ResolvedPlaybackSource, reason: String = "click") {
         let key = Self.key(for: source)
         lock.lock()
         purgeExpiredLocked(now: Date())
-        if entries[key] != nil {
+        if let existing = entries[key] {
             lock.unlock()
+            DiagnosticsLogger.shared.playback("StartupFastPath", "\(reason) transport resolve reused item=\(source.itemId) ageMs=\(Int(Date().timeIntervalSince(existing.createdAt) * 1000))")
             return
         }
         let task = Task(priority: .userInitiated) { try await RedirectResolver().resolveNetwork(source: source) }
         entries[key] = Entry(createdAt: Date(), task: task)
         lock.unlock()
-        DiagnosticsLogger.shared.playback("StartupFastPath", "click transport resolve armed item=\(source.itemId) range=0-0")
+        DiagnosticsLogger.shared.playback("StartupFastPath", "\(reason) transport resolve armed item=\(source.itemId) range=0-0")
     }
 
     func task(for source: ResolvedPlaybackSource) -> Task<TransportResolvedResource, Error>? {

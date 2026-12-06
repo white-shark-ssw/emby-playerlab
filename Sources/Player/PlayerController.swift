@@ -71,6 +71,9 @@ final class PlayerController: ObservableObject {
     private var initialResumePlaybackBaseline: Double?
     private var lastTransportPlaybackReportPosition: Double = -1
     private var lastTransportPlaybackReportAt = Date.distantPast
+    private let createdAt = CACurrentMediaTime()
+    private var engineActivatedAt: CFTimeInterval?
+    private var startupFirstPlayingLogged = false
 
     var ksAVIOView: UIView? {
         #if canImport(KSPlayer)
@@ -195,6 +198,7 @@ final class PlayerController: ObservableObject {
 
     private func startEngine(at startPosition: Double) {
         let position = max(0, startPosition)
+        if engineActivatedAt == nil { engineActivatedAt = CACurrentMediaTime() }
         displayedPosition = position
         prematureEOFRecovery.reset()
         initialResumeConfirmationPending = position > 0.5
@@ -609,6 +613,7 @@ final class PlayerController: ObservableObject {
                 self.updateVerifiedBufferedRanges(from: value)
                 self.updatePlaybackBufferState(from: value)
                 self.logBufferTimelineIfNeeded(value)
+                self.logStartupFirstPlayingIfNeeded(value)
                 self.reportPlaybackClockToTransportIfNeeded(value)
                 if self.engineTransitionAwaitingFirstSnapshot {
                     self.engineTransitionAwaitingFirstSnapshot = false
@@ -655,6 +660,14 @@ final class PlayerController: ObservableObject {
                 DiagnosticsLogger.shared.log("Seek", "engine=\(self.engineKind.title) target=\(result.target) actual=\(actualText) bufferHit=\(result.bufferHit) completionMs=\(result.completionLatencyMs) measurement=\(result.measurement)")
             }
         }
+    }
+
+    // 起播总耗时：播放器创建（≈点击）到引擎首次报告“在播且不缓冲”。分段明细见 StartupFastPath / TransportResolveHop / MPVSeekLanding。
+    private func logStartupFirstPlayingIfNeeded(_ value: PlayerSnapshot) {
+        guard !startupFirstPlayingLogged, let activatedAt = engineActivatedAt, value.isPlaying, !value.isBuffering else { return }
+        startupFirstPlayingLogged = true
+        let now = CACurrentMediaTime()
+        DiagnosticsLogger.shared.playback("StartupTimeline", "first-playing item=\(source.itemId) engine=\(engineKind.title) totalMs=\(Int((now - createdAt) * 1000)) beforeEngineMs=\(Int((activatedAt - createdAt) * 1000)) engineMs=\(Int((now - activatedAt) * 1000)) position=\(String(format: "%.3f", value.position)) rendered=\(value.renderedPosition.map { String(format: "%.3f", $0) } ?? "nil")")
     }
 
     private func reportPlaybackClockToTransportIfNeeded(_ value: PlayerSnapshot) {

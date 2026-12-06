@@ -859,6 +859,7 @@ struct EmbyMediaDetailView: View {
         DetailHaptics.selection()
         showRawMediaPath = false
         model.selectedMediaSourceID = source.id
+        model.prewarmPlaybackResolve()
     }
 
     // 抽屉只接收预先算好的文字，不持有详情页的 model，拖动换档时不会连带详情页重算。
@@ -1645,10 +1646,18 @@ final class EmbyMediaDetailViewModel: ObservableObject {
             mediaMetadataItem = mediaItem
             mediaPlaySessionId = info.playSessionId
             mediaPlaybackInfoLoadedAt = Date()
+            prewarmPlaybackResolve()
         } catch {
             if isEmbyRequestCancellation(error) || Task.isCancelled { throw CancellationError() }
             DiagnosticsLogger.shared.log("EmbyDetail", "media metadata failed: \(error.localizedDescription)")
         }
+    }
+
+    /// 拿到 PlaybackInfo 就提前走一遍 302 解析，点击播放时直接接上；版本和 PlaySessionId 与 play() 复用缓存时一致。
+    func prewarmPlaybackResolve() {
+        guard let mediaItem = mediaMetadataItem, let mediaSource = selectedMediaSource,
+              let source = try? client.resolvePlaybackSource(itemId: mediaItem.id, itemName: mediaItem.name, mediaSource: mediaSource, playSessionId: mediaPlaySessionId) else { return }
+        PlaybackClickResolveRegistry.shared.arm(source: source, reason: "detail")
     }
 
     func toggleFavorite() {

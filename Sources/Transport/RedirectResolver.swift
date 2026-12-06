@@ -1,4 +1,5 @@
 import Foundation
+import QuartzCore
 
 final class RedirectCaptureDelegate: NSObject, URLSessionTaskDelegate {
     private let initialOrigin: URL
@@ -54,6 +55,18 @@ final class RedirectCaptureDelegate: NSObject, URLSessionTaskDelegate {
         completionHandler(sanitized)
     }
 
+    // 每一跳（Emby → 302 → CDN）的 DNS / 建连 / TLS / 等待首字节耗时，用来区分慢在服务器生成直链还是慢在建连。
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        for (index, item) in metrics.transactionMetrics.enumerated() {
+            func ms(_ start: Date?, _ end: Date?) -> String {
+                guard let start, let end else { return "-" }
+                return String(Int(end.timeIntervalSince(start) * 1000))
+            }
+            let status = (item.response as? HTTPURLResponse)?.statusCode ?? 0
+            DiagnosticsLogger.shared.playback("TransportResolveHop", "hop=\(index) host=\(item.request.url?.host ?? "?") status=\(status) reused=\(item.isReusedConnection) dnsMs=\(ms(item.domainLookupStartDate, item.domainLookupEndDate)) connectMs=\(ms(item.connectStartDate, item.connectEndDate)) tlsMs=\(ms(item.secureConnectionStartDate, item.secureConnectionEndDate)) waitMs=\(ms(item.requestStartDate, item.responseStartDate)) totalMs=\(ms(item.fetchStartDate, item.responseEndDate)) proto=\(item.networkProtocolName ?? "?")")
+        }
+    }
+
     private static func sameOrigin(_ lhs: URL, _ rhs: URL) -> Bool {
         lhs.scheme?.lowercased() == rhs.scheme?.lowercased()
             && lhs.host?.lowercased() == rhs.host?.lowercased()
@@ -78,8 +91,9 @@ struct RedirectResolver {
             DiagnosticsLogger.shared.playback("StartupFastPath", "transport resolve joined click-prewarm item=\(source.itemId)")
             do { return try await task.value }
             catch {
+                // 详情页提前解析可能早于点击数十秒，那次失败（如网络切换）不代表现在也失败，重新解析一次。
                 PlaybackClickResolveRegistry.shared.discard(source: source)
-                throw error
+                DiagnosticsLogger.shared.playback("StartupFastPath", "prewarm resolve failed item=\(source.itemId) error=\(error.localizedDescription) action=resolve-again")
             }
         }
         return try await resolveNetwork(source: source)
@@ -105,7 +119,9 @@ struct RedirectResolver {
         source.headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
 
         let delegate = RedirectCaptureDelegate(initialOrigin: source.url)
+        let began = CACurrentMediaTime()
         let (_, response) = try await session.data(for: request, delegate: delegate)
+        let elapsedMs = Int((CACurrentMediaTime() - began) * 1000)
         guard let http = response as? HTTPURLResponse, let finalURL = http.url else {
             throw MediaTransportError.invalidResponse
         }
@@ -128,7 +144,7 @@ struct RedirectResolver {
 
         DiagnosticsLogger.shared.log(
             "TransportResolve",
-            "status=\(http.statusCode) redirects=\(delegate.redirects.count) bytes=\(contentLength) range=\(acceptsRanges) looksLike115=\(looksLike115)"
+            "status=\(http.statusCode) redirects=\(delegate.redirects.count) bytes=\(contentLength) range=\(acceptsRanges) looksLike115=\(looksLike115) ms=\(elapsedMs)"
         )
 
         var finalHeaders = delegate.latestHeaders.isEmpty ? source.headers : delegate.latestHeaders
