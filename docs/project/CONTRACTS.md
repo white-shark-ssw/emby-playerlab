@@ -26,6 +26,11 @@
 - 已知限制：在关键帧间隔长的片源上（例如 4K HEVC，间隔可达约 9 秒），智能模式停手后会有 1–3 秒的可见回跳。这是“立即出画面 + 落点准确”的固有代价，换播放引擎也无法消除。`vd-lavc-framedrop=nonref` 在 VideoToolbox 硬解下对校准提速无可见效果，已撤回，不要重试。
 - 音量手势松手时上报最后写入的目标值，不读取尚未生效的 `outputVolume`。（Build307 真机通过）
 
+## 双指缩放画面（Build370 真机通过，PR #317 合并版 Build376）
+
+- 缩放 / 拖动只是 SwiftUI `scaleEffect + offset` 显示变换（`PlayerVideoZoomEffect` ViewModifier），不改 surface bounds、不触发 MPV 重新布局、不碰 CAMetalLayer；捏合与双指拖动在 `PlaybackGestureOverlay` 里同时识别，共用 `GestureOwner.zoom`，与单指手势互斥。范围 50%–500%，松手离 100% 不到 4% 吸回。
+- 设置“双指”：缩放画面 / 缩放后拖动 / 记住缩放大小（只记倍数，默认关）/ 单击重置画面。顶部“⤡ 百分比”标识只在调整过后出现，随控制层自动隐藏时间消失，点击一键重置。（Build370 真机通过）
+
 ## 音轨 / 字幕 🔒（Build344）
 
 - MPV 轨道以 `track-list` + `aid`/`sid` 为准，切换后读回确认；内嵌轨道按 `ff-index` 对应 Emby `MediaStream`，主标题用 `DisplayTitle`，副标题用轨道名。Emby 外挂文字字幕（srt/ass/ssa/vtt）在 `file-loaded` 时 `sub-add auto` 挂载，不默认选中。
