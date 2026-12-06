@@ -7,30 +7,29 @@ struct EmbyPosterLandingHeaderInput {
     let showsRecommendations: Bool
     let onHistory: (String) -> Void
     let onClearHistory: () -> Void
-    var height: CGFloat { (history.isEmpty ? 0 : 70) + (showsRecommendations ? (history.isEmpty ? 34 : 58) : 0) }
+    var height: CGFloat { (history.isEmpty ? 0 : 66) + (showsRecommendations ? (history.isEmpty ? 34 : 58) : 0) }
 }
 
-// Same frosted capsule as the floating Dock.
+// Same translucent card surface as the server page search field (`onePlayerCard`).
 private final class EmbyPosterHistoryCell: UICollectionViewCell {
-    static let font = UIFont.systemFont(ofSize: 14)
+    static let font = UIFont.systemFont(ofSize: 13)
     let label = UILabel()
-    private let glass = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
     override init(frame: CGRect) {
         super.init(frame: frame)
         label.font = Self.font; label.textColor = .label; label.lineBreakMode = .byTruncatingTail; label.textAlignment = .center
-        glass.isUserInteractionEnabled = false; glass.clipsToBounds = true; glass.layer.cornerCurve = .continuous; glass.layer.borderWidth = 0.5
-        contentView.addSubview(glass); contentView.addSubview(label); applyHairline()
+        contentView.backgroundColor = OnePlayerSurface.cardFill; contentView.layer.cornerCurve = .continuous; contentView.layer.borderWidth = 0.75
+        contentView.addSubview(label); applyStroke()
         isAccessibilityElement = true; accessibilityTraits = .button
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override var isHighlighted: Bool { didSet { contentView.alpha = isHighlighted ? 0.6 : 1 } }
     override func layoutSubviews() {
         super.layoutSubviews()
-        glass.frame = contentView.bounds; glass.layer.cornerRadius = contentView.bounds.height / 2
-        label.frame = contentView.bounds.insetBy(dx: 14, dy: 0)
+        contentView.layer.cornerRadius = contentView.bounds.height / 2
+        label.frame = contentView.bounds.insetBy(dx: 12, dy: 0)
     }
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) { super.traitCollectionDidChange(previousTraitCollection); applyHairline() }
-    private func applyHairline() { glass.layer.borderColor = OnePlayerSurface.hairline.resolvedColor(with: traitCollection).cgColor }
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) { super.traitCollectionDidChange(previousTraitCollection); applyStroke() }
+    private func applyStroke() { contentView.layer.borderColor = OnePlayerSurface.cardStroke.resolvedColor(with: traitCollection).cgColor }
 }
 
 final class EmbyPosterLandingHeader: UICollectionReusableView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
@@ -70,8 +69,8 @@ final class EmbyPosterLandingHeader: UICollectionReusableView, UICollectionViewD
         super.layoutSubviews()
         historyTitle.frame = CGRect(x: 16, y: 0, width: max(0, bounds.width - 78), height: 30)
         clear.frame = CGRect(x: bounds.width - 46, y: 0, width: 30, height: 30)
-        historyList.frame = CGRect(x: 0, y: 38, width: bounds.width, height: 32)
-        recommendationTitle.frame = CGRect(x: 16, y: input?.history.isEmpty == false ? 94 : 0, width: max(0, bounds.width - 32), height: 24)
+        historyList.frame = CGRect(x: 0, y: 38, width: bounds.width, height: 28)
+        recommendationTitle.frame = CGRect(x: 16, y: input?.history.isEmpty == false ? 90 : 0, width: max(0, bounds.width - 32), height: 24)
     }
     @objc private func clearHistory() { input?.onClearHistory() }
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { input?.history.count ?? 0 }
@@ -83,7 +82,7 @@ final class EmbyPosterLandingHeader: UICollectionReusableView, UICollectionViewD
     func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
         let term = input?.history[indexPath.item] ?? ""
         let measured = (term as NSString).size(withAttributes: [.font: EmbyPosterHistoryCell.font]).width
-        return CGSize(width: min(max(52, ceil(measured) + 28), max(52, bounds.width - 32)), height: 32)
+        return CGSize(width: min(max(48, ceil(measured) + 24), max(48, bounds.width - 32)), height: 28)
     }
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: false)

@@ -55,12 +55,6 @@ enum OnePlayerSurface {
 extension View {
     func onePlayerBackdrop() -> some View { background(OnePlayerBackdrop().ignoresSafeArea()) }
 
-    /// Same frosted capsule as the floating Dock, for inputs and chips.
-    func onePlayerGlassCapsule() -> some View {
-        background(Capsule().fill(.ultraThinMaterial))
-            .overlay(Capsule().strokeBorder(Color(uiColor: OnePlayerSurface.hairline), lineWidth: 0.5))
-    }
-
     func onePlayerCard(cornerRadius: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         return background(Color(uiColor: OnePlayerSurface.cardFill))

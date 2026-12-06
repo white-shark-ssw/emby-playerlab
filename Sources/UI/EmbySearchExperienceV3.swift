@@ -330,10 +330,10 @@ struct V3EmbyGlobalSearchView: View {
 
     private var searchField: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.system(size: 16)).foregroundColor(.secondary)
+            Image(systemName: "magnifyingglass").font(.system(size: 15)).foregroundColor(.secondary)
             TextField("搜索", text: $searchText)
                 .focused($searchFieldFocused)
-                .font(.system(size: 16))
+                .font(.subheadline)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
@@ -346,9 +346,9 @@ struct V3EmbyGlobalSearchView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 14)
-        .frame(height: 42)
-        .onePlayerGlassCapsule()
+        .padding(.horizontal, 12)
+        .frame(height: 36)
+        .onePlayerCard(cornerRadius: 10)
     }
 
     private var searchLanding: some View {
