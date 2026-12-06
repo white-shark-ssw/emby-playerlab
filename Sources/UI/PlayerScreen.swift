@@ -30,7 +30,6 @@ struct PlayerScreen: View {
 
 private struct PlayerSessionScreen: View {
     @Environment(\.presentationMode) private var presentationMode
-    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var controller: PlayerController
     @StateObject private var sessionOverrides: PlaybackSessionOverrides
     @StateObject private var pictureInPictureController: PlayerPictureInPictureController
@@ -48,6 +47,7 @@ private struct PlayerSessionScreen: View {
     @AppStorage(PlayerPreferenceKeys.independentBrightnessValue) private var independentBrightnessValue = 0.5
     @AppStorage(PlayerPreferenceKeys.pauseWhenBackgrounded) private var pauseWhenBackgrounded = true
     @AppStorage(PlayerPreferenceKeys.resumeWhenForegrounded) private var resumeWhenForegrounded = false
+    @AppStorage(PlayerPreferenceKeys.autoPictureInPicture) private var autoPictureInPicture = false
     @AppStorage(PlayerPreferenceKeys.controlsAutoHideSeconds) private var controlsAutoHideSeconds = 3.0
     @AppStorage(PlayerPreferenceKeys.autoLoadNextEpisode) private var autoLoadNextEpisode = true
     @AppStorage(PlayerPreferenceKeys.pinchZoomEnabled) private var pinchZoomEnabled = true
@@ -75,7 +75,8 @@ private struct PlayerSessionScreen: View {
     @State private var initialOrientationWorkItem: DispatchWorkItem?
     @State private var closeDismissWorkItem: DispatchWorkItem?
     @State private var originalScreenBrightness: CGFloat?
-    @State private var wasAutoPausedForBackground = false
+    @State private var backgroundVideoSuspended = false
+    @State private var resumeCandidateAfterBackground = false
     @State private var audioInterruptionActive = false
     @State private var gestureResetGeneration = 0
     @State private var bufferingDownloadSpeed: Double = 0
@@ -206,7 +207,7 @@ private struct PlayerSessionScreen: View {
             episodePanelPresented = false
             if !isClosing && !isSwitchingEpisode { AppOrientationCoordinator.shared.restoreMainInterfaceOrientation() }
             resetTransientInteractions(reason: isSwitchingEpisode ? "episode-switch" : "disappear")
-            wasAutoPausedForBackground = false
+            resumeCandidateAfterBackground = false
             pictureInPictureController.stopAndDetach()
             restoreOriginalBrightnessIfNeeded()
             DiagnosticsLogger.shared.app("PlayerLifecycle", "onDisappear immediate stop closing=\(isClosing) episodeSwitch=\(isSwitchingEpisode)")
@@ -218,11 +219,14 @@ private struct PlayerSessionScreen: View {
                 applyPresentationPreferences()
                 scheduleControlsHide()
             } else { showControls(autoHide: false) }
+            syncAutomaticPictureInPicture(reason: "playing-changed")
         }
+        .onChange(of: controller.snapshot.isBuffering) { _ in syncAutomaticPictureInPicture(reason: "buffering-changed") }
         .onChange(of: controller.snapshot.didReachEnd) { didReachEnd in handleNaturalEndChange(didReachEnd) }
         .onChange(of: controller.engineKind) { kind in
             if !PlayerCapabilities.resolve(for: kind).supportsPictureInPicture { pictureInPictureController.stopAndDetach() }
             if playbackStarted { applyPresentationPreferences() }
+            syncAutomaticPictureInPicture(reason: "engine-changed")
         }
         .onChange(of: displayRefreshMonitor.framesPerSecond) { _ in
             if playbackStarted { applyPresentationPreferences() }
@@ -234,7 +238,12 @@ private struct PlayerSessionScreen: View {
             if playbackStarted { applyPresentationPreferences() }
         }
         .onChange(of: pictureInPictureController.isActive) { _ in updateIndependentBrightnessForPlaybackContext() }
-        .onChange(of: scenePhase) { phase in handleScenePhase(phase) }
+        .onChange(of: autoPictureInPicture) { _ in syncAutomaticPictureInPicture(reason: "setting-changed") }
+        .onChange(of: pictureInPictureController.sessionResetCount) { _ in syncAutomaticPictureInPicture(reason: "pip-idle") }
+        // 播放器由 UIKit 模态呈现的 UIHostingController 承载，拿不到 App 场景的 scenePhase（一直是 active），所以直接监听 UIApplication 生命周期通知。
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in handleScenePhase(.background) }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in handleScenePhase(.active) }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in handleScenePhase(.inactive) }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notification in handleAudioInterruption(notification) }
         .sheet(item: $activePanel, onDismiss: { scheduleControlsHide() }) { panel in
             PlayerControlPanelSheet(
@@ -725,6 +734,14 @@ private struct PlayerSessionScreen: View {
         DiagnosticsLogger.shared.playback("PlayerUI", "rotation requested reason=\(reason) target=\(targetOrientation.rawValue)")
     }
 
+    private func syncAutomaticPictureInPicture(reason: String) {
+        let enabled = autoPictureInPicture && playbackStarted && !isClosing && capabilities.supportsPictureInPicture && !isExternalPlaybackActive && UIApplication.shared.applicationState == .active
+        if enabled != pictureInPictureController.isAutomaticArmed {
+            DiagnosticsLogger.shared.playback("PiPAuto", "sync reason=\(reason) enabled=\(enabled) setting=\(autoPictureInPicture) started=\(playbackStarted) closing=\(isClosing) engine=\(controller.engineKind) wantsPlayback=\(controller.playbackControlIsPlaying) pipState=\(pictureInPictureController.presentationState)")
+        }
+        pictureInPictureController.syncAutomatic(enabled: enabled, using: controller, reason: reason)
+    }
+
     private func handleScenePhase(_ phase: ScenePhase) {
         switch phase {
         case .background:
@@ -733,28 +750,66 @@ private struct PlayerSessionScreen: View {
             playbackSettingsPresented = false
             episodePanelPresented = false
             restoreOriginalBrightnessIfNeeded()
-            guard pauseWhenBackgrounded, !audioInterruptionActive, controller.playbackControlIsPlaying, !pictureInPictureController.isActive, !isExternalPlaybackActive else {
-                wasAutoPausedForBackground = false
-                DiagnosticsLogger.shared.playback("Lifecycle", "background preserve playback pip=\(pictureInPictureController.isActive) external=\(isExternalPlaybackActive) wantsPlayback=\(controller.playbackControlIsPlaying)")
-                return
+            let pipOwnsVideo = pictureInPictureController.isActive || pictureInPictureController.expectsBackgroundPresentation
+            if pauseWhenBackgrounded, !audioInterruptionActive, controller.playbackControlIsPlaying, !pipOwnsVideo, !isExternalPlaybackActive {
+                let paused = controller.pausePlayback()
+                DiagnosticsLogger.shared.playback("Lifecycle", "background autoPause=\(paused)")
+            } else {
+                DiagnosticsLogger.shared.playback("Lifecycle", "background preserve playback pip=\(pictureInPictureController.isActive) pipState=\(pictureInPictureController.presentationState) external=\(isExternalPlaybackActive) wantsPlayback=\(controller.playbackControlIsPlaying) pauseEnabled=\(pauseWhenBackgrounded)")
             }
-            wasAutoPausedForBackground = controller.pausePlayback()
-            DiagnosticsLogger.shared.playback("Lifecycle", "background autoPause=\(wasAutoPausedForBackground)")
+            resumeCandidateAfterBackground = !pipOwnsVideo && !isExternalPlaybackActive && !controller.snapshot.didReachEnd
+            if !pipOwnsVideo, !isExternalPlaybackActive { suspendVideoForBackground() }
         case .active:
             setPlaybackIdleTimerDisabled(true, reason: "scene-active")
             updateIndependentBrightnessForPlaybackContext()
-            let shouldResume = wasAutoPausedForBackground && resumeWhenForegrounded && !audioInterruptionActive
-            wasAutoPausedForBackground = false
-            if shouldResume, controller.resumePlayback() {
+            syncAutomaticPictureInPicture(reason: "foreground")
+            // “回到前台自动播放”独立生效：进过后台（非 PiP）回来时，不管是挂起自动暂停还是手动暂停，都恢复播放。
+            let shouldResume = resumeCandidateAfterBackground && resumeWhenForegrounded && !audioInterruptionActive && !controller.playbackControlIsPlaying
+            resumeCandidateAfterBackground = false
+            if backgroundVideoSuspended {
+                restoreVideoAfterBackground(resumePlayback: shouldResume)
+            } else if shouldResume, controller.resumePlayback() {
                 applyPresentationPreferences()
-                DiagnosticsLogger.shared.playback("Lifecycle", "foreground resumed app-auto-paused playback")
+                DiagnosticsLogger.shared.playback("Lifecycle", "foreground resumed playback")
             } else {
-                DiagnosticsLogger.shared.playback("Lifecycle", "foreground no-auto-resume enabled=\(resumeWhenForegrounded) interruption=\(audioInterruptionActive)")
+                DiagnosticsLogger.shared.playback("Lifecycle", "foreground no-auto-resume enabled=\(resumeWhenForegrounded) shouldResume=\(shouldResume) interruption=\(audioInterruptionActive)")
             }
         case .inactive:
             resetTransientInteractions(reason: "inactive")
         @unknown default:
             break
+        }
+    }
+
+    // iOS 在后台会作废 VideoToolbox 解码会话；视频轨留着的话，回前台 MPV 先解码失败约 1 秒，再退回软解（Build373 日志：-12903 / -12909 → hwdec=no）。
+    // 所以进后台关掉视频轨（vid=no，同 PiP），回前台重开视频轨建新解码会话，并对当前位置做一次精确 seek。
+    private func suspendVideoForBackground() {
+        guard !backgroundVideoSuspended, let renderer = controller.engine as? PlayerPiPInlineRendererControlling else { return }
+        backgroundVideoSuspended = true
+        renderer.suspendInlineRendererForPictureInPicture { success in
+            if !success { backgroundVideoSuspended = false }
+            DiagnosticsLogger.shared.playback("Lifecycle", "background video-track suspend success=\(success)")
+        }
+    }
+
+    private func restoreVideoAfterBackground(resumePlayback: Bool) {
+        backgroundVideoSuspended = false
+        guard let renderer = controller.engine as? PlayerPiPInlineRendererControlling else { return }
+        let target = controller.snapshot.position
+        let startedAt = CACurrentMediaTime()
+        renderer.resumeInlineRendererAfterPictureInPicture(targetPosition: target) { success, actual in
+            let elapsed = Int((CACurrentMediaTime() - startedAt) * 1000)
+            DiagnosticsLogger.shared.playback("Lifecycle", "foreground video-track restore success=\(success) target=\(String(format: "%.3f", target)) actual=\(actual.map { String(format: "%.3f", $0) } ?? "nil") ms=\(elapsed) resume=\(resumePlayback)")
+            let gate = PlayerSurfacePresentationGate.shared
+            if gate.isHolding {
+                // 回前台时渲染器刷新和视频轨恢复同时进行，刷新可能在视频轨就绪前超时，闸门就一直不放（Build379 黑屏日志 epoch=15）。视频轨就绪后重放一次。
+                let orientation = gate.targetOrientation
+                gate.replay(targetOrientation: orientation, reason: "background-video-restore")
+                gate.armRelease(targetOrientation: orientation, reason: "background-video-restore")
+            }
+            guard resumePlayback, UIApplication.shared.applicationState == .active, controller.resumePlayback() else { return }
+            applyPresentationPreferences()
+            DiagnosticsLogger.shared.playback("Lifecycle", "foreground resumed playback after video restore")
         }
     }
 
@@ -764,7 +819,7 @@ private struct PlayerSessionScreen: View {
         switch type {
         case .began:
             audioInterruptionActive = true
-            wasAutoPausedForBackground = false
+            resumeCandidateAfterBackground = false
             resetTransientInteractions(reason: "audio-interruption")
             let paused = controller.pausePlayback()
             DiagnosticsLogger.shared.playback("AudioInterruption", "began pauseIssued=\(paused)")
@@ -786,7 +841,7 @@ private struct PlayerSessionScreen: View {
 
     private func updateIndependentBrightnessForPlaybackContext() {
         guard independentBrightnessEnabled else { return }
-        if scenePhase == .active, !pictureInPictureController.isActive, !isExternalPlaybackActive { applyIndependentBrightnessIfNeeded() }
+        if UIApplication.shared.applicationState == .active, !pictureInPictureController.isActive, !isExternalPlaybackActive { applyIndependentBrightnessIfNeeded() }
         else { restoreOriginalBrightnessIfNeeded() }
     }
 
@@ -874,7 +929,7 @@ private struct PlayerSessionScreen: View {
         temporaryRateHUD = nil
         applyPresentationPreferences(rate: sessionOverrides.basePlaybackRate)
         controller.resyncVideoToAudioIfLagging()
-        if scenePhase == .active { scheduleControlsHide() }
+        if UIApplication.shared.applicationState == .active { scheduleControlsHide() }
     }
 
     private func beginScreenScrub() {
