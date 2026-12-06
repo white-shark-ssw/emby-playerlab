@@ -91,28 +91,18 @@ struct RedirectResolver {
             DiagnosticsLogger.shared.playback("StartupFastPath", "transport resolve joined click-prewarm item=\(source.itemId)")
             do { return try await task.value }
             catch {
-                // 详情页提前解析可能早于点击数十秒，那次失败（如网络切换）不代表现在也失败，重新解析一次。
                 PlaybackClickResolveRegistry.shared.discard(source: source)
-                DiagnosticsLogger.shared.playback("StartupFastPath", "prewarm resolve failed item=\(source.itemId) error=\(error.localizedDescription) action=resolve-again")
+                throw error
             }
         }
         return try await resolveNetwork(source: source)
     }
 
     func resolveNetwork(source: ResolvedPlaybackSource) async throws -> TransportResolvedResource {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.timeoutIntervalForRequest = 30
-        configuration.timeoutIntervalForResource = 45
-        configuration.waitsForConnectivity = true
-        configuration.httpMaximumConnectionsPerHost = 4
-
-        let session = URLSession(configuration: configuration)
-        defer { session.finishTasksAndInvalidate() }
-
         var request = URLRequest(url: source.url)
         request.httpMethod = "GET"
         request.timeoutInterval = 30
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         request.setValue("EmbyPlayerLab/\(AppIdentity.sourceVersion)", forHTTPHeaderField: "User-Agent")
@@ -120,7 +110,9 @@ struct RedirectResolver {
 
         let delegate = RedirectCaptureDelegate(initialOrigin: source.url)
         let began = CACurrentMediaTime()
-        let (_, response) = try await session.data(for: request, delegate: delegate)
+        // 用 Emby API 同一个 URLSession.shared：首跳直接复用 App 启动后已建好的 Emby 连接，省掉 DNS/TCP/TLS；
+        // 之后几跳（302 服务、115 CDN）的连接也留在池里，下一次播放复用。重定向清洗仍由任务级 delegate 负责。
+        let (_, response) = try await URLSession.shared.data(for: request, delegate: delegate)
         let elapsedMs = Int((CACurrentMediaTime() - began) * 1000)
         guard let http = response as? HTTPURLResponse, let finalURL = http.url else {
             throw MediaTransportError.invalidResponse
@@ -151,8 +143,7 @@ struct RedirectResolver {
         ["Range", "Host", "Content-Length", "Authorization", "X-Emby-Token", "X-MediaBrowser-Token"].forEach {
             finalHeaders.removeValue(forKey: $0)
         }
-        if let cookieStorage = session.configuration.httpCookieStorage,
-           let cookies = cookieStorage.cookies(for: finalURL),
+        if let cookies = HTTPCookieStorage.shared.cookies(for: finalURL),
            !cookies.isEmpty,
            let cookie = HTTPCookie.requestHeaderFields(with: cookies)["Cookie"] {
             finalHeaders["Cookie"] = cookie
