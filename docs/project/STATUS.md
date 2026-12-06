@@ -34,6 +34,7 @@
 
 | 任务文件 | 分支 / PR | 负责人 / 工具 | 已占 Build | 状态 |
 |---|---|---|---|---|
+| `tasks/ai-subtitles.md` AI 字幕（本地语音识别 + DeepSeek 翻译） | `feat/ai-subtitles`（规划 PR #324） | 同事的 Claude | — | 规划已定稿，待开工 |
 | `tasks/aether-multi-engine-comparison.md` | 见任务文件 | — | Build235（未出包） | 暂停中，自 2026-08 起未推进 |
 
 ## 模块状态一览
