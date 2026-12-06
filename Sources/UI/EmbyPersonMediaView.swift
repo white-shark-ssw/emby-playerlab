@@ -13,10 +13,12 @@ struct EmbyPersonMediaView: View {
     }
 
     var body: some View {
-        EmbyPosterResultsPage(items: model.items, revision: model.posterRevision, replacement: model.posterReplacement, client: client, content: .plainMedia, queryIdentity: "person|\(person.itemId ?? "")", isLoading: model.isInitialLoading, hasLoaded: model.hasLoaded, error: model.errorMessage, emptyText: person.itemId?.isEmpty == false ? "暂无作品" : "该演职人员缺少 Emby PersonId，暂时无法按人物精确筛选。", bottomPadding: 24, onApproachingEnd: {
-            guard model.hasMore else { return }
-            Task { await model.loadNextPage() }
-        })
+        OnePlayerHazedPage { insets in
+            EmbyPosterResultsPage(items: model.items, revision: model.posterRevision, replacement: model.posterReplacement, client: client, content: .plainMedia, queryIdentity: "person|\(person.itemId ?? "")", isLoading: model.isInitialLoading, hasLoaded: model.hasLoaded, error: model.errorMessage, emptyText: person.itemId?.isEmpty == false ? "暂无作品" : "该演职人员缺少 Emby PersonId，暂时无法按人物精确筛选。", bottomPadding: insets.bottom + 20, onApproachingEnd: {
+                guard model.hasMore else { return }
+                Task { await model.loadNextPage() }
+            }, topContentInset: insets.top)
+        }
         .navigationTitle(person.name)
         .navigationBarTitleDisplayMode(.inline)
         .systemNavigationBarVisible(true)

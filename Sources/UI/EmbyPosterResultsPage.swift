@@ -16,6 +16,7 @@ struct EmbyPosterResultsPage: View {
     let onApproachingEnd: () -> Void
     var horizontalPadding: CGFloat = EmbyPosterGridMetrics.horizontalPadding
     var topPadding: CGFloat = 8
+    var topContentInset: CGFloat = 0
     var imagePixelWidth: Int? = nil
     var loadAheadItemCount: Int = EmbyPosterGridMetrics.loadAheadItemCount
     var landingHeader: EmbyPosterLandingHeaderInput? = nil
@@ -24,7 +25,7 @@ struct EmbyPosterResultsPage: View {
     @State private var selection: LibraryItem?
 
     var body: some View {
-        EmbyPosterWall(items: items, revision: revision, replacement: replacement, client: client, content: content, queryIdentity: queryIdentity, allowsRefresh: false, horizontalPadding: horizontalPadding, topPadding: topPadding, imagePixelWidth: imagePixelWidth, loadAheadItemCount: loadAheadItemCount, landingHeader: landingHeader, emptyFooterHeight: emptyFooterHeight, isLoading: isLoading, hasLoaded: hasLoaded, error: error, emptyText: emptyText, bottomPadding: bottomPadding, isActive: isActive && selection == nil, onApproachingEnd: onApproachingEnd, onRefresh: {}, onSelect: { selection = $0 })
+        EmbyPosterWall(items: items, revision: revision, replacement: replacement, client: client, content: content, queryIdentity: queryIdentity, allowsRefresh: false, horizontalPadding: horizontalPadding, topPadding: topPadding, topContentInset: topContentInset, imagePixelWidth: imagePixelWidth, loadAheadItemCount: loadAheadItemCount, landingHeader: landingHeader, emptyFooterHeight: emptyFooterHeight, isLoading: isLoading, hasLoaded: hasLoaded, error: error, emptyText: emptyText, bottomPadding: bottomPadding, isActive: isActive && selection == nil, onApproachingEnd: onApproachingEnd, onRefresh: {}, onSelect: { selection = $0 })
             .background(
                 NavigationLink(isActive: Binding(get: { selection != nil }, set: { if !$0 { selection = nil } })) {
                     if let item = selection {

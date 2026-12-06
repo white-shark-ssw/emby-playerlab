@@ -246,6 +246,7 @@ struct EmbyPosterSections<Top: View>: UIViewControllerRepresentable {
     let queryIdentity: String
     var topHeight: CGFloat = 0
     var topPadding: CGFloat = 0
+    var topContentInset: CGFloat = 0
     var sectionGap: CGFloat = 28
     let bottomPadding: CGFloat
     var isLoading = false
@@ -266,7 +267,7 @@ struct EmbyPosterSections<Top: View>: UIViewControllerRepresentable {
     }
     func updateUIViewController(_ controller: EmbyPosterSectionsController, context: Context) {
         (controller.topHost as? UIHostingController<EmbyPosterSectionTopContent<Top>>)?.rootView = EmbyPosterSectionTopContent(content: top)
-        controller.update(sections: sections, query: queryIdentity, topHeight: topHeight, topPadding: topPadding, gap: sectionGap, bottom: bottomPadding, loading: isLoading, empty: emptyText, error: error, active: isActive, topToken: scrollToTopToken, refresh: onRefresh, homeOffset: onHomeOffset, homeRefresh: onHomeRefresh)
+        controller.update(sections: sections, query: queryIdentity, topHeight: topHeight, topPadding: topPadding, topInset: topContentInset, gap: sectionGap, bottom: bottomPadding, loading: isLoading, empty: emptyText, error: error, active: isActive, topToken: scrollToTopToken, refresh: onRefresh, homeOffset: onHomeOffset, homeRefresh: onHomeRefresh)
     }
     static func dismantleUIViewController(_ controller: EmbyPosterSectionsController, coordinator: ()) { controller.dispose() }
 }
@@ -330,7 +331,7 @@ final class EmbyPosterSectionsController: UIViewController, UICollectionViewData
     override func viewWillDisappear(_ animated: Bool) { super.viewWillDisappear(animated); visible = false; collection.scrollsToTop = false; rows.forEach { $0.suspend() }; displayLink?.invalidate(); displayLink = nil; reportFrames(); trace("disappear") }
     override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); visible = true; activateResources() }
     var rows: [EmbyPosterHorizontalRow] { collection.visibleCells.compactMap { $0 as? EmbyPosterHorizontalRow } }
-    func update(sections next: [EmbyPosterSection], query: String, topHeight: CGFloat, topPadding: CGFloat, gap: CGFloat, bottom: CGFloat, loading: Bool, empty: String?, error: String?, active: Bool, topToken: Int, refresh: ((@escaping () -> Void) -> Void)?, homeOffset: ((CGFloat) -> Void)?, homeRefresh: ((@escaping () -> Void) -> Void)?) {
+    func update(sections next: [EmbyPosterSection], query: String, topHeight: CGFloat, topPadding: CGFloat, topInset: CGFloat, gap: CGFloat, bottom: CGFloat, loading: Bool, empty: String?, error: String?, active: Bool, topToken: Int, refresh: ((@escaping () -> Void) -> Void)?, homeOffset: ((CGFloat) -> Void)?, homeRefresh: ((@escaping () -> Void) -> Void)?) {
         let started = CACurrentMediaTime()
         defer { work.record(.apply, milliseconds: (CACurrentMediaTime() - started) * 1000) }
         loadViewIfNeeded()
@@ -344,6 +345,7 @@ final class EmbyPosterSectionsController: UIViewController, UICollectionViewData
         offsets = offsets.filter { key, _ in next.contains { $0.source == key } }
         if changedQuery { offsets.removeAll(); rows.forEach { $0.deactivate() } }
         if collection.contentInset.bottom != bottom { collection.contentInset.bottom = bottom }
+        collection.setTopContentInset(topInset)
         if structureChanged || changedQuery { collection.reloadData() }
         else {
             for path in collection.indexPathsForVisibleItems where sections.indices.contains(path.section - 1) { configureRow(collection.cellForItem(at: path) as? EmbyPosterHorizontalRow, sectionIndex: path.section - 1) }
@@ -366,7 +368,7 @@ final class EmbyPosterSectionsController: UIViewController, UICollectionViewData
         }
         if let old = self.topToken, old != topToken { UIView.animate(withDuration: 0.2, delay: 0, options: .curveEaseOut) { self.collection.setContentOffset(CGPoint(x: 0, y: -self.collection.adjustedContentInset.top), animated: false) } }
         self.topToken = topToken
-        if changedQuery { collection.setContentOffset(.zero, animated: false) }
+        if changedQuery { collection.setContentOffset(CGPoint(x: 0, y: -collection.adjustedContentInset.top), animated: false) }
         topHost?.view.frame = CGRect(x: 0, y: 0, width: collection.bounds.width, height: topHeight)
         activateResources()
     }
