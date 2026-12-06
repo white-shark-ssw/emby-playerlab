@@ -17,14 +17,14 @@
 - **2026-12-06 合并**：详情页 Logo 取图失败退回文字片名、无头像人物显示首字（PR #310，`c123d31`，0.15.71 / Build352 真机通过）。
 - **2026-12-06 合并**：取消服务器列表一级界面——启动直进上次服务器，首页左上角切换，Dock 新增“服务器”页签（首页、收藏、服务器、搜索、设置），服务器卡片数量与连接状态，编辑页 92% 抽屉（PR #308，`57e0f45`，0.15.71 / Build353 真机通过）。
 - **2026-12-06 合并**：4K 高帧率片源省算力渲染 + 长按倍速松手对齐声音（PR #311，`60e4688`，Build356 真机通过；合并后 main 为 0.15.75 / Build357）。
-- 下一个可用 Build 号：**360**（占号时在下表登记，并把这里加一）。
+- 下一个可用 Build 号：**361**（占号时在下表登记，并把这里加一）。
 
 ## 进行中任务
 
 | 任务文件 | 分支 / PR | 负责人 / 工具 | 已占 Build | 状态 |
 |---|---|---|---|---|
 | `tasks/app-icons.md` | `claude/project-thread-d5snbe` | Claude | Build358–359 | 进行中：外观设置可切换预设 App 图标 |
-| `tasks/search-glass-placeholder.md` | `claude/project-thread-8nvz0o` | Claude | Build359 | 进行中：搜索框/历史胶囊毛玻璃 + 全局封面占位图 |
+| `tasks/search-glass-placeholder.md` | `claude/project-thread-8nvz0o` | Claude | Build359、Build360 | 进行中：搜索框/历史胶囊同服务器页卡片样式 + 全局封面占位图 |
 | `tasks/aether-multi-engine-comparison.md` | 见任务文件 | — | Build235（未出包） | 暂停中，自 2026-08 起未推进 |
 
 ## 模块状态一览
