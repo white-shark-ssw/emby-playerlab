@@ -346,10 +346,9 @@ struct V3EmbyGlobalSearchView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 36)
-        .background(Color(uiColor: .secondarySystemBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.horizontal, 14)
+        .frame(height: 42)
+        .onePlayerGlassCapsule()
     }
 
     private var searchLanding: some View {

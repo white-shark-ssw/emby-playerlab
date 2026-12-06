@@ -198,7 +198,6 @@ struct V3PosterCard: View {
                 }
             }
             .frame(width: resolvedWidth, height: posterHeight)
-            .background(Color(uiColor: .secondarySystemBackground))
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             VStack(alignment: .leading, spacing: 2) {
@@ -214,7 +213,7 @@ struct V3PosterCard: View {
 struct V3RemoteImage: View {
     let url: URL?
     let contentMode: ContentMode
-    var body: some View { EmbyCachedRemoteImage(url: url, contentMode: contentMode, placeholderSystemImage: "play.rectangle", showsLoadingIndicator: false) }
+    var body: some View { EmbyCachedRemoteImage(url: url, contentMode: contentMode, placeholderSystemImage: "film", showsLoadingIndicator: false) }
 }
 
 func v3MediaSubtitle(_ item: LibraryItem) -> String {

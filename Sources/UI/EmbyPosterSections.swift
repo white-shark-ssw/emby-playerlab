@@ -46,7 +46,7 @@ struct EmbyPosterSectionCard: Equatable {
 
 final class EmbyPosterWideCell: UICollectionViewCell {
     private let artwork = UIImageView()
-    private let placeholder = UIImageView(image: UIImage(systemName: "play.rectangle"))
+    private let placeholder = OnePlayerArtworkPlaceholderView()
     private let title = UILabel()
     private let subtitle = UILabel()
     private let progress = UIView()
@@ -58,13 +58,12 @@ final class EmbyPosterWideCell: UICollectionViewCell {
     override init(frame: CGRect) { preparation = .shared; super.init(frame: frame); install() }
     init(preparation: EmbyImagePreparation) { self.preparation = preparation; super.init(frame: .zero); install() }
     private func install() {
-        artwork.contentMode = .scaleAspectFill; artwork.clipsToBounds = true; artwork.backgroundColor = .secondarySystemBackground
+        artwork.contentMode = .scaleAspectFill; artwork.clipsToBounds = true; artwork.backgroundColor = .clear
         artwork.layer.cornerRadius = OnePlayerSurface.posterCornerRadius; artwork.layer.cornerCurve = .continuous; artwork.applyPosterHairline()
-        placeholder.contentMode = .scaleAspectFit; placeholder.tintColor = .tertiaryLabel
         title.textColor = .label; title.lineBreakMode = .byTruncatingTail
         subtitle.font = .preferredFont(forTextStyle: .caption1); subtitle.textColor = .secondaryLabel; subtitle.lineBreakMode = .byTruncatingTail
         progress.backgroundColor = .systemBlue
-        [artwork, placeholder, title, subtitle].forEach(contentView.addSubview); artwork.addSubview(progress)
+        [placeholder, artwork, title, subtitle].forEach(contentView.addSubview); artwork.addSubview(progress)
         isAccessibilityElement = true; accessibilityTraits = .button
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -73,7 +72,7 @@ final class EmbyPosterWideCell: UICollectionViewCell {
         super.layoutSubviews()
         let library = card?.style == .library, imageHeight: CGFloat = library ? 92 : 120
         artwork.frame = CGRect(x: 0, y: 0, width: bounds.width, height: imageHeight)
-        placeholder.frame = CGRect(x: (bounds.width - 28) / 2, y: (imageHeight - 28) / 2, width: 28, height: 28)
+        placeholder.frame = artwork.frame
         title.frame = CGRect(x: 0, y: imageHeight + (library ? 6 : 5), width: bounds.width, height: 20)
         subtitle.frame = CGRect(x: 0, y: 145, width: bounds.width, height: 19)
         progress.frame = CGRect(x: 0, y: imageHeight - 3, width: bounds.width * CGFloat(card?.poster.progress ?? 0), height: 3)
@@ -88,7 +87,7 @@ final class EmbyPosterWideCell: UICollectionViewCell {
         title.font = .systemFont(ofSize: UIFont.preferredFont(forTextStyle: .subheadline).pointSize, weight: library ? .medium : .semibold)
         title.textAlignment = library ? .center : .left
         subtitle.isHidden = library; progress.isHidden = library || value.poster.progress <= 0
-        placeholder.isHidden = artwork.image != nil
+        placeholder.configure(systemImage: library ? "rectangle.stack" : "film", seed: value.poster.id); placeholder.isHidden = artwork.image != nil
         accessibilityLabel = [value.poster.name, value.subtitle].filter { !$0.isEmpty }.joined(separator: ", ")
         setNeedsLayout(); activate()
     }

@@ -485,7 +485,6 @@ struct EmbyMediaDetailView: View {
                     .frame(width: 174, height: 98)
                     .clipped()
                 .frame(width: 174, height: 98)
-                .background(Color(uiColor: .secondarySystemBackground))
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(model.selectedEpisodeID == episode.id ? Color.blue : Color.clear, lineWidth: 2))
 
@@ -534,7 +533,6 @@ struct EmbyMediaDetailView: View {
                     EmbyDetailRemoteImage(url: seasonItem.flatMap { client.imageURL(itemId: $0.preferredPrimaryImageItemId, maxWidth: 420, tag: $0.preferredPrimaryImageTag) }, contentMode: .fill)
                         .frame(width: 106, height: 150)
                         .clipped()
-                        .background(Color(uiColor: .secondarySystemBackground))
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     if count > 0 {
                         Text(String(count)).font(.caption2.weight(.bold)).foregroundColor(.white).frame(minWidth: 29, minHeight: 29).background(Color.green).clipShape(Circle()).padding(6)
@@ -571,7 +569,7 @@ struct EmbyMediaDetailView: View {
             }
                 .frame(width: 108, height: 136)
                 .clipped()
-                .background(Color(uiColor: .secondarySystemBackground))
+                .background(OnePlayerArtworkPlaceholder(systemImage: nil, seed: person.itemId ?? person.name))
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             Text(person.name).font(.subheadline.weight(.semibold)).foregroundColor(.primary).lineLimit(1).frame(width: 108, alignment: .leading)
             if let role = person.role, !role.isEmpty { Text("饰 " + role).font(.caption).foregroundColor(.secondary).lineLimit(1).frame(width: 108, alignment: .leading) }
@@ -1020,7 +1018,6 @@ struct EmbyMediaDetailView: View {
                                 EmbyDetailRemoteImage(url: client.imageURL(itemId: model.item.id, imageType: info.imageType, maxWidth: 900, index: info.imageIndex), contentMode: .fill)
                                     .frame(width: 248, height: 140)
                                     .clipped()
-                                    .background(Color(uiColor: .secondarySystemBackground))
                                     .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                             }
                             .buttonStyle(DetailPressButtonStyle())
@@ -1046,7 +1043,6 @@ struct EmbyMediaDetailView: View {
                                     EmbyDetailRemoteImage(url: client.imageURL(itemId: similar.preferredPrimaryImageItemId, maxWidth: 420, tag: similar.preferredPrimaryImageTag), contentMode: .fill)
                                         .frame(width: 112, height: 168)
                                         .clipped()
-                                        .background(Color(uiColor: .secondarySystemBackground))
                                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                     Text(similar.name).font(.subheadline.weight(.semibold)).foregroundColor(.primary).lineLimit(1).frame(width: 112, alignment: .leading)
                                     if let year = similar.productionYear { Text(String(year)).font(.caption).foregroundColor(.secondary) }
