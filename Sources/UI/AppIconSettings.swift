@@ -48,6 +48,7 @@ enum AppIconOption: String, CaseIterable, Identifiable {
 
 struct AppIconPicker: View {
     @State private var selected = AppIconOption.current
+    @State private var failure: String?
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 4)
 
@@ -60,6 +61,9 @@ struct AppIconPicker: View {
         }
         .padding(.horizontal, OnePlayerSettingsMetrics.horizontalPadding - 4)
         .padding(.vertical, 16)
+        if let failure {
+            Text(failure).font(.footnote).foregroundColor(.secondary).padding(.horizontal, OnePlayerSettingsMetrics.horizontalPadding).padding(.bottom, 14)
+        }
     }
 
     private func tile(_ option: AppIconOption) -> some View {
@@ -83,10 +87,18 @@ struct AppIconPicker: View {
     }
 
     private func select(_ option: AppIconOption) {
-        guard option != selected, UIApplication.shared.supportsAlternateIcons else { return }
+        let supported = UIApplication.shared.supportsAlternateIcons
+        DiagnosticsLogger.shared.app("AppIcon", "tap option=\(option.rawValue) current=\(UIApplication.shared.alternateIconName ?? "primary") supports=\(supported)")
+        guard option != selected else { return }
+        guard supported else { failure = "系统不支持切换图标（supportsAlternateIcons=false）"; return }
         UIApplication.shared.setAlternateIconName(option.alternateIconName) { error in
-            // The system rejects the change while the app is not frontmost; keep showing the icon that is really set.
-            DispatchQueue.main.async { selected = error == nil ? option : AppIconOption.current }
+            if let error = error as NSError? { DiagnosticsLogger.shared.app("AppIcon", "set failed option=\(option.rawValue) domain=\(error.domain) code=\(error.code) \(error.localizedDescription)") }
+            else { DiagnosticsLogger.shared.app("AppIcon", "set ok option=\(option.rawValue)") }
+            // On failure keep showing the icon that is really set, and say why.
+            DispatchQueue.main.async {
+                selected = error == nil ? option : AppIconOption.current
+                failure = error.map { "切换失败：\($0.localizedDescription)" }
+            }
         }
     }
 }
