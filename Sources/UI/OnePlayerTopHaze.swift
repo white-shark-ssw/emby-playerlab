@@ -2,13 +2,12 @@ import SwiftUI
 import UIKit
 
 enum OnePlayerHazeMetrics {
-    /// The haze eases out across the content top: from `fadeAbove` over it to `fadeBelow` under it, so resting posters stay crisp.
-    static let fadeAbove: CGFloat = 20
-    static let fadeBelow: CGFloat = 36
-    static let maxBlurRadius: CGFloat = 18
-    static let libraryTabStripHeight: CGFloat = 40
-    /// The tab strip tucks this far up under the navigation bar to give the poster wall more room.
-    static let libraryTabStripLift: CGFloat = 6
+    /// Full haze behind the bar and header; it starts easing out `fadeAbove` over the content top and is clear `fadeBelow` under it.
+    static let fadeAbove: CGFloat = 2
+    static let fadeBelow: CGFloat = 24
+    /// Kept low: larger radii visibly smear artwork edges instead of reading as frosted glass.
+    static let maxBlurRadius: CGFloat = 8
+    static let libraryTabStripHeight: CGFloat = 38
     /// Eased 1 → 0 ramp; a linear ramp leaves a visible seam where the haze meets clear content.
     static func easeOut(_ t: CGFloat) -> CGFloat { let x = min(1, max(0, t)); return 1 - x * x * (3 - 2 * x) }
 }
@@ -17,28 +16,26 @@ enum OnePlayerHazeMetrics {
 /// (variable blur + backdrop wash) softens whatever scrolls beneath them. `content` receives the insets it must keep clear.
 struct OnePlayerHazedPage<Header: View, Content: View>: View {
     let headerHeight: CGFloat
-    let headerLift: CGFloat
     let header: Header
     let content: (EdgeInsets) -> Content
     @Environment(\.serverDockBottomInset) private var deviceBottomInset
 
-    init(headerHeight: CGFloat = 0, headerLift: CGFloat = 0, @ViewBuilder header: () -> Header, @ViewBuilder content: @escaping (EdgeInsets) -> Content) {
+    init(headerHeight: CGFloat = 0, @ViewBuilder header: () -> Header, @ViewBuilder content: @escaping (EdgeInsets) -> Content) {
         self.headerHeight = headerHeight
-        self.headerLift = headerLift
         self.header = header()
         self.content = content
     }
 
     var body: some View {
         GeometryReader { proxy in
-            let top = proxy.safeAreaInsets.top + headerHeight - headerLift
+            let top = proxy.safeAreaInsets.top + headerHeight
             // The server root lays pages out past the bottom safe area, so a page can report 0 here; the root passes the real inset.
             let bottom = max(proxy.safeAreaInsets.bottom, deviceBottomInset)
             ZStack(alignment: .top) {
                 content(EdgeInsets(top: top, leading: 0, bottom: bottom, trailing: 0))
                     .ignoresSafeArea(.container, edges: [.top, .bottom])
                 OnePlayerTopHaze(contentTop: top)
-                header.frame(height: headerHeight).offset(y: -headerLift)
+                header.frame(height: headerHeight)
             }
         }
         // Each destination owns a transparent bar, so the haze (not the system bar material) is what content scrolls under.
@@ -48,7 +45,7 @@ struct OnePlayerHazedPage<Header: View, Content: View>: View {
 
 extension OnePlayerHazedPage where Header == EmptyView {
     init(@ViewBuilder content: @escaping (EdgeInsets) -> Content) {
-        self.init(headerHeight: 0, headerLift: 0, header: { EmptyView() }, content: content)
+        self.init(headerHeight: 0, header: { EmptyView() }, content: content)
     }
 }
 
@@ -75,10 +72,10 @@ struct OnePlayerTopHaze: View {
     }
 
     private static func washStops(solid: CGFloat) -> [Gradient.Stop] {
-        var stops: [Gradient.Stop] = [.init(color: .black.opacity(0.7), location: 0), .init(color: .black.opacity(0.32), location: solid)]
+        var stops: [Gradient.Stop] = [.init(color: .black.opacity(0.55), location: 0), .init(color: .black.opacity(0.22), location: solid)]
         for step in 1...8 {
             let t = CGFloat(step) / 8
-            stops.append(.init(color: .black.opacity(0.32 * OnePlayerHazeMetrics.easeOut(t)), location: solid + (1 - solid) * t))
+            stops.append(.init(color: .black.opacity(0.22 * OnePlayerHazeMetrics.easeOut(t)), location: solid + (1 - solid) * t))
         }
         return stops
     }

@@ -67,7 +67,7 @@ struct V3LibraryBrowserView: View {
     }
 
     var body: some View {
-        OnePlayerHazedPage(headerHeight: OnePlayerHazeMetrics.libraryTabStripHeight, headerLift: OnePlayerHazeMetrics.libraryTabStripLift) { tabStrip } content: { insets in tabContent(insets) }
+        OnePlayerHazedPage(headerHeight: OnePlayerHazeMetrics.libraryTabStripHeight) { tabStrip } content: { insets in tabContent(insets) }
         .navigationTitle(library.name)
         .navigationBarTitleDisplayMode(.inline)
         .systemNavigationBarVisible(true)
@@ -118,7 +118,9 @@ struct V3LibraryBrowserView: View {
                                             .matchedGeometryEffect(id: "tab-pill", in: tabPillSpace)
                                     }
                                 }
-                                .contentShape(Capsule())
+                                // The whole strip height is tappable, not just the 30pt pill.
+                                .frame(maxHeight: .infinity)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .id(tab)
