@@ -190,8 +190,6 @@ enum TransportCacheMaintenance {
         let scheme = source.url.scheme?.lowercased() ?? "https"
         let host = source.url.host?.lowercased() ?? "unknown"
         let port = source.url.port.map { ":\($0)" } ?? ""
-        let size = source.mediaSource.size ?? 0
-        let container = source.mediaSource.normalizedContainer
         return "unified-v2|\(scheme)://\(host)\(port)|\(source.itemId)|\(source.mediaSource.id)|\(size)|\(container)"
     }
 
