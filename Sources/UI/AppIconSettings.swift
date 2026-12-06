@@ -5,36 +5,24 @@ import UIKit
 /// Keep alternate names in sync with project.yml ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES and scripts/generate_oneplayer_icons.py.
 enum AppIconOption: String, CaseIterable, Identifiable {
     case standard
-    case midnight
-    case aurora
-    case sunset
-    case ocean
-    case frost
-    case mono
+    case halo
+    case weave
 
     var id: String { rawValue }
 
     var alternateIconName: String? {
         switch self {
         case .standard: return nil
-        case .midnight: return "OnePlayerAltIcon"
-        case .aurora: return "OnePlayerIconAurora"
-        case .sunset: return "OnePlayerIconSunset"
-        case .ocean: return "OnePlayerIconOcean"
-        case .frost: return "OnePlayerIconFrost"
-        case .mono: return "OnePlayerIconMono"
+        case .halo: return "OnePlayerAltIcon"
+        case .weave: return "OnePlayerIconWeave"
         }
     }
 
     var title: String {
         switch self {
         case .standard: return "默认"
-        case .midnight: return "午夜"
-        case .aurora: return "极光"
-        case .sunset: return "日落"
-        case .ocean: return "海洋"
-        case .frost: return "霜白"
-        case .mono: return "墨黑"
+        case .halo: return "光晕"
+        case .weave: return "织线"
         }
     }
 
@@ -50,7 +38,7 @@ struct AppIconPicker: View {
     @State private var selected = AppIconOption.current
     @State private var failure: String?
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 4)
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 3)
 
     var body: some View {
         LazyVGrid(columns: columns, spacing: 16) {
@@ -91,7 +79,7 @@ struct AppIconPicker: View {
         DiagnosticsLogger.shared.app("AppIcon", "tap option=\(option.rawValue) current=\(UIApplication.shared.alternateIconName ?? "primary") supports=\(supported)")
         guard option != selected else { return }
         guard supported else { failure = "系统不支持切换图标（supportsAlternateIcons=false）"; return }
-        UIApplication.shared.setAlternateIconName(option.alternateIconName) { error in
+        AppIconSwitcher.set(option.alternateIconName) { error in
             if let error = error as NSError? { DiagnosticsLogger.shared.app("AppIcon", "set failed option=\(option.rawValue) domain=\(error.domain) code=\(error.code) \(error.localizedDescription)") }
             else { DiagnosticsLogger.shared.app("AppIcon", "set ok option=\(option.rawValue)") }
             // On failure keep showing the icon that is really set, and say why.
@@ -100,5 +88,24 @@ struct AppIconPicker: View {
                 failure = error.map { "切换失败：\($0.localizedDescription)" }
             }
         }
+    }
+}
+
+/// Switches the icon without the system "已更改图标" alert, as the user asked.
+/// UIKit's private `_setAlternateIconName:completionHandler:` is the same call minus the alert; the public API is used if it is missing.
+enum AppIconSwitcher {
+    private typealias Completion = @convention(block) (NSError?) -> Void
+    private typealias SetIcon = @convention(c) (AnyObject, Selector, NSString?, Completion?) -> Void
+
+    static func set(_ name: String?, completion: @escaping (Error?) -> Void) {
+        let app = UIApplication.shared
+        let selector = NSSelectorFromString("_setAlternateIconName:completionHandler:")
+        guard app.responds(to: selector), let method = class_getInstanceMethod(type(of: app), selector) else {
+            app.setAlternateIconName(name, completionHandler: completion)
+            return
+        }
+        let call = unsafeBitCast(method_getImplementation(method), to: SetIcon.self)
+        let block: Completion = { error in completion(error) }
+        call(app, selector, name as NSString?, block)
     }
 }

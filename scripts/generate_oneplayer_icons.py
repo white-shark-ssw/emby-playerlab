@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 from pathlib import Path
-import base64
 import json
 import shutil
 import subprocess
-import tempfile
 
-# Primary icon source is base64 (historical); alternate presets are 1024px PNGs drawn by draw_preset_app_icons.py.
-DEFAULT_SOURCE = ("OnePlayerDefault256.b64.*", 2)
-ALTERNATE_DIR = Path("scripts/assets/app-icons")
+# 1024px sources chosen by the user (scripts/assets/app-icons/src has the SVGs and drawing script).
+ICON_DIR = Path("scripts/assets/app-icons")
+PRIMARY_SOURCE = "OnePlayerIconDefault.png"
+# Alternate icon set -> source file. OnePlayerAltIcon keeps its name because main's Build IPA validation checks it.
 # Keep in sync with AppIconOption in Sources/UI/AppIconSettings.swift and ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES.
-ALTERNATE_ICONS = ["OnePlayerAltIcon", "OnePlayerIconAurora", "OnePlayerIconSunset", "OnePlayerIconOcean", "OnePlayerIconFrost", "OnePlayerIconMono"]
+ALTERNATE_ICONS = {"OnePlayerAltIcon": "OnePlayerIconHalo.png", "OnePlayerIconWeave": "OnePlayerIconWeave.png"}
 
 SLOTS = [
     ("20@2x", "iphone", "2x", "20x20", 40), ("20@3x", "iphone", "3x", "20x20", 60),
@@ -34,20 +33,11 @@ def resize(source: Path, target: Path, pixels: int) -> None:
         raise SystemExit(f"failed to generate {target}")
 
 
-def decoded_default(target: Path) -> Path:
-    pattern, expected_count = DEFAULT_SOURCE
-    parts = sorted(Path("scripts/assets").glob(pattern))
-    if len(parts) != expected_count:
-        raise SystemExit(f"expected exactly {expected_count} OnePlayer icon source part(s) for {pattern}, got {len(parts)}")
-    payload = "".join(part.read_text().strip() for part in parts)
-    try:
-        decoded = base64.b64decode(payload, validate=True)
-    except Exception as exc:
-        raise SystemExit(f"invalid OnePlayer icon source base64 for {pattern}: {exc}")
-    target.write_bytes(decoded)
-    if target.stat().st_size == 0:
-        raise SystemExit(f"decoded icon source is empty: {pattern}")
-    return target
+def source(filename: str) -> Path:
+    path = ICON_DIR / filename
+    if not path.is_file():
+        raise SystemExit(f"missing icon source {path}")
+    return path
 
 
 def write_json(path: Path, payload: dict) -> None:
@@ -82,13 +72,9 @@ def main() -> None:
     # The legacy OSPlayerIcon set references CI-generated files. OnePlayer builds use the OnePlayer icon sets instead.
     shutil.rmtree(ASSETS / "OSPlayerIcon.appiconset", ignore_errors=True)
     write_all_contents()
-    with tempfile.TemporaryDirectory() as temp_dir:
-        generate("OnePlayerIcon", "OnePlayer", decoded_default(Path(temp_dir) / "oneplayer-default.jpg"), "OnePlayerDefaultPreview")
-    for name in ALTERNATE_ICONS:
-        source = ALTERNATE_DIR / f"{name}.png"
-        if not source.is_file():
-            raise SystemExit(f"missing alternate icon source {source}")
-        generate(name, name, source, f"{name}Preview")
+    generate("OnePlayerIcon", "OnePlayer", source(PRIMARY_SOURCE), "OnePlayerDefaultPreview")
+    for name, filename in ALTERNATE_ICONS.items():
+        generate(name, name, source(filename), f"{name}Preview")
 
 
 if __name__ == "__main__":
