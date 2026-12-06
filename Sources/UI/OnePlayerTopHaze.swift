@@ -3,36 +3,42 @@ import UIKit
 
 enum OnePlayerHazeMetrics {
     /// The haze eases out across the content top: from `fadeAbove` over it to `fadeBelow` under it, so resting posters stay crisp.
-    static let fadeAbove: CGFloat = 14
-    static let fadeBelow: CGFloat = 14
+    static let fadeAbove: CGFloat = 20
+    static let fadeBelow: CGFloat = 36
     static let maxBlurRadius: CGFloat = 18
-    static let libraryTabStripHeight: CGFloat = 46
+    static let libraryTabStripHeight: CGFloat = 40
+    /// The tab strip tucks this far up under the navigation bar to give the poster wall more room.
+    static let libraryTabStripLift: CGFloat = 6
+    /// Eased 1 → 0 ramp; a linear ramp leaves a visible seam where the haze meets clear content.
+    static func easeOut(_ t: CGFloat) -> CGFloat { let x = min(1, max(0, t)); return 1 - x * x * (3 - 2 * x) }
 }
 
 /// Full-bleed scrolling page: content runs under the navigation bar and an optional header, and a progressive haze
 /// (variable blur + backdrop wash) softens whatever scrolls beneath them. `content` receives the insets it must keep clear.
 struct OnePlayerHazedPage<Header: View, Content: View>: View {
     let headerHeight: CGFloat
+    let headerLift: CGFloat
     let header: Header
     let content: (EdgeInsets) -> Content
     @Environment(\.serverDockBottomInset) private var deviceBottomInset
 
-    init(headerHeight: CGFloat = 0, @ViewBuilder header: () -> Header, @ViewBuilder content: @escaping (EdgeInsets) -> Content) {
+    init(headerHeight: CGFloat = 0, headerLift: CGFloat = 0, @ViewBuilder header: () -> Header, @ViewBuilder content: @escaping (EdgeInsets) -> Content) {
         self.headerHeight = headerHeight
+        self.headerLift = headerLift
         self.header = header()
         self.content = content
     }
 
     var body: some View {
         GeometryReader { proxy in
-            let top = proxy.safeAreaInsets.top + headerHeight
+            let top = proxy.safeAreaInsets.top + headerHeight - headerLift
             // The server root lays pages out past the bottom safe area, so a page can report 0 here; the root passes the real inset.
             let bottom = max(proxy.safeAreaInsets.bottom, deviceBottomInset)
             ZStack(alignment: .top) {
                 content(EdgeInsets(top: top, leading: 0, bottom: bottom, trailing: 0))
                     .ignoresSafeArea(.container, edges: [.top, .bottom])
                 OnePlayerTopHaze(contentTop: top)
-                header.frame(height: headerHeight)
+                header.frame(height: headerHeight).offset(y: -headerLift)
             }
         }
         // Each destination owns a transparent bar, so the haze (not the system bar material) is what content scrolls under.
@@ -42,7 +48,7 @@ struct OnePlayerHazedPage<Header: View, Content: View>: View {
 
 extension OnePlayerHazedPage where Header == EmptyView {
     init(@ViewBuilder content: @escaping (EdgeInsets) -> Content) {
-        self.init(headerHeight: 0, header: { EmptyView() }, content: content)
+        self.init(headerHeight: 0, headerLift: 0, header: { EmptyView() }, content: content)
     }
 }
 
@@ -59,18 +65,22 @@ struct OnePlayerTopHaze: View {
             // Full-page backdrop masked to the top band, so the wash matches the page gradient pixel for pixel.
             OnePlayerBackdrop()
                 .mask(alignment: .top) {
-                    LinearGradient(stops: [
-                        .init(color: .black.opacity(0.72), location: 0),
-                        .init(color: .black.opacity(0.5), location: solid * 0.55),
-                        .init(color: .black.opacity(0.3), location: solid),
-                        .init(color: .black.opacity(0), location: 1)
-                    ], startPoint: .top, endPoint: .bottom)
-                    .frame(height: height)
+                    LinearGradient(stops: Self.washStops(solid: solid), startPoint: .top, endPoint: .bottom)
+                        .frame(height: height)
                 }
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private static func washStops(solid: CGFloat) -> [Gradient.Stop] {
+        var stops: [Gradient.Stop] = [.init(color: .black.opacity(0.7), location: 0), .init(color: .black.opacity(0.32), location: solid)]
+        for step in 1...8 {
+            let t = CGFloat(step) / 8
+            stops.append(.init(color: .black.opacity(0.32 * OnePlayerHazeMetrics.easeOut(t)), location: solid + (1 - solid) * t))
+        }
+        return stops
     }
 }
 
@@ -121,13 +131,18 @@ final class OnePlayerVariableBlurView: UIVisualEffectView {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {}
 
     private static func maskImage(solidFraction: CGFloat) -> CGImage? {
-        let height = 128
+        let height = 256
         guard let context = CGContext(data: nil, width: 1, height: height, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         let solid = min(1, max(0, solidFraction))
         // CG origin is bottom-left: location 0 is the image top, painted at y = height.
-        let colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.black.withAlphaComponent(0.35).cgColor, UIColor.black.withAlphaComponent(0).cgColor] as CFArray
-        let locations: [CGFloat] = [0, solid, solid + (1 - solid) * 0.5, 1]
-        guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: locations) else { return nil }
+        var colors = [UIColor.black.cgColor, UIColor.black.cgColor]
+        var locations: [CGFloat] = [0, solid]
+        for step in 1...12 {
+            let t = CGFloat(step) / 12
+            colors.append(UIColor.black.withAlphaComponent(OnePlayerHazeMetrics.easeOut(t)).cgColor)
+            locations.append(solid + (1 - solid) * t)
+        }
+        guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: locations) else { return nil }
         context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: height), end: .zero, options: [])
         return context.makeImage()
     }

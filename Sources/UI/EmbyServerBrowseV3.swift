@@ -67,7 +67,7 @@ struct V3LibraryBrowserView: View {
     }
 
     var body: some View {
-        OnePlayerHazedPage(headerHeight: OnePlayerHazeMetrics.libraryTabStripHeight) { tabStrip } content: { insets in tabContent(insets) }
+        OnePlayerHazedPage(headerHeight: OnePlayerHazeMetrics.libraryTabStripHeight, headerLift: OnePlayerHazeMetrics.libraryTabStripLift) { tabStrip } content: { insets in tabContent(insets) }
         .navigationTitle(library.name)
         .navigationBarTitleDisplayMode(.inline)
         .systemNavigationBarVisible(true)
@@ -110,7 +110,7 @@ struct V3LibraryBrowserView: View {
                                 .foregroundColor(selected ? .primary : .secondary)
                                 .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 14)
-                                .frame(height: 32)
+                                .frame(height: 30)
                                 .background {
                                     if selected {
                                         Capsule().fill(Color.primary.opacity(0.12))
@@ -236,7 +236,13 @@ struct V3LibraryBrowserView: View {
                 sortOrderButton(.descending)
             }
         } label: {
-            Image(systemName: "arrow.up.arrow.down").font(.system(size: 17, weight: .medium)).foregroundColor(.primary)
+            // Small glass chip in the tab pill's language instead of a bare 20pt toolbar glyph.
+            Image(systemName: "arrow.up.arrow.down")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(.primary)
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(Color.primary.opacity(0.10)))
+                .overlay(Circle().strokeBorder(Color(uiColor: OnePlayerSurface.cardStroke), lineWidth: 0.5))
         }
         .accessibilityLabel("排序")
     }
