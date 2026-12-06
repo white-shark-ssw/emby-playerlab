@@ -18,8 +18,8 @@ settings:
     IPHONEOS_DEPLOYMENT_TARGET: "15.0"
     ENABLE_USER_SCRIPT_SANDBOXING: "YES"
     CLANG_ENABLE_MODULES: "YES"
-    MARKETING_VERSION: "0.15.75"
-    CURRENT_PROJECT_VERSION: "357"
+    MARKETING_VERSION: "0.15.76"
+    CURRENT_PROJECT_VERSION: "358"
 
 
 targets:
@@ -37,14 +37,14 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.embyplayerlab.app
-        MARKETING_VERSION: "0.15.75"
-        CURRENT_PROJECT_VERSION: "357"
+        MARKETING_VERSION: "0.15.76"
+        CURRENT_PROJECT_VERSION: "358"
         PRODUCT_NAME: "OnePlayer"
         PRODUCT_MODULE_NAME: EmbyPlayerLab
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: "NO"
         ASSETCATALOG_COMPILER_APPICON_NAME: OnePlayerIcon
-        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "OnePlayerAltIcon"
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "OnePlayerAltIcon OnePlayerIconAurora OnePlayerIconSunset OnePlayerIconOcean OnePlayerIconFrost OnePlayerIconMono"
         GENERATE_INFOPLIST_FILE: "NO"
         INFOPLIST_FILE: Config/Info.plist
         CODE_SIGNING_ALLOWED: "NO"
