@@ -188,6 +188,7 @@ actor UnifiedMediaTransportSession: TransportDataSession {
     private var liveLaneSourceRefreshPending: Set<Int> = []
     private var urgentReceivedBytes: [Int: Int64] = [0: 0, 1: 0]
     private var urgentHedgeRequested: Set<Int> = []
+    private var peerLaneWarmed = false
     private var urgentRaceResetPending: Set<Int> = []
     private var startupMetadataReceivedBytes: [Int: Int64] = [0: 0, 1: 0]
     private var startupMetadataStartedAt: [Int: Date] = [0: .distantPast, 1: .distantPast]
@@ -1194,6 +1195,7 @@ actor UnifiedMediaTransportSession: TransportDataSession {
             "UnifiedSlot",
             "slot=\(slot) start role=\(claim.role.rawValue) range=\(claim.range.lowerBound)-\(claim.range.upperBound) reason=\(reason) anchor=\(playbackAnchor)"
         )
+        warmPeerLaneIfIdle(startedSlot: slot)
 
         let task = Task { [weak self] in
             guard let self else { return }
@@ -1505,6 +1507,25 @@ actor UnifiedMediaTransportSession: TransportDataSession {
         }
     }
 
+    // 起播时第一个 slot 读头部，另一条 lane 要等约 1 秒后读尾部索引 / 目标位置，那时才对 CDN 做 DNS+TCP+TLS（日志约 200–300 ms）。
+    // 第一次开 slot 时让空闲 lane 先发一个 1 字节请求把连接建好；之后的真实请求复用该连接。每次播放只做一次。
+    private func warmPeerLaneIfIdle(startedSlot: Int) {
+        guard !peerLaneWarmed, let resolved = resource else { return }
+        peerLaneWarmed = true
+        let peer = startedSlot == 0 ? 1 : 0
+        guard slotTasks[peer] == nil else { return }
+        let client = client
+        Task {
+            let began = Date()
+            do {
+                for try await _ in client.stream(resource: resolved, range: 0..<1, worker: peer) {}
+                DiagnosticsLogger.shared.playback("UnifiedLaneWarm", "slot=\(peer) result=ready ms=\(Int(Date().timeIntervalSince(began) * 1000))")
+            } catch {
+                DiagnosticsLogger.shared.playback("UnifiedLaneWarm", "slot=\(peer) result=failed error=\(error.localizedDescription)")
+            }
+        }
+    }
+
     private func armUrgentFirstByteHedge(slot: Int, generation: Int) {
         Task { [weak self] in
             let delay = self?.urgentFirstByteHedgeSeconds ?? 0.65
@@ -1515,6 +1536,8 @@ actor UnifiedMediaTransportSession: TransportDataSession {
 
     private func checkUrgentFirstByteHedge(slot: Int, generation: Int) {
         guard slotGenerations[slot] == generation, let claim = slotClaims[slot], claim.role == .urgentPlayback, urgentReceivedBytes[slot, default: 0] == 0, !urgentHedgeRequested.contains(slot) else { return }
+        // 另一条 lane 已经把这段字节下完时不再对冲：否则会取消它正在续读的顺序流，白白重新建一次请求（Build374 日志里多等了约 0.6 秒）。
+        if let store, store.contains(claim.range) { return }
         let peerSlot = slot == 0 ? 1 : 0
         guard let peerClaim = slotClaims[peerSlot], peerClaim.role == .sequential, !liveLaneResetPending.contains(peerSlot), !liveLaneSourceRefreshPending.contains(peerSlot) else { return }
         urgentHedgeRequested.insert(slot)
