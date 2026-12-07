@@ -76,7 +76,7 @@ struct AISubtitleTokenUsage: Equatable {
 final class AISubtitleTranslator: @unchecked Sendable {
     typealias Send = (URLRequest) async throws -> (Data, URLResponse)
 
-    static let promptVersion = "p4"
+    static let promptVersion = "p5"
     static let batchMinimum = 20
     static let batchMaximum = 30
     /// A batch goes out early when its first sentence is this close to the playhead.
@@ -236,6 +236,7 @@ final class AISubtitleTranslator: @unchecked Sendable {
         var text = rules + separator + """
         6. 只输出 JSON：{"items":[{"id":<原 id>,"zh":"<译文>"}],"terms":[{"src":"<原文写法>","zh":"<译法>"}]}，items 的 id 与输入一一对应；terms 只列这批里新出现的人名、称呼和地名及你定下的译法，普通词语不要列，拿不准的也不要列（没有就给空数组），后面的批次会沿用。
         7. context_before 里标了 "revisable":true 的句子还没播出：如果结合本批台词发现它的已有译文译错了（理解错、识别错字没纠正、称呼不一致，不是措辞偏好），在 JSON 里加 "revise":[{"id":<原 id>,"zh":"<改正后的译文>"}]；没有要改的就给空数组。
+        8. 带 "alt" 的句子：alt 是另一个识别模型对同一段语音的识别结果。text 和 alt 不一致时，两者各有可能听错，结合读音、场景和前后句判断说话人的原话再翻译；一致的部分可信度更高。
         """
         if !glossary.isEmpty {
             text += "\n\n本片已定译法（出现时照此翻译，保持全片一致）：\n" + glossary.sorted { $0.key < $1.key }.map { "\($0.key) = \($0.value)" }.joined(separator: "\n")
@@ -247,6 +248,7 @@ final class AISubtitleTranslator: @unchecked Sendable {
     static func userPayload(batch: Batch) -> String {
         func entry(_ segment: PlaybackASRTranscript.Segment, zh: String? = nil) -> [String: Any] {
             var value: [String: Any] = ["id": segment.id, "text": segment.text]
+            if let alt = segment.alt { value["alt"] = alt }
             if let zh { value["zh"] = zh }
             if batch.revisable.contains(segment.id) { value["revisable"] = true }
             return value

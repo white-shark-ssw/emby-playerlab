@@ -6,6 +6,7 @@ struct AISubtitleSettingsView: View {
     @AppStorage(AISubtitleSettings.autoGenerateKey) private var autoGenerate = false
     @AppStorage(AISubtitleSettings.displayModeKey) private var modeRaw = AISubtitleSettings.DisplayMode.bilingual.rawValue
     @AppStorage(AISubtitleSettings.cacheEnabledKey) private var cacheEnabled = true
+    @AppStorage(AISubtitleSettings.crossCheckKey) private var crossCheck = true
     @AppStorage(AISubtitleSettings.translationEnabledKey) private var translationEnabled = true
     @AppStorage(AISubtitleSettings.providerKey) private var providerRaw = AISubtitleSettings.provider.rawValue
     @AppStorage(AISubtitleSettings.translationBaseURLKey) private var customBaseURL = ""
@@ -40,7 +41,7 @@ struct AISubtitleSettingsView: View {
             }
             .onePlayerRowBackground()
 
-            Section(header: betaHeader, footer: Text("识别在本机运行，会占用额外内存。内存不足时改用同语言的小模型；仍不够时停止识别并提示。")) {
+            Section(header: betaHeader, footer: Text("识别在本机运行，会占用额外内存。内存不足时改用同语言的小模型；仍不够时停止识别并提示。打开“双模型交叉校对”后，用日语等专用模型识别时，SenseVoice 会再听一遍每句话，两份原文一起交给翻译判断听错的词；多占约 400 MB 内存，可用内存不够时自动跳过。")) {
                 NavigationLink(destination: SpeechModelLanguagesView()) {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
@@ -52,6 +53,7 @@ struct AISubtitleSettingsView: View {
                     }
                     .padding(.vertical, 2)
                 }
+                Toggle("双模型交叉校对", isOn: $crossCheck)
             }
             .onePlayerRowBackground()
 

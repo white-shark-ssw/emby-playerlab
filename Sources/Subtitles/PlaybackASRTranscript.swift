@@ -11,6 +11,8 @@ final class PlaybackASRTranscript: @unchecked Sendable {
         let end: Double
         let text: String
         let language: String
+        /// The second recognizer's reading of the same audio when it differs (cross-check for the translator).
+        var alt: String? = nil
     }
 
     private struct Stored: Codable {
@@ -140,8 +142,8 @@ final class PlaybackASRTranscript: @unchecked Sendable {
 
     /// Adds a recognised sentence; a sentence already present at the same start (re-decoded edge) is kept once.
     @discardableResult
-    func add(start: Double, end: Double, text: String, language: String) -> Segment? {
-        let segment = Segment(id: Int((start * 1000).rounded()), start: start, end: end, text: text, language: language)
+    func add(start: Double, end: Double, text: String, language: String, alt: String? = nil) -> Segment? {
+        let segment = Segment(id: Int((start * 1000).rounded()), start: start, end: end, text: text, language: language, alt: alt)
         lock.lock(); defer { lock.unlock() }
         if segments.contains(where: { abs($0.start - start) < 0.3 || ($0.start <= start && end <= $0.end) }) { return nil }
         let index = segments.firstIndex { $0.start > start } ?? segments.count
@@ -288,5 +290,10 @@ extension String {
     /// True when the text has no letters or digits (only punctuation, symbols or whitespace), e.g. "。" or ".".
     var isPunctuationOnly: Bool {
         !unicodeScalars.contains { CharacterSet.letters.contains($0) || CharacterSet.decimalDigits.contains($0) }
+    }
+
+    /// Letters and digits only: two recognizers' readings compare equal when they differ only in punctuation/spacing.
+    var speechCore: String {
+        String(String.UnicodeScalarView(unicodeScalars.filter { CharacterSet.letters.contains($0) || CharacterSet.decimalDigits.contains($0) }))
     }
 }
