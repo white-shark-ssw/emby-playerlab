@@ -138,6 +138,7 @@ struct AISubtitleOverlay: View {
     @AppStorage(AISubtitleSettings.originalScaleKey) private var originalScale = AISubtitleSettings.defaultOriginalScale
     @AppStorage(AISubtitleSettings.captionPositionKey) private var captionPosition = AISubtitleSettings.defaultCaptionPosition
     @AppStorage(AISubtitleSettings.backgroundOpacityKey) private var backgroundOpacity = AISubtitleSettings.defaultBackgroundOpacity
+    @AppStorage(AISubtitleSettings.outlineWidthKey) private var outlineWidth = AISubtitleSettings.defaultOutlineWidth
 
     private var mode: AISubtitleSettings.DisplayMode { AISubtitleSettings.DisplayMode(rawValue: modeRaw) ?? .bilingual }
 
@@ -162,15 +163,11 @@ struct AISubtitleOverlay: View {
         let font = height * 55 / 720 * 0.62 * captionScale
         let position = min(100, max(0, captionPosition)) / 100
         return VStack(spacing: 2) {
-            Text(caption.0)
-                .font(.system(size: font, weight: .semibold))
+            AISubtitleOutlinedText(text: caption.0, font: .system(size: font, weight: .semibold), color: .white, outline: outlineWidth)
             if let second = caption.1 {
-                Text(second)
-                    .font(.system(size: font * originalScale, weight: .medium))
-                    .foregroundColor(.white.opacity(0.85))
+                AISubtitleOutlinedText(text: second, font: .system(size: font * originalScale, weight: .medium), color: .white.opacity(0.85), outline: outlineWidth)
             }
         }
-        .foregroundColor(.white)
         .shadow(color: .black, radius: 2)
         .multilineTextAlignment(.center)
         .padding(.horizontal, 10)
@@ -206,5 +203,26 @@ struct AISubtitleOverlay: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(.top, 56)
         .padding(.leading, 12)
+    }
+}
+
+/// White text with an optional black outline: eight offset copies behind the text (SwiftUI has no text stroke on iOS 15).
+private struct AISubtitleOutlinedText: View {
+    let text: String
+    let font: Font
+    let color: Color
+    let outline: Double
+
+    var body: some View {
+        ZStack {
+            if outline > 0 {
+                ForEach(0..<8, id: \.self) { index in
+                    let angle = Double(index) * .pi / 4
+                    Text(text).font(font).foregroundColor(.black)
+                        .offset(x: cos(angle) * outline, y: sin(angle) * outline)
+                }
+            }
+            Text(text).font(font).foregroundColor(color)
+        }
     }
 }

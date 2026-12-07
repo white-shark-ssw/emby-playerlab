@@ -303,6 +303,7 @@ private struct PlayerSubtitleSettingsFloatingPanel: View {
     @AppStorage(AISubtitleSettings.originalScaleKey) private var aiOriginalScale = AISubtitleSettings.defaultOriginalScale
     @AppStorage(AISubtitleSettings.captionPositionKey) private var aiPosition = AISubtitleSettings.defaultCaptionPosition
     @AppStorage(AISubtitleSettings.backgroundOpacityKey) private var aiBackground = AISubtitleSettings.defaultBackgroundOpacity
+    @AppStorage(AISubtitleSettings.outlineWidthKey) private var aiOutline = AISubtitleSettings.defaultOutlineWidth
     @AppStorage(AISubtitleSettings.displayModeKey) private var aiModeRaw = AISubtitleSettings.DisplayMode.bilingual.rawValue
     @ObservedObject private var aiStatus = AISubtitleLiveStatus.shared
     @State private var delay = 0.0
@@ -379,12 +380,14 @@ private struct PlayerSubtitleSettingsFloatingPanel: View {
         PlayerAdjustmentRow(title: "双语原文大小", value: $aiOriginalScale, range: 0.5...1.2, step: 0.05, format: { String(format: "%.2f", $0) }) { _ in }
         PlayerAdjustmentRow(title: "AI 垂直位置", value: $aiPosition, range: 0...100, step: 1, format: { String(format: "%.0f", $0) }) { _ in }
         PlayerAdjustmentRow(title: "AI 背景深浅", value: $aiBackground, range: 0...0.9, step: 0.05, format: { String(format: "%.0f%%", $0 * 100) }) { _ in }
+        PlayerAdjustmentRow(title: "AI 描边", value: $aiOutline, range: 0...3, step: 0.5, format: { $0 == 0 ? "关" : String(format: "%.1f", $0) }) { _ in }
         PlayerAdjustmentNote(text: "识别语言只对这一集生效；自动检测会先听几句再固定语言。AI 垂直位置 0 贴屏幕底边，100 贴顶边；和自带字幕各自调整，互不影响。")
         PlayerAdjustmentResetButton {
             aiScale = 1
             aiOriginalScale = AISubtitleSettings.defaultOriginalScale
             aiPosition = AISubtitleSettings.defaultCaptionPosition
             aiBackground = AISubtitleSettings.defaultBackgroundOpacity
+            aiOutline = AISubtitleSettings.defaultOutlineWidth
         }
     }
 

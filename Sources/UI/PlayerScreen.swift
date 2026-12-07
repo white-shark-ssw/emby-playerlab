@@ -538,17 +538,22 @@ private struct PlayerSessionScreen: View {
         .allowsHitTesting(false)
     }
 
+    /// Sits where the zoom badge does (top center) so it does not cover the picture; 80% of the old centered size.
     private func rateFeedbackView(_ rate: Double) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "forward.fill")
-            Text(String(format: "%.2gx", rate)).monospacedDigit()
+        VStack {
+            HStack(spacing: 6.4) {
+                Image(systemName: "forward.fill")
+                Text(String(format: "%.2gx", rate)).monospacedDigit()
+            }
+            .font(.system(size: 16, weight: .semibold))
+            .padding(.horizontal, 14.4)
+            .padding(.vertical, 8.8)
+            .background(Color.black.opacity(0.62))
+            .foregroundColor(.white)
+            .clipShape(Capsule())
+            .padding(.top, 54)
+            Spacer()
         }
-        .font(.system(size: 20, weight: .semibold))
-        .padding(.horizontal, 18)
-        .padding(.vertical, 11)
-        .background(Color.black.opacity(0.62))
-        .foregroundColor(.white)
-        .clipShape(Capsule())
         .allowsHitTesting(false)
     }
 

@@ -425,6 +425,11 @@ final class ASRSelfTests: XCTestCase {
         XCTAssertEqual(next.items.first?.id, ids[25])
         XCTAssertEqual(next.before.count, AISubtitleTranslator.contextBefore)
         XCTAssertNotNil(next.before.last?.1)
+        // Context sentences still ahead of the playhead (start > 162) may be revised; a revision for any other id is ignored.
+        XCTAssertEqual(next.revisable, Set(ids[21...24]))
+        let reviseContent = "{\"items\":[],\"revise\":[{\"id\":\(ids[22]),\"zh\":\"改正\"},{\"id\":\(ids[10]),\"zh\":\"已播过\"}]}"
+        let reviseData = try JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": reviseContent]]]])
+        XCTAssertEqual(AISubtitleTranslator.parseRevisions(reviseData, allowed: next.revisable), [ids[22]: "改正"])
 
         // The request is OpenAI-compatible JSON mode; DeepSeek gets thinking disabled.
         let endpoint = AISubtitleTranslationEndpoint(baseURL: "https://api.deepseek.com", model: "deepseek-flash", apiKey: "test")

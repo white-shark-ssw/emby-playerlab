@@ -48,6 +48,9 @@ enum AISubtitleSettings {
     static let backgroundOpacityKey = "OnePlayer.AISubtitles.CaptionBackground"
     static let defaultOriginalScale = 0.8
     static let defaultBackgroundOpacity = 0.0
+    /// Black outline width in points (0 = only the soft shadow); helps on bright scenes.
+    static let outlineWidthKey = "OnePlayer.AISubtitles.OutlineWidth"
+    static let defaultOutlineWidth = 0.0
 
     static let translationBaseURLKey = "OnePlayer.AISubtitles.TranslationBaseURL"
     static let translationModelKey = "OnePlayer.AISubtitles.TranslationModel"

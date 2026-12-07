@@ -61,12 +61,13 @@ struct AISubtitleTokenUsage: Equatable {
 final class AISubtitleTranslator: @unchecked Sendable {
     typealias Send = (URLRequest) async throws -> (Data, URLResponse)
 
-    static let promptVersion = "p2"
+    static let promptVersion = "p3"
     static let batchMinimum = 20
     static let batchMaximum = 30
     /// A batch goes out early when its first sentence is this close to the playhead.
-    /// Recognition runs about 50-60 s ahead (Build390 log: batches of 3-8 with 25 s, lead down to 4.5 s).
-    static let urgentLeadSeconds = 45.0
+    /// Recognition runs at most 60 s ahead, so 45 s sent nearly every sentence alone (Build393 log: 68 sentences,
+    /// mostly 1-sentence batches, ~900 prompt tokens each); 20 s leaves room to gather a few sentences per request.
+    static let urgentLeadSeconds = 20.0
     static let contextBefore = 8
     static let contextAfter = 3
     /// A gap longer than this ends a scene: a batch does not cross it.
@@ -125,7 +126,7 @@ final class AISubtitleTranslator: @unchecked Sendable {
             }
             let started = Date()
             do {
-                let (map, used, terms) = try await translate(batch: batch, metadata: info, glossary: transcript.glossary(version: version))
+                let (map, used, terms, revisions) = try await translate(batch: batch, metadata: info, glossary: transcript.glossary(version: version))
                 if !terms.isEmpty {
                     transcript.mergeGlossary(terms, version: version)
                     DiagnosticsLogger.shared.playback("AITranslate", "terms added=\(terms.map { "\($0.key)=\($0.value)" }.joined(separator: ",")) total=\(transcript.glossary(version: version).count)")
@@ -133,6 +134,12 @@ final class AISubtitleTranslator: @unchecked Sendable {
                 // Sentences the model skipped get an empty entry (shown as the original) instead of being re-sent forever.
                 var stored = map
                 if !map.isEmpty { for item in batch.items where stored[item.id] == nil { stored[item.id] = "" } }
+                // Corrections of context sentences that have not played yet; unchanged ones are not rewritten.
+                let changed = revisions.filter { transcript.translation(of: $0.key, version: version) != $0.value }
+                for (id, zh) in changed.sorted(by: { $0.key < $1.key }) {
+                    DiagnosticsLogger.shared.playback("AITranslate", "revise t=\(String(format: "%.1f", Double(id) / 1000)) old=\"\(transcript.translation(of: id, version: version) ?? "")\" new=\"\(zh)\"")
+                }
+                stored.merge(changed) { _, revised in revised }
                 transcript.setTranslations(stored, version: version)
                 transcript.saveIfDirty()
                 lock.lock(); usage.prompt += used.prompt; usage.completion += used.completion; let total = usage; lock.unlock()
@@ -159,7 +166,12 @@ final class AISubtitleTranslator: @unchecked Sendable {
         let items: [PlaybackASRTranscript.Segment]
         let before: [(PlaybackASRTranscript.Segment, String?)]
         let after: [PlaybackASRTranscript.Segment]
+        /// Translated context sentences not shown yet: the model may correct them in `revise` with the new lines in view.
+        var revisable: Set<Int> = []
     }
+
+    /// A context sentence is still revisable while it starts at least this far past the playhead.
+    static let revisableLeadSeconds = 2.0
 
     /// The next untranslated run of sentences from the playhead on, cut at a scene gap; nil until it is worth a request
     /// (enough sentences, or the first one is about to be shown, or the scene ended).
@@ -180,7 +192,8 @@ final class AISubtitleTranslator: @unchecked Sendable {
         guard items.count >= batchMinimum || urgent || sceneEnded else { return nil }
         let before = all[max(0, firstIndex - contextBefore)..<firstIndex].map { ($0, transcript.translation(of: $0.id, version: version)) }
         let after = Array(all[index..<min(all.count, index + contextAfter)])
-        return Batch(items: items, before: before, after: after)
+        let revisable = Set(before.filter { $0.1?.isEmpty == false && $0.0.start > position + revisableLeadSeconds }.map(\.0.id))
+        return Batch(items: items, before: before, after: after, revisable: revisable)
     }
 
     enum TranslationError: Error {
@@ -206,7 +219,8 @@ final class AISubtitleTranslator: @unchecked Sendable {
         3. 语气词和单字感叹（あ、え、うん、はい、嗯、oh、yeah 等）译成对应的简短中文（啊、诶、嗯、好、哦），不要扩写成句子。
         4. 人名、地名、称呼按影片信息和演员角色表统一译法，同一个名字全片保持一致；日语的さん、先生、ちゃん等按人物关系译成自然的中文称呼。
         5. 每句单独翻译，不合并也不拆分；context_before（带已有译文）和 context_after 只用来理解上下文，不要翻译它们，并与已有译文保持用词一致。
-        6. 只输出 JSON：{"items":[{"id":<原 id>,"zh":"<译文>"}],"terms":[{"src":"<原文写法>","zh":"<译法>"}]}，items 的 id 与输入一一对应；terms 列出这批里新出现的人名、称呼、地名和专有词及你定下的译法（没有就给空数组），后面的批次会沿用。
+        6. 只输出 JSON：{"items":[{"id":<原 id>,"zh":"<译文>"}],"terms":[{"src":"<原文写法>","zh":"<译法>"}]}，items 的 id 与输入一一对应；terms 只列这批里新出现的人名、称呼和地名及你定下的译法，普通词语不要列，拿不准的也不要列（没有就给空数组），后面的批次会沿用。
+        7. context_before 里标了 "revisable":true 的句子还没播出：如果结合本批台词发现它的已有译文译错了（理解错、识别错字没纠正、称呼不一致，不是措辞偏好），在 JSON 里加 "revise":[{"id":<原 id>,"zh":"<改正后的译文>"}]；没有要改的就给空数组。
         """
         if !glossary.isEmpty {
             text += "\n\n本片已定译法（出现时照此翻译，保持全片一致）：\n" + glossary.sorted { $0.key < $1.key }.map { "\($0.key) = \($0.value)" }.joined(separator: "\n")
@@ -219,6 +233,7 @@ final class AISubtitleTranslator: @unchecked Sendable {
         func entry(_ segment: PlaybackASRTranscript.Segment, zh: String? = nil) -> [String: Any] {
             var value: [String: Any] = ["id": segment.id, "text": segment.text]
             if let zh { value["zh"] = zh }
+            if batch.revisable.contains(segment.id) { value["revisable"] = true }
             return value
         }
         let object: [String: Any] = [
@@ -252,13 +267,26 @@ final class AISubtitleTranslator: @unchecked Sendable {
         return request
     }
 
-    private func translate(batch: Batch, metadata: AISubtitleMetadata?, glossary: [String: String] = [:]) async throws -> ([Int: String], AISubtitleTokenUsage, [String: String]) {
+    private func translate(batch: Batch, metadata: AISubtitleMetadata?, glossary: [String: String] = [:]) async throws -> (map: [Int: String], usage: AISubtitleTokenUsage, terms: [String: String], revisions: [Int: String]) {
         let request = try makeRequest(batch: batch, metadata: metadata, glossary: glossary)
         let (data, response) = try await send(request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else { throw TranslationError.http(status, String(decoding: data.prefix(300), as: UTF8.self)) }
         let (map, usage) = try Self.parse(data, expectedIDs: Set(batch.items.map(\.id)))
-        return (map, usage, Self.parseTerms(data))
+        return (map, usage, Self.parseTerms(data), Self.parseRevisions(data, allowed: batch.revisable))
+    }
+
+    /// The optional `revise` list: corrected translations of revisable context sentences; other ids are ignored.
+    static func parseRevisions(_ data: Data, allowed: Set<Int>) -> [Int: String] {
+        guard !allowed.isEmpty, let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let choices = root["choices"] as? [[String: Any]], let message = choices.first?["message"] as? [String: Any], let content = message["content"] as? String,
+              let inner = try? JSONSerialization.jsonObject(with: Data(content.utf8)) as? [String: Any], let revisions = inner["revise"] as? [[String: Any]] else { return [:] }
+        var map: [Int: String] = [:]
+        for revision in revisions {
+            let id = (revision["id"] as? Int) ?? (revision["id"] as? String).flatMap(Int.init)
+            guard let id, allowed.contains(id), let zh = (revision["zh"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !zh.isEmpty else { continue }
+            map[id] = zh
+        }
+        return map
     }
 
     /// The optional `terms` list of the model's JSON: names and terms it settled on, carried into later batches.
@@ -285,7 +313,7 @@ final class AISubtitleTranslator: @unchecked Sendable {
         guard let choices = root["choices"] as? [[String: Any]], let message = choices.first?["message"] as? [String: Any], let content = message["content"] as? String else { throw TranslationError.badResponse("no message content") }
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw TranslationError.emptyResult }
-        guard let inner = try? JSONSerialization.jsonObject(with: Data(trimmed.utf8)) as? [String: Any], let items = inner["items"] as? [[String: Any]] else { throw TranslationError.badResponse("content is not {items:[…]}") }
+        guard let inner = try? JSONSerialization.jsonObject(with: Data(trimmed.utf8)) as? [String: Any], let items = inner["items"] as? [[String: Any]] else { throw TranslationError.badResponse("content is not {items:[…]}: \(trimmed.prefix(160))") }
         var map: [Int: String] = [:]
         for item in items {
             let id = (item["id"] as? Int) ?? (item["id"] as? String).flatMap(Int.init)
@@ -303,7 +331,7 @@ final class AISubtitleTranslator: @unchecked Sendable {
         let translator = AISubtitleTranslator(endpoint: endpoint, clock: PlaybackASRClock(), metadata: { nil }, send: send)
         let batch = Batch(items: [segment], before: [], after: [])
         do {
-            let (map, usage, _) = try await translator.translate(batch: batch, metadata: nil)
+            let (map, usage, _, _) = try await translator.translate(batch: batch, metadata: nil)
             guard let text = map[segment.id] else { return .failure(TranslationError.emptyResult) }
             AISubtitleSettings.addTokenUsage(usage)
             return .success((text, usage))
