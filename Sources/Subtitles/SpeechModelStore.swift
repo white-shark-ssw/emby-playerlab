@@ -110,7 +110,8 @@ final class SpeechModelStore: NSObject, ObservableObject {
 
     private nonisolated static func downloadOne(_ file: SpeechModelFile, to destination: URL, progress: @escaping @Sendable (Int64) -> Void) async throws {
         var lastError: Error = SpeechModelError.noSource(file.name)
-        for url in file.urls {
+        let urls = file.bytes >= rankingMinimumBytes ? await fastestFirst(file.urls, name: file.name) : file.urls
+        for url in urls {
             try Task.checkCancellation()
             do {
                 let temporary = try await SpeechModelDownloader.download(url, progress: progress)
@@ -131,6 +132,33 @@ final class SpeechModelStore: NSObject, ObservableObject {
             }
         }
         throw lastError
+    }
+
+    /// Large files only: a fixed order is slow wherever the first mirror is far away (hf-mirror.com is for mainland
+    /// China; from abroad it crawled at Build410). Each source serves the same first 4 MB; the quickest goes first.
+    private nonisolated static let rankingMinimumBytes: Int64 = 50 * 1_048_576
+    private nonisolated static let probeBytes = 4 * 1_048_576
+
+    private nonisolated static func fastestFirst(_ urls: [URL], name: String) async -> [URL] {
+        guard urls.count > 1 else { return urls }
+        let timings: [(URL, Double?)] = await withTaskGroup(of: (URL, Double?).self) { group in
+            for url in urls {
+                group.addTask {
+                    var request = URLRequest(url: url, timeoutInterval: 10)
+                    request.setValue("bytes=0-\(probeBytes - 1)", forHTTPHeaderField: "Range")
+                    let started = Date()
+                    guard let (data, response) = try? await URLSession.shared.data(for: request),
+                          let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode), data.count >= probeBytes / 2 else { return (url, nil) }
+                    return (url, Date().timeIntervalSince(started))
+                }
+            }
+            var results: [(URL, Double?)] = []
+            for await result in group { results.append(result) }
+            return results
+        }
+        let ranked = timings.sorted { ($0.1 ?? .infinity) < ($1.1 ?? .infinity) }.map(\.0)
+        DiagnosticsLogger.shared.playback("PlaybackASRModel", "source-rank name=\(name) \(timings.map { "\($0.0.host ?? "?")=\($0.1.map { String(format: "%.2fs", $0) } ?? "failed")" }.joined(separator: " ")) pick=\(ranked.first?.host ?? "?")")
+        return ranked
     }
 
     private nonisolated static func sha256(of url: URL) throws -> String {
