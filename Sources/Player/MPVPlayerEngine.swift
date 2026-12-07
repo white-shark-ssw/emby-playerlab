@@ -61,7 +61,6 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
     private var asrProbe: PlaybackASRProbe?
     private var aiTranslator: AISubtitleTranslator?
     /// The user picked 关闭 in the AI 字幕 menu for this playback.
-    private var aiSubtitlesDismissed = false
     /// Set by PlayerController before prepare; keys the transcript cache and feeds the translation prompt.
     var aiSubtitleContext: AISubtitleContext?
     private static let keyframeIndexRetryDelays: [TimeInterval] = [1, 2, 4, 8, 16]
@@ -170,6 +169,8 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         let targetAspect: String
         var phase: Phase
         var pollAttempt = 0
+        /// Set while paused: dwidth x dheight before the temporary aspect, so the target aspect waits until the VO has actually shown the temporary one.
+        var pausedDisplayBaseline: String?
 
         init(request: RendererLayoutRequest, completion: @escaping (RendererLayoutAcknowledgement) -> Void, targetPanscan: Double, targetAspect: String, phase: Phase) {
             self.request = request
@@ -653,11 +654,23 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             let pending = PendingRendererLayout(request: request, completion: completion, targetPanscan: targetPanscan, targetAspect: targetAspect, phase: phase)
             self.pendingRendererLayout = pending
 
+            // MPVKit's moltenvk context has no resize event: MPV only re-reads layer.drawableSize when the VO reconfigures, and MoltenVK only grows the drawable to the new bounds when a frame is presented.
+            // Paused, no frame is presented, so hand the new size to the layer first (Build394 log: osd stayed 2796x1290 in portrait).
+            // The VO also only reconfigures when a decoded frame with changed params reaches it, which while paused takes ~200 ms; switching back to the target aspect earlier leaves the params unchanged and skips the reconfig (Build396 log: display never showed 1920x1920).
+            if request.forceRendererRefresh, self.getStringProperty(handle: handle, name: "pause") == "yes" {
+                let previous = self.displayLayer.drawableSize
+                self.displayLayer.drawableSize = request.surface.expectedBackingSize
+                pending.pausedDisplayBaseline = self.displayDimensions(handle: handle)
+                DiagnosticsLogger.shared.log("MPVRenderer", "paused drawable resize generation=\(request.generation) from=\(Int(previous.width))x\(Int(previous.height)) to=\(Int(request.surface.expectedBackingSize.width))x\(Int(request.surface.expectedBackingSize.height)) display=\(pending.pausedDisplayBaseline ?? "nil")")
+            }
+
             if request.forceRendererRefresh {
-                let temporaryAspect = targetAspect == "no" ? "1:1" : "no"
+                // Paused, the temporary aspect stays on screen until the next decoder restart (~0.7 s, Build399 log), so 1:1 showed as a visible squash. A 0.5% change still alters the VO params but is not visible.
+                let pausedTemporaryAspect = pending.pausedDisplayBaseline == nil ? nil : self.nearbyTemporaryAspect(handle: handle)
+                let temporaryAspect = pausedTemporaryAspect ?? (targetAspect == "no" ? "1:1" : "no")
                 self.applyVideoGeometry(handle: handle, panscan: targetPanscan, aspect: temporaryAspect)
                 DiagnosticsLogger.shared.log("MPVRenderer", "refresh begin generation=\(request.generation) temporaryAspect=\(temporaryAspect) targetAspect=\(targetAspect) target=\(Int(request.surface.expectedBackingSize.width))x\(Int(request.surface.expectedBackingSize.height))")
-                self.queue.asyncAfter(deadline: .now() + 0.08) { [weak self, weak pending] in
+                self.queue.asyncAfter(deadline: .now() + (pending.pausedDisplayBaseline == nil ? 0.08 : 1.5)) { [weak self, weak pending] in
                     guard let self, let pending, self.pendingRendererLayout === pending, pending.phase == .waitingTemporaryReconfig, let handle = self.mpv, !self.isStopping else { return }
                     self.applyRendererTarget(handle: handle, pending: pending, reason: "temporary-timeout")
                 }
@@ -1359,7 +1372,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         let context = aiSubtitleContext
         let reason: String
         if manual { reason = "menu" }
-        else if aiSubtitlesDismissed || !AISubtitleSettings.enabled { return }
+        else if AISubtitleSettings.turnedOff || !AISubtitleSettings.enabled { return }
         else if AISubtitleSettings.validationEnabled { reason = "validation" }
         else if AISubtitleSettings.autoGenerate, let context, !context.hasChineseSubtitles { reason = "auto" }
         else { return }
@@ -1485,18 +1498,17 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         }
     }
 
-    /// 字幕菜单「AI 字幕」：选一种显示方式（没在运行就启动），nil = 本次播放关闭。
+    /// 字幕菜单「AI 字幕」：选一种显示方式（没在运行就启动），nil = 关闭，并记住到再选一种显示方式为止。
     func setAISubtitles(mode: AISubtitleSettings.DisplayMode?) {
         if let mode { AISubtitleSettings.displayMode = mode }
+        AISubtitleSettings.turnedOff = mode == nil
         queue.async { [weak self] in
             guard let self, !self.isStopping, let handle = self.mpv else { return }
             if mode == nil {
                 DiagnosticsLogger.shared.playback("PlaybackASR", "menu action=off")
-                self.aiSubtitlesDismissed = true
                 self.stopAISubtitles()
                 return
             }
-            self.aiSubtitlesDismissed = false
             DiagnosticsLogger.shared.playback("PlaybackASR", "menu action=mode-\(mode!.rawValue) running=\(self.asrProbe != nil)")
             if self.asrProbe == nil { self.startASRProbeIfEnabled(handle: handle, manual: true) } else { self.refreshAITranslator() }
         }
@@ -1666,10 +1678,29 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         guard let pending = pendingRendererLayout else { return }
         DiagnosticsLogger.shared.log("MPVRenderer", "video-reconfig generation=\(pending.request.generation) phase=\(pending.phase.rawValue)")
         switch pending.phase {
-        case .waitingTemporaryReconfig: applyRendererTarget(handle: handle, pending: pending, reason: "temporary-reconfig")
+        case .waitingTemporaryReconfig:
+            if pending.pausedDisplayBaseline != nil { schedulePausedTemporaryDisplayWait(handle: handle, pending: pending) } else { applyRendererTarget(handle: handle, pending: pending, reason: "temporary-reconfig") }
         case .waitingTargetReconfig, .polling:
             pending.phase = .polling
             scheduleRendererViewportPoll(handle: handle, pending: pending, delay: 0)
+        }
+    }
+
+    private func nearbyTemporaryAspect(handle: OpaquePointer) -> String? {
+        guard let width = getStringProperty(handle: handle, name: "dwidth").flatMap(Double.init), let height = getStringProperty(handle: handle, name: "dheight").flatMap(Double.init), width > 0, height > 0 else { return nil }
+        return String(format: "%.6f", width / height * 1.005)
+    }
+
+    private func displayDimensions(handle: OpaquePointer) -> String {
+        "\(getStringProperty(handle: handle, name: "dwidth") ?? "nil")x\(getStringProperty(handle: handle, name: "dheight") ?? "nil")"
+    }
+
+    private func schedulePausedTemporaryDisplayWait(handle: OpaquePointer, pending: PendingRendererLayout) {
+        queue.asyncAfter(deadline: .now() + 0.025) { [weak self, weak pending] in
+            guard let self, let pending, self.pendingRendererLayout === pending, pending.phase == .waitingTemporaryReconfig, let currentHandle = self.mpv, currentHandle == handle, !self.isStopping else { return }
+            let display = self.displayDimensions(handle: handle)
+            guard display != pending.pausedDisplayBaseline else { return self.schedulePausedTemporaryDisplayWait(handle: handle, pending: pending) }
+            self.applyRendererTarget(handle: handle, pending: pending, reason: "paused-temporary-displayed display=\(display)")
         }
     }
 

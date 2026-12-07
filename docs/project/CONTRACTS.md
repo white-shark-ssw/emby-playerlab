@@ -37,12 +37,19 @@
 - MPV 轨道以 `track-list` + `aid`/`sid` 为准，切换后读回确认；内嵌轨道按 `ff-index` 对应 Emby `MediaStream`，主标题用 `DisplayTitle`，副标题用轨道名。Emby 外挂文字字幕（srt/ass/ssa/vtt）在 `file-loaded` 时 `sub-add auto` 挂载，不默认选中。
 - 交互：底栏右侧依次为音轨、字幕、倍速、更多；音轨/字幕是原生 UIMenu（打开时现取轨道，打开期间暂停控制栏自动隐藏），延迟与字幕设置在右侧悬浮面板。延迟只对本次播放生效，字幕大小/位置持久化。UIKit 按钮必须固定高度，否则会撑开底栏。
 
+## AI 字幕（Build384–418，用户真机测试后收尾合并）
+
+- 识别只被动读 MPV 已缓存的字节（从 MPV 真实读取锚点起读，不调用 prioritizeSeek / 不按时间比例推算字节），领先播放最多 80 s；Silero VAD 切句 → sherpa-onnx 本地识别（日语默认 Parakeet，可选 ReazonSpeech / SenseVoice）或 DeepSeek 云端识别（`/v1/tools/asr`，每句一请求），可选 GTCRN 降噪；结果按 片源|音轨|模型(+gtcrn)|语言 缓存在本机。
+- 翻译走 OpenAI 兼容接口（DeepSeek / 豆包 / 自定义，Key 只在钥匙串），按场景成批、滚动修订未播句子、附日语假名读音和校对模型的别听；思考档位按服务商分开，译文按版本分开缓存。字幕菜单选“关闭”会被记住，之后不自动识别 / 翻译。
+- 已否决：MPV 字幕重载显示（劫持用户字幕）、用户手填术语表、WhisperKit / CoreML Whisper（真机每句 52–99 s，换包重编译）、sherpa 版 anime-whisper（RTF≈1）。悄悄话 / 近音词（唾→妻、沈んだ→シーズン）本地和云端识别都会错，属已知限制。
+
 ## PiP 🔒（Build320）
 
 - 保持 Build173 架构：SampleBuffer 视觉桥接，MPV 持有播放、音频和时钟；进 PiP 时设 `vid=no`；PiP 的 X 按钮等于 `pauseAndSuspend`。（D008）单解码器方案（libmpv render API）已否决：render API 只有 OpenGL/SW，且后台不能用 GPU。
 - 切回 App：恢复 `vid` 后对音频位置做一次 `absolute+exact` seek，等 playback-restart 再交接；期间桥接画面冻结；MPV 就绪 0.4 秒后 gate 仍未释放就 replay surface 重试。
 - PiP 快进：MPV 落到关键帧（前一关键帧更近时也 snap），PiP 不做整 GOP 预解码；关键帧查询预算 150 ms。等待 MPV 落地期间忽略 AVKit 的 setPlaying(false)，其余系统暂停延后 150 ms，被 skip 取消。
 - 旋转：`CAMetalLayer.contentsGravity = .resizeAspect`，drawable 滞后时不拉伸。
+- 暂停时旋转（PR #325）：MPVKit 的 moltenvk 上下文没有 resize 事件，MPV 只在 VO 重配时读 `drawableSize`。暂停且需重排时先把 drawableSize 设为目标尺寸，临时比例用当前显示比例 ×1.005，等 `dwidth×dheight` 变了（VO 已重配）再切回目标比例。不要用 1:1 临时比例（暂停时会停在屏幕上约 0.7s），也不要在 VO 重配前切回。
 - 自动画中画（设置项，默认关）：播放中预备 PiP 会话（采样管线只解一帧后暂停，承载层放在 MPV 画面下方），`canStartPictureInPictureAutomaticallyFromInline` 交给系统在进后台时启动；willStart 时把采样管线 seek 到 MPV 当前位置再放开，didStart 后照常 `vid=no`，不再调 suspend。
 - 前后台生命周期：播放页由 UIKit 模态的 UIHostingController 承载，SwiftUI `scenePhase` 不更新，挂起暂停 / 回前台播放必须监听 `UIApplication` 通知。“回到前台自动播放”独立于挂起暂停：进过后台（非 PiP）回来时，手动暂停的也恢复。非 PiP 进后台时关视频轨（`vid=no`），回前台重开视频轨并精确 seek 后再恢复播放，之后展示闸门若仍 hold 就 replay 一次：iOS 后台会作废 VideoToolbox 会话，否则 MPV 会掉到软解。
 

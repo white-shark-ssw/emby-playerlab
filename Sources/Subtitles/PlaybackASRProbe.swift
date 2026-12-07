@@ -33,6 +33,13 @@ enum AISubtitleSettings {
         }
         var needsTranslation: Bool { self != .original }
     }
+    /// 字幕菜单选了「关闭」：记住，之后的片子都不自动识别 / 翻译（含“每次播放都识别”），直到再选一种显示方式。
+    static let turnedOffKey = "OnePlayer.AISubtitles.TurnedOff"
+    static var turnedOff: Bool {
+        get { UserDefaults.standard.bool(forKey: turnedOffKey) }
+        set { UserDefaults.standard.set(newValue, forKey: turnedOffKey) }
+    }
+
     static let displayModeKey = "OnePlayer.AISubtitles.DisplayMode"
     static var displayMode: DisplayMode {
         get { DisplayMode(rawValue: UserDefaults.standard.string(forKey: displayModeKey) ?? "") ?? .bilingual }

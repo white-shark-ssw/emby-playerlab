@@ -29,7 +29,7 @@ struct AISubtitleSettingsView: View {
 
     var body: some View {
         Form {
-            Section(footer: Text("开启“没有中文字幕时自动生成”后，这类片子播放时会自动识别并翻译；也可以在播放器字幕菜单的“AI 字幕”里随时开关。字幕大小和位置在播放器的“字幕设置”里调。关闭“缓存 AI 字幕”后，每次播放都重新识别和翻译。")) {
+            Section(footer: Text("开启“没有中文字幕时自动生成”后，这类片子播放时会自动识别并翻译；也可以在播放器字幕菜单的“AI 字幕”里随时开关；在那里选“关闭”后，之后的片子也不会自动开始，直到再选一种显示方式。字幕大小和位置在播放器的“字幕设置”里调。关闭“缓存 AI 字幕”后，每次播放都重新识别和翻译。")) {
                 Toggle("启用 AI 字幕", isOn: $enabled)
                 if enabled {
                     Toggle("没有中文字幕时自动生成", isOn: $autoGenerate)
