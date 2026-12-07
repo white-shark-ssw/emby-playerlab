@@ -2,7 +2,7 @@
 
 - 目标：暂停状态下横竖屏切换，停住的画面要按新方向居中显示，不偏到左上角、不出屏。
 - 分支 / PR：`fix/paused-rotation-offset` / PR #325
-- Build / 版本：0.15.95 / Build401（Build399 真机能归位，但会先压扁一次再恢复）
+- Build / 版本：0.15.96 / Build403（Build401 真机最终正确，但旋转过程有变形，不如 EX 播放器）
 - 证据等级：代码已写
 - 负责人 / 工具：Claude
 
@@ -13,6 +13,7 @@ MPVKit 的 `context_moltenvk.m` 的 control 返回 NOTIMPL，没有 resize 事�
 
 ## 方案
 `MPVPlayerEngine.applyRendererLayout`，只在暂停且需要强制刷新时：先把 `displayLayer.drawableSize` 设为目标尺寸；切临时比例后等 `dwidth×dheight` 真的变了（VO 已按临时比例重配，读到新 drawable）再切回目标比例，兜底 1.5s。暂停时临时比例用当前显示比例 ×1.005（看不出来），不用 1:1：暂停时临时比例会在屏幕上停约 0.7s（Build399 日志）。播放中不变。
+- 暂停遮罩（Build403）：暂停且 surface 尺寸变化时，在 `MPVMetalLayer` 上盖一张 `screenshot-raw` 当前帧（aspect-fit、黑底），暂停重排 ack 后淡出；仅普通适应模式（panscan=0、无比例覆盖）。播放 / 2s 兜底也会撤掉。目标是像 EX 一样整帧随旋转，不露出中间变形。
 
 ## 否决过的方案
 - Build394：暂停时每 100ms 再触发一次比例切换重绘。无效：重配读的仍是旧 drawableSize，而且每次比例切换都会让解码器重启，期间不出帧。

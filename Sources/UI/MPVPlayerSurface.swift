@@ -65,6 +65,7 @@ final class MPVSurfaceUIView: UIView {
         presentationCoverView.frame = bounds
         bringSubviewToFront(presentationCoverView)
         guard let displayLayer else { return }
+        if let mpvLayer = displayLayer as? MPVMetalLayer, mpvLayer.bounds.size != .zero, mpvLayer.bounds.size != bounds.size { mpvLayer.coverPausedFrameIfNeeded() }
         layoutGeneration &+= 1
         let generation = layoutGeneration
         let scale = window?.screen.nativeScale ?? UIScreen.main.nativeScale

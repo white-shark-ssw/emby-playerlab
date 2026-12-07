@@ -22,6 +22,55 @@ final class MPVMetalLayer: CAMetalLayer {
         }
     }
 
+    // Paused, MPV needs a decoder restart (~100–700 ms) before it draws at the new size, and the stale drawable shows distorted meanwhile.
+    // While paused and the bounds change, cover the layer with a still of the current frame (aspect-fit, like the renderer) until the paused relayout lands.
+    var pausedFrameProvider: (() -> CGImage?)?
+    private var pausedCover: CALayer?
+    private var pausedCoverGeneration = 0
+
+    /// Main thread, before the bounds change.
+    func coverPausedFrameIfNeeded() {
+        guard pausedCover == nil, let image = pausedFrameProvider?() else { return }
+        let cover = CALayer()
+        cover.contents = image
+        cover.contentsGravity = .resizeAspect
+        cover.backgroundColor = UIColor.black.cgColor
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        cover.frame = bounds
+        addSublayer(cover)
+        CATransaction.commit()
+        pausedCover = cover
+        pausedCoverGeneration &+= 1
+        let generation = pausedCoverGeneration
+        // Only reached when no paused relayout follows this bounds change (nothing else removes the cover then).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, self.pausedCoverGeneration == generation else { return }
+            self.removePausedCover(reason: "fallback")
+        }
+    }
+
+    /// Main thread.
+    func removePausedCover(reason: String) {
+        guard let cover = pausedCover else { return }
+        pausedCover = nil
+        pausedCoverGeneration &+= 1
+        DiagnosticsLogger.shared.log("MPVRenderer", "paused cover removed reason=\(reason)")
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.12)
+        CATransaction.setCompletionBlock { cover.removeFromSuperlayer() }
+        cover.opacity = 0
+        CATransaction.commit()
+    }
+
+    override func layoutSublayers() {
+        super.layoutSublayers()
+        guard let pausedCover else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pausedCover.frame = bounds
+        CATransaction.commit()
+    }
 }
 
 #if canImport(Libmpv)
@@ -181,6 +230,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         displayLayer.backgroundColor = UIColor.black.cgColor
         displayLayer.contentsScale = UIScreen.main.nativeScale
         displayLayer.framebufferOnly = true
+        displayLayer.pausedFrameProvider = { [weak self] in self?.pausedFrameImage() }
     }
 
     deinit { stop() }
@@ -213,7 +263,10 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         }
     }
 
-    func play() { setPropertyAsync(name: "pause", value: "no") }
+    func play() {
+        if Thread.isMainThread { displayLayer.removePausedCover(reason: "play") } else { DispatchQueue.main.async { [displayLayer] in displayLayer.removePausedCover(reason: "play") } }
+        setPropertyAsync(name: "pause", value: "no")
+    }
     func pause() { setPropertyAsync(name: "pause", value: "yes") }
 
     func suspendInlineRendererForPictureInPicture(completion: @escaping (Bool) -> Void) {
@@ -1526,6 +1579,54 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         }
     }
 
+    /// Main thread. The current paused frame (with subtitles) for the rotation cover, only in plain aspect-fit where it matches what MPV draws.
+    private func pausedFrameImage() -> CGImage? {
+        queue.sync { () -> CGImage? in
+            guard let handle = mpv, !isStopping, !pictureInPictureVideoTrackSuspended, getStringProperty(handle: handle, name: "pause") == "yes" else { return nil }
+            let panscan = getStringProperty(handle: handle, name: "panscan").flatMap(Double.init) ?? 0
+            let aspectOverride = getStringProperty(handle: handle, name: "video-aspect-override").flatMap(Double.init) ?? 0
+            guard panscan == 0, aspectOverride <= 0 else { return nil }
+            let startedAt = CACurrentMediaTime()
+            var result = mpv_node()
+            let status = withCStringArray(["screenshot-raw", "subtitles"]) { mpv_command_ret(handle, $0, &result) }
+            guard status >= 0 else {
+                DiagnosticsLogger.shared.log("MPVRenderer", "paused cover capture failed status=\(status)")
+                return nil
+            }
+            defer { mpv_free_node_contents(&result) }
+            let image = Self.cgImage(fromScreenshotNode: result)
+            DiagnosticsLogger.shared.log("MPVRenderer", "paused cover captured size=\(image?.width ?? 0)x\(image?.height ?? 0) ms=\(Int((CACurrentMediaTime() - startedAt) * 1000))")
+            return image
+        }
+    }
+
+    private static func cgImage(fromScreenshotNode node: mpv_node) -> CGImage? {
+        guard node.format == MPV_FORMAT_NODE_MAP, let list = node.u.list?.pointee, let keys = list.keys, let values = list.values else { return nil }
+        var width = 0, height = 0, stride = 0
+        var format = ""
+        var bytes: Data?
+        for index in 0..<Int(list.num) {
+            guard let keyPointer = keys[index] else { continue }
+            let value = values[index]
+            switch String(cString: keyPointer) {
+            case "w": width = Int(value.u.int64)
+            case "h": height = Int(value.u.int64)
+            case "stride": stride = Int(value.u.int64)
+            case "format": if let string = value.u.string { format = String(cString: string) }
+            case "data": if let array = value.u.ba?.pointee, let data = array.data { bytes = Data(bytes: data, count: array.size) }
+            default: break
+            }
+        }
+        guard width > 0, height > 0, stride >= width * 4, let bytes, bytes.count >= stride * height, let provider = CGDataProvider(data: bytes as CFData) else { return nil }
+        let bitmapInfo: CGBitmapInfo
+        switch format {
+        case "bgr0": bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        case "rgb0": bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+        default: return nil
+        }
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: stride, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: bitmapInfo, provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
     private func nearbyTemporaryAspect(handle: OpaquePointer) -> String? {
         guard let width = getStringProperty(handle: handle, name: "dwidth").flatMap(Double.init), let height = getStringProperty(handle: handle, name: "dheight").flatMap(Double.init), width > 0, height > 0 else { return nil }
         return String(format: "%.6f", width / height * 1.005)
@@ -1577,6 +1678,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
     private func finishRendererLayout(pending: PendingRendererLayout, matched: Bool, actual: CGSize?, detail: String) {
         guard pendingRendererLayout === pending else { return }
         pendingRendererLayout = nil
+        if pending.pausedDisplayBaseline != nil { DispatchQueue.main.async { [displayLayer] in displayLayer.removePausedCover(reason: "relayout matched=\(matched)") } }
         pending.completion(RendererLayoutAcknowledgement(generation: pending.request.generation, matched: matched, rendererConfigured: true, actualBackingSize: actual, detail: detail))
     }
 
