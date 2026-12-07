@@ -45,10 +45,6 @@ jobs:
           if len(versions) != 1 or len(builds) != 1:
               raise SystemExit(f"project.yml has inconsistent versions {versions} / builds {builds}")
           version, build = versions.pop(), builds.pop()
-          min_os = set(re.findall(r'(?:IPHONEOS_DEPLOYMENT_TARGET|deploymentTarget|iOS): "([0-9.]+)"', project))
-          if len(min_os) != 1:
-              raise SystemExit(f"project.yml has inconsistent deployment targets {min_os}")
-          min_os = min_os.pop()
           source = re.search(r'static let sourceVersion = "([^"]+)"', Path('Sources/Core/AppIdentity.swift').read_text()).group(1)
           if source != version:
               raise SystemExit(f"AppIdentity.sourceVersion {source} != project.yml {version}")
@@ -57,7 +53,7 @@ jobs:
           sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
           name = f"OnePlayer-{version}-build{build}-{slug}"
           with open(os.environ['GITHUB_ENV'], 'a') as env:
-              env.write(f"VERSION={version}\nBUILD_NUMBER={build}\nSOURCE_SHA={sha}\nPACKAGE_NAME={name}\nMIN_OS={min_os}\n")
+              env.write(f"VERSION={version}\nBUILD_NUMBER={build}\nSOURCE_SHA={sha}\nPACKAGE_NAME={name}\n")
           print(f"{name} @ {sha}")
           PY
         env:
@@ -110,7 +106,7 @@ jobs:
         run: |
           set -uo pipefail
           set +e
-          xcodebuild -workspace EmbyPlayerLab.xcworkspace -scheme EmbyPlayerLab -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData -clonedSourcePackagesDirPath .spm-cache IPHONEOS_DEPLOYMENT_TARGET="$MIN_OS" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' DEVELOPMENT_TEAM='' clean build 2>&1 | tee build.log
+          xcodebuild -workspace EmbyPlayerLab.xcworkspace -scheme EmbyPlayerLab -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData -clonedSourcePackagesDirPath .spm-cache IPHONEOS_DEPLOYMENT_TARGET=15.0 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' DEVELOPMENT_TEAM='' clean build 2>&1 | tee build.log
           status=${PIPESTATUS[0]}
           set -e
           if [ "$status" -ne 0 ]; then
@@ -125,9 +121,9 @@ jobs:
           APP_PATH="$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -print -quit)"
           test -n "$APP_PATH"
           echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"
-          python3 scripts/validate_built_app.py "$APP_PATH" --bundle-id com.embyplayerlab.app --version "$VERSION" --build "$BUILD_NUMBER" --display-name OnePlayer --minimum-os "$MIN_OS" --primary-icon OnePlayerIcon --alternate-icon OnePlayerAltIcon
+          python3 scripts/validate_built_app.py "$APP_PATH" --bundle-id com.embyplayerlab.app --version "$VERSION" --build "$BUILD_NUMBER" --display-name OnePlayer --minimum-os 15.0 --primary-icon OnePlayerIcon --alternate-icon OnePlayerAltIcon
           chmod +x scripts/check_min_os.sh
-          scripts/check_min_os.sh "$APP_PATH" "$MIN_OS" 17.0 min-os-report.log build.log
+          scripts/check_min_os.sh "$APP_PATH" 15.0 17.0 min-os-report.log build.log
 
       - name: Package IPA
         run: |
@@ -157,7 +153,7 @@ jobs:
           {
             echo "### $PACKAGE_NAME"
             echo "- 源码：\`${{ inputs.ref }}\` @ \`$SOURCE_SHA\`"
-            echo "- 版本 / Build：$VERSION / $BUILD_NUMBER，MinOS $MIN_OS"
+            echo "- 版本 / Build：$VERSION / $BUILD_NUMBER，MinOS 15.0"
             echo "- IPA SHA-256：\`$(cut -d' ' -f1 "$IPA_NAME.sha256")\`"
             echo "- 下载：本页底部 Artifacts 中的 \`$PACKAGE_NAME\`"
           } >> "$GITHUB_STEP_SUMMARY"

@@ -14,7 +14,6 @@ struct AISubtitleSettingsView: View {
     @AppStorage(AISubtitleSettings.validationEnabledKey) private var validationEnabled = false
     @AppStorage(AISubtitleSettings.validationStartSecondsKey) private var startSeconds = 0
     @AppStorage(AISubtitleSettings.overlayEnabledKey) private var overlayEnabled = true
-    @AppStorage(AISubtitleSettings.whisperEncoderGPUKey) private var whisperEncoderGPU = false
     @State private var apiKey = ""
     @State private var models: [String] = []
     @State private var thinkingRaw = AISubtitleThinkingLevel.off.rawValue
@@ -125,10 +124,9 @@ struct AISubtitleSettingsView: View {
             }
             .onePlayerRowBackground()
 
-            Section(header: Text("调试"), footer: Text("“每次播放都识别”只用于测试：不管片子有没有中文字幕都会启动，平时请关掉。识别过程写入播放日志（实时率、内存、领先秒数和识别原文）。打开“屏幕调试信息”时，画面左上角显示当前阶段和失败原因（红字）。音频只从已缓存的数据读取，不额外请求网络。设了起始时间时，播放走到该时间点才开始识别；为 0 时从当前位置开始。可用内存低于 600 MB 时停止识别。Kotoba-Whisper 默认跑在神经引擎上，打开 GPU 对比后下次加载模型生效。")) {
+            Section(header: Text("调试"), footer: Text("“每次播放都识别”只用于测试：不管片子有没有中文字幕都会启动，平时请关掉。识别过程写入播放日志（实时率、内存、领先秒数和识别原文）。打开“屏幕调试信息”时，画面左上角显示当前阶段和失败原因（红字）。音频只从已缓存的数据读取，不额外请求网络。设了起始时间时，播放走到该时间点才开始识别；为 0 时从当前位置开始。可用内存低于 600 MB 时停止识别。")) {
                 Toggle("每次播放都识别（测试）", isOn: $validationEnabled)
                 Toggle("屏幕调试信息", isOn: $overlayEnabled)
-                Toggle("Kotoba-Whisper 编码器改用 GPU（对比）", isOn: $whisperEncoderGPU)
                 HStack {
                     Text("从")
                     TextField("0", text: timeField(minutes: true)).keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 52)

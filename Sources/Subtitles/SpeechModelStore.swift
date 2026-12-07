@@ -25,6 +25,17 @@ final class SpeechModelStore: NSObject, ObservableObject {
     private override init() {
         super.init()
         for descriptor in SpeechModelCatalog.all { states[descriptor.id] = Self.isInstalled(descriptor) ? .ready : .notDownloaded }
+        Self.removeRetiredModels()
+    }
+
+    /// Model folders no longer in the catalog cannot be deleted from the model page (Build410's 1.5 GB Kotoba-Whisper).
+    private static func removeRetiredModels() {
+        let known = Set(SpeechModelCatalog.all.map(\.id))
+        let entries = (try? FileManager.default.contentsOfDirectory(at: rootDirectory, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+        for entry in entries where (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true && !known.contains(entry.lastPathComponent) {
+            try? FileManager.default.removeItem(at: entry)
+            DiagnosticsLogger.shared.playback("PlaybackASRModel", "deleted retired id=\(entry.lastPathComponent)")
+        }
     }
 
     nonisolated static func directory(for descriptor: SpeechModelDescriptor) -> URL {
@@ -92,8 +103,6 @@ final class SpeechModelStore: NSObject, ObservableObject {
             let total = Double(max(1, descriptor.totalBytes))
             for file in descriptor.files {
                 let destination = directory.appendingPathComponent(file.name)
-                // CoreML models are directories (X.mlmodelc/weights/weight.bin).
-                try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
                 let existing = (try? FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? NSNumber)?.int64Value
                 if existing != file.bytes {
                     let before = completedBytes
