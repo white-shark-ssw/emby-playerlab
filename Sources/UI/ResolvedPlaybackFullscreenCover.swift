@@ -52,7 +52,8 @@ private struct ResolvedPlaybackFullscreenPresenter<Content: View>: UIViewControl
                 }
                 presenting = true
                 let host = DismissAwareHostingController(rootView: builder(source))
-                host.modalPresentationStyle = .overFullScreen
+                // Experiment (paused-rotation-offset): overFullScreen keeps the portrait-only presenter in the window, suspected cause of the snapshot cross-fade rotation (two copies at different angles, Build406 screenshot).
+                host.modalPresentationStyle = .fullScreen
                 host.modalTransitionStyle = .crossDissolve
                 host.view.backgroundColor = .clear
                 host.onDismissed = { [weak self, weak host] in
@@ -64,7 +65,7 @@ private struct ResolvedPlaybackFullscreenPresenter<Content: View>: UIViewControl
                     DiagnosticsLogger.shared.playback("PlayerUI", "fullscreen player dismissed transition=crossDissolve")
                 }
                 hostController = host
-                DiagnosticsLogger.shared.playback("PlayerUI", "fullscreen player present transition=immediate style=overFullScreen")
+                DiagnosticsLogger.shared.playback("PlayerUI", "fullscreen player present transition=immediate style=fullScreen")
                 presenter.present(host, animated: false) { [weak self] in self?.presenting = false }
             } else if let host = hostController, !dismissing {
                 dismissing = true
