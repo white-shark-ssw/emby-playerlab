@@ -15,6 +15,8 @@ private let mpvStreamGenericError: Int64 = -20
 final class MPVUnifiedStreamBridge: @unchecked Sendable {
     let session: TransportDataSession
     let contentLength: Int64
+    /// Where MPV really read, for the AI-subtitle side reader's start position.
+    let readTrace = PlaybackReadTrace()
     private let lock = NSLock()
     private var cancelled = false
     private var playbackAuthorityArmed = false
@@ -75,6 +77,7 @@ final class MPVUnifiedStreamBridge: @unchecked Sendable {
 
     fileprivate func noteSuccessfulRead(offset: Int64, count: Int) {
         guard count > 0 else { return }
+        readTrace.noteRead(offset: offset, count: count)
         let upper = min(contentLength, offset + Int64(count))
         let headGuard = min(32 * 1_048_576, max(1 * 1_048_576, contentLength / 100))
         let nearTail = contentLength > 64 * 1_048_576 && offset >= contentLength - 64 * 1_048_576

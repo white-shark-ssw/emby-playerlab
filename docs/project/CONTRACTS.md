@@ -37,6 +37,12 @@
 - MPV 轨道以 `track-list` + `aid`/`sid` 为准，切换后读回确认；内嵌轨道按 `ff-index` 对应 Emby `MediaStream`，主标题用 `DisplayTitle`，副标题用轨道名。Emby 外挂文字字幕（srt/ass/ssa/vtt）在 `file-loaded` 时 `sub-add auto` 挂载，不默认选中。
 - 交互：底栏右侧依次为音轨、字幕、倍速、更多；音轨/字幕是原生 UIMenu（打开时现取轨道，打开期间暂停控制栏自动隐藏），延迟与字幕设置在右侧悬浮面板。延迟只对本次播放生效，字幕大小/位置持久化。UIKit 按钮必须固定高度，否则会撑开底栏。
 
+## AI 字幕（Build384–418，用户真机测试后收尾合并）
+
+- 识别只被动读 MPV 已缓存的字节（从 MPV 真实读取锚点起读，不调用 prioritizeSeek / 不按时间比例推算字节），领先播放最多 80 s；Silero VAD 切句 → sherpa-onnx 本地识别（日语默认 Parakeet，可选 ReazonSpeech / SenseVoice）或 DeepSeek 云端识别（`/v1/tools/asr`，每句一请求），可选 GTCRN 降噪；结果按 片源|音轨|模型(+gtcrn)|语言 缓存在本机。
+- 翻译走 OpenAI 兼容接口（DeepSeek / 豆包 / 自定义，Key 只在钥匙串），按场景成批、滚动修订未播句子、附日语假名读音和校对模型的别听；思考档位按服务商分开，译文按版本分开缓存。字幕菜单选“关闭”会被记住，之后不自动识别 / 翻译。
+- 已否决：MPV 字幕重载显示（劫持用户字幕）、用户手填术语表、WhisperKit / CoreML Whisper（真机每句 52–99 s，换包重编译）、sherpa 版 anime-whisper（RTF≈1）。悄悄话 / 近音词（唾→妻、沈んだ→シーズン）本地和云端识别都会错，属已知限制。
+
 ## PiP 🔒（Build320）
 
 - 保持 Build173 架构：SampleBuffer 视觉桥接，MPV 持有播放、音频和时钟；进 PiP 时设 `vid=no`；PiP 的 X 按钮等于 `pauseAndSuspend`。（D008）单解码器方案（libmpv render API）已否决：render API 只有 OpenGL/SW，且后台不能用 GPU。

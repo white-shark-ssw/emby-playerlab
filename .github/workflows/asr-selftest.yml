@@ -1,0 +1,122 @@
+name: ASR Self-Test
+
+# AI 字幕自测：用 say + ffmpeg 合成约 15 分钟的英文对白 MKV（Cues 在文件尾部），在模拟器里跑真实的
+# 旁路读取 → 解码 → VAD → SenseVoice 识别链路。场景：从 0 开始、从 10 分钟开始、部分缓存、中途切音轨、
+# 中途 seek，以及缓存被清掉 / 缓存缺口两种必须限时放弃的情况。最先跑真机日志回放（Replays/*.json）。不通过就不出包。
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 要测试的分支、tag 或 commit
+        required: true
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: asr-selftest-${{ inputs.ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  selftest:
+    runs-on: macos-15
+    timeout-minutes: 100
+    env:
+      FIXTURES: ${{ github.workspace }}/../asr-fixtures
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref_name }}
+
+      - name: Select Xcode 16.4 and install tools
+        run: |
+          set -euo pipefail
+          sudo xcode-select -switch /Applications/Xcode_16.4.app
+          brew install xcodegen ffmpeg
+          xcodebuild -version
+          ffmpeg -hide_banner -version | head -n 1
+
+      - name: Replay tests (real device logs)
+        # Each Replays/*.json comes from a user's playback log (extract_replay.py): MPV's real read pattern, the window
+        # start and the file geometry. The locator must land inside the cache within 5 s of the window start.
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/replay"
+          mkdir -p "$dir"
+          cp Tests/ASRSelfTest/replay_main.swift "$dir/main.swift"
+          xcrun swiftc -O Sources/Subtitles/CachedAudioSideReader.swift Sources/Subtitles/PlaybackReadTrace.swift Sources/Subtitles/PlaybackASRTranscript.swift Tests/ASRSelfTest/ReplayHarness.swift "$dir/main.swift" -o "$dir/replay"
+          for file in Tests/ASRSelfTest/Replays/*.json; do
+            echo "== $file" | tee -a replay.log
+            "$dir/replay" "$file" | tee -a replay.log
+          done
+          { echo "### Replay tests"; echo '```'; cat replay.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Restore models
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.FIXTURES }}/models
+          key: asr-models-sensevoice-int8-2024-07-17-silero-v1
+
+      - name: Download models
+        run: |
+          set -euo pipefail
+          fetch() { # dir file sha url
+            local dir="$FIXTURES/models/$1" path="$FIXTURES/models/$1/$2"
+            mkdir -p "$dir"
+            if [ ! -f "$path" ] || [ "$(shasum -a 256 "$path" | cut -d' ' -f1)" != "$3" ]; then
+              curl -fL --retry 4 --retry-delay 5 -o "$path" "$4"
+            fi
+            test "$(shasum -a 256 "$path" | cut -d' ' -f1)" = "$3"
+          }
+          sv=sense-voice-zh-en-ja-ko-yue-int8-2024-07-17
+          hf=https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main
+          fetch "$sv" model.int8.onnx c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51 "$hf/model.int8.onnx"
+          fetch "$sv" tokens.txt f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc "$hf/tokens.txt"
+          fetch silero-vad silero_vad.onnx 9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+
+      - name: Synthesize test media
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          python3 Tests/ASRSelfTest/make_media.py "$FIXTURES"
+          ls -l "$FIXTURES"
+
+      - name: Boot simulator
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          DEVICE_ID="$(xcrun simctl list devices available -j | python3 -c 'import sys,json; d=json.load(sys.stdin); print(next(x["udid"] for runtime,devices in d["devices"].items() if runtime.endswith("iOS-18-5") for x in devices if x["name"] == "iPhone 16 Pro Max"))')"
+          xcrun simctl boot "$DEVICE_ID" || true
+          xcrun simctl bootstatus "$DEVICE_ID" -b
+          echo "DEVICE_ID=$DEVICE_ID" >> "$GITHUB_ENV"
+
+      - name: Run self-test
+        timeout-minutes: 70
+        run: |
+          set -uo pipefail
+          dir="$RUNNER_TEMP/ASRSelfTest"
+          python3 Tests/ASRSelfTest/prepare.py "$PWD" "$dir"
+          xcodegen generate --spec "$dir/project.yml"
+          (cd "$dir" && TEST_RUNNER_ASR_FIXTURES="$FIXTURES" xcodebuild test -project ASRSelfTest.xcodeproj -scheme ASRSelfTest -destination "platform=iOS Simulator,id=$DEVICE_ID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO) 2>&1 | tee asr-selftest.log
+          status=${PIPESTATUS[0]}
+          {
+            echo "### ASR self-test (${{ inputs.ref || github.ref_name }})"
+            echo '```'
+            grep -E 'ASRSelfTest |PlaybackASR\] (summary|texts|run=[0-9]+ seek end)|Test Case .* (passed|failed)|error:' asr-selftest.log | cut -c1-600 | head -n 120
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          test "$status" = 0
+          grep -E 'Executed [0-9]+ tests?, with 0 failures' asr-selftest.log | tail -n 1
+
+      - name: Upload log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: asr-selftest-${{ github.run_id }}
+          path: |
+            asr-selftest.log
+            replay.log
+          if-no-files-found: warn
+          retention-days: 14

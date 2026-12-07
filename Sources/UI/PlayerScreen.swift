@@ -102,6 +102,7 @@ private struct PlayerSessionScreen: View {
         ZStack {
             Color.black.ignoresSafeArea()
             playerSurface.modifier(PlayerVideoZoomEffect(zoom: videoZoom)).ignoresSafeArea()
+            if !isClosing { AISubtitleOverlay() }
 
             if isClosing { Color.black.ignoresSafeArea().allowsHitTesting(false) }
 
@@ -252,7 +253,8 @@ private struct PlayerSessionScreen: View {
                 currentRate: sessionOverrides.basePlaybackRate,
                 onRateSelected: applyBasePlaybackRate,
                 adjustmentValue: { controller.playbackAdjustment($0) },
-                onAdjustmentChanged: { controller.setPlaybackAdjustment($0, $1) }
+                onAdjustmentChanged: { controller.setPlaybackAdjustment($0, $1) },
+                aiActions: controller.aiSubtitlePanelActions()
             )
         }
     }
@@ -402,6 +404,8 @@ private struct PlayerSessionScreen: View {
                 .padding(.bottom, 2)
             }
 
+            AISubtitleModelLabel()
+
             HStack(spacing: 12) {
                 Text(formatTime(controller.displayedPosition)).monospacedDigit().font(.caption)
                 BufferedTimelineSlider(
@@ -430,6 +434,7 @@ private struct PlayerSessionScreen: View {
                 onTrackMenuVisibilityChanged: { visible in
                     if visible { controlsHideWorkItem?.cancel() } else { scheduleControlsHide() }
                 },
+                aiSubtitleMenu: { controller.aiSubtitleMenu() },
                 showsEpisodes: episodeCoordinator.contextAvailable,
                 currentRate: sessionOverrides.basePlaybackRate,
                 settingsPresented: playbackSettingsPresented,
@@ -535,17 +540,22 @@ private struct PlayerSessionScreen: View {
         .allowsHitTesting(false)
     }
 
+    /// Sits where the zoom badge does (top center) so it does not cover the picture; 80% of the old centered size.
     private func rateFeedbackView(_ rate: Double) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "forward.fill")
-            Text(String(format: "%.2gx", rate)).monospacedDigit()
+        VStack {
+            HStack(spacing: 6.4) {
+                Image(systemName: "forward.fill")
+                Text(String(format: "%.2gx", rate)).monospacedDigit()
+            }
+            .font(.system(size: 16, weight: .semibold))
+            .padding(.horizontal, 14.4)
+            .padding(.vertical, 8.8)
+            .background(Color.black.opacity(0.62))
+            .foregroundColor(.white)
+            .clipShape(Capsule())
+            .padding(.top, 54)
+            Spacer()
         }
-        .font(.system(size: 20, weight: .semibold))
-        .padding(.horizontal, 18)
-        .padding(.vertical, 11)
-        .background(Color.black.opacity(0.62))
-        .foregroundColor(.white)
-        .clipShape(Capsule())
         .allowsHitTesting(false)
     }
 

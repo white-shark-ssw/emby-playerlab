@@ -25,6 +25,7 @@ struct PlayerBottomFunctionBar: View {
     let trackProvider: () -> [PlayerSelectableTrack]
     let onTrackSelected: (PlayerSelectableTrack) -> Void
     let onTrackMenuVisibilityChanged: (Bool) -> Void
+    var aiSubtitleMenu: (() -> UIMenuElement?)?
     let showsEpisodes: Bool
     let currentRate: Double
     let settingsPresented: Bool
@@ -61,6 +62,7 @@ struct PlayerBottomFunctionBar: View {
             trackProvider: trackProvider,
             onSelect: onTrackSelected,
             extraActions: adjustmentsAvailable ? [extra] : [],
+            submenuProvider: kind == .subtitle ? aiSubtitleMenu : nil,
             onMenuVisibilityChanged: onTrackMenuVisibilityChanged
         )
         // UIButton 竖直方向默认可被拉伸，不固定高度会把整个底栏撑开。
@@ -104,6 +106,7 @@ struct PlayerControlPanelSheet: View {
     let onRateSelected: (Double) -> Void
     let adjustmentValue: (MPVAdjustableProperty) -> Double?
     let onAdjustmentChanged: (MPVAdjustableProperty, Double) -> Void
+    var aiActions: AISubtitlePanelActions?
 
     @Environment(\.presentationMode) private var presentationMode
 
@@ -118,6 +121,7 @@ struct PlayerControlPanelSheet: View {
                 onRateSelected: onRateSelected,
                 adjustmentValue: adjustmentValue,
                 onAdjustmentChanged: onAdjustmentChanged,
+                aiActions: aiActions,
                 onDismiss: dismiss
             )
             .playerFloatingPanelPresentation()

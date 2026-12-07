@@ -202,6 +202,7 @@ final class PlayerController: ObservableObject {
         suppressStallWatchdog(for: engineKind == .mpv ? 12 : 6)
         if engineKind == .mpv { DiagnosticsLogger.shared.log("MPVLifecycle", "prepare begin item=\(source.itemId)") }
         (engine as? MPVPlayerEngine)?.externalSubtitles = source.externalSubtitles
+        (engine as? MPVPlayerEngine)?.aiSubtitleContext = makeAISubtitleContext()
         (engine as? MPVPlayerEngine)?.subtitleStyle = .stored
         engine.prepare(url: source.url, headers: source.headers, preferredForwardBuffer: preferredForwardBuffer, startPosition: position)
         if engineKind == .mpv { DiagnosticsLogger.shared.log("MPVLifecycle", "prepare returned item=\(source.itemId)") }
@@ -475,6 +476,7 @@ final class PlayerController: ObservableObject {
             EngineTransitionBreadcrumb.record(stage: "new-engine-created", from: previousKind, to: kind, position: resumePosition, reason: reason)
 
             (nextEngine as? MPVPlayerEngine)?.externalSubtitles = self.source.externalSubtitles
+            (nextEngine as? MPVPlayerEngine)?.aiSubtitleContext = self.makeAISubtitleContext()
             (nextEngine as? MPVPlayerEngine)?.subtitleStyle = .stored
             nextEngine.prepare(url: self.source.url, headers: self.source.headers, preferredForwardBuffer: self.preferredForwardBuffer, startPosition: resumePosition)
             if shouldPlay { nextEngine.play() }
@@ -567,6 +569,85 @@ final class PlayerController: ObservableObject {
         }
         result.append(current)
         return result
+    }
+
+    /// 字幕菜单里的「AI 字幕 · 双语」一行（仅 MPV），点开是系统带动效的二级菜单：原文 / 双语 / 中文 / 关闭。
+    /// 和自带字幕的勾选完全独立。
+    func aiSubtitleMenu() -> UIMenuElement? {
+        guard AISubtitleSettings.enabled, let engine = engine as? MPVPlayerEngine else { return nil }
+        let running = AISubtitleLiveStatus.shared.active
+        let current = AISubtitleSettings.displayMode
+        var actions: [UIMenuElement] = [AISubtitleSettings.DisplayMode.original, .bilingual, .chinese].map { mode in
+            UIAction(title: mode.title, state: running && mode == current ? .on : .off) { _ in engine.setAISubtitles(mode: mode) }
+        }
+        actions.append(UIAction(title: "关闭", state: running ? .off : .on) { _ in engine.setAISubtitles(mode: nil) })
+        let aiMenu = UIMenu(title: "AI 字幕 · \(running ? current.title : "关闭")", image: UIImage(systemName: "sparkles"), children: actions)
+        var menus: [UIMenuElement] = [aiMenu]
+        let provider = AISubtitleSettings.provider
+        if AISubtitleSettings.translationEnabled, provider.thinkingLevels.count > 1 {
+            let thinking = AISubtitleSettings.thinking(for: provider)
+            let levels = provider.thinkingLevels.map { level in
+                UIAction(title: level.title, state: level == thinking ? .on : .off) { _ in engine.setAIThinking(level) }
+            }
+            menus.append(UIMenu(title: "思考 · \(thinking.title)", image: UIImage(systemName: "brain"), children: levels))
+        }
+        // Forcing models makes side-by-side comparison possible without deleting downloads; only installed ones listed.
+        // Main = the caption text; cross-check models only feed the translator.
+        let installed = SpeechModelCatalog.selectable.filter { SpeechModelStore.isInstalled($0) }
+        let forced = AISubtitleSettings.recognizerOverride
+        let crossIDs = Set(AISubtitleSettings.crossCheckModels.map(\.id))
+        var mains: [UIMenuElement] = [UIAction(title: "自动（按语言和内存）", state: forced == nil ? .on : .off) { _ in engine.setAIRecognizer(nil) }]
+        mains += installed.map { model in
+            UIAction(title: model.shortName, state: forced?.id == model.id ? .on : .off) { _ in engine.setAIRecognizer(model) }
+        }
+        // Build405: changing the action's state in its handler with keepsMenuPresented crashed on the first tap;
+        // the menu closes after each pick and shows the new state when reopened.
+        let checks: [UIMenuElement] = installed.map { model in
+            let enabled = crossIDs.contains(model.id)
+            return UIAction(title: model.shortName, state: enabled ? .on : .off) { _ in engine.setAICrossCheck(model, enabled: !enabled) }
+        }
+        let denoise = AISubtitleSettings.denoise
+        let denoiseAction = UIAction(title: "去除背景声", state: denoise ? .on : .off) { _ in engine.setAIDenoise(!denoise) }
+        let crossTitle = crossIDs.isEmpty ? "" : " + \(crossIDs.count)"
+        let modelMenu = UIMenu(title: "语音模型 · \(forced?.shortName ?? "自动")\(crossTitle)\(denoise ? " · 降噪" : "")", image: UIImage(systemName: "waveform"), children: [
+            UIMenu(title: "主模型（显示原文）", options: .displayInline, children: mains),
+            UIMenu(title: "校对模型（可多选，只给翻译参考）", options: .displayInline, children: checks),
+            UIMenu(title: "", options: .displayInline, children: [denoiseAction]),
+        ])
+        menus.append(modelMenu)
+        return UIMenu(title: "", options: .displayInline, children: menus)
+    }
+
+    func aiSubtitlePanelActions() -> AISubtitlePanelActions? {
+        guard AISubtitleSettings.enabled, engine is MPVPlayerEngine else { return nil }
+        let itemId = source.itemId
+        return AISubtitlePanelActions(
+            setMode: { [weak self] mode in (self?.engine as? MPVPlayerEngine)?.setAISubtitles(mode: mode) },
+            recognitionLanguage: { AISubtitleSettings.recognitionLanguage(itemId: itemId) },
+            setRecognitionLanguage: { [weak self] code in (self?.engine as? MPVPlayerEngine)?.setAIRecognitionLanguage(code) }
+        )
+    }
+
+    private func makeAISubtitleContext() -> AISubtitleContext {
+        let source = self.source
+        let client = self.client
+        let hasChinese = (source.mediaSource.mediaStreams ?? []).contains { stream in
+            stream.type?.caseInsensitiveCompare("Subtitle") == .orderedSame && AISubtitleContext.isChineseSubtitle(language: stream.language, title: stream.displayTitle ?? stream.title)
+        }
+        return AISubtitleContext(itemId: source.itemId, mediaSourceId: source.mediaSource.id, title: source.itemName, hasChineseSubtitles: hasChinese) {
+            guard let item = try? await client.libraryItem(itemId: source.itemId) else { return AISubtitleMetadata(title: source.itemName, cast: []) }
+            var people = item.people
+            var overview = item.overview
+            // Episodes often list only guest stars; the series carries the main cast and the show's premise.
+            if let seriesId = item.seriesId, let series = try? await client.libraryItem(itemId: seriesId) {
+                people = series.people + people.filter { person in !series.people.contains { $0.name == person.name } }
+                if overview?.isEmpty ?? true { overview = series.overview }
+            }
+            let cast = people.filter { ($0.type ?? "Actor").caseInsensitiveCompare("Actor") == .orderedSame || $0.type?.caseInsensitiveCompare("GuestStar") == .orderedSame }.map { person in
+                person.role.flatMap { $0.isEmpty ? nil : "\(person.name) 饰 \($0)" } ?? person.name
+            }
+            return AISubtitleMetadata(title: item.name, seriesName: item.seriesName, year: item.productionYear, overview: overview, cast: cast, genres: item.genres + item.tags)
+        }
     }
 
     private static func makeEngine(kind: PlayerEngineKind, source: ResolvedPlaybackSource, client: EmbyAPIClient, transportContext: PlaybackTransportContext?) -> PlayerEngine {

@@ -1,0 +1,417 @@
+{
+ "log": "f7d3f1fd-OnePlayer-Playback-1796578897.log",
+ "cases": [
+  {
+   "name": "log1738-run1",
+   "source": "2026-12-06T17:38:28.862 line 644: run=1 seek begin target=1481.88 format=matroska,webm headerEnd=15197435 mpvAnchors=34 newestAnchor=3557177785 mpvFrontier=3557477096 openMs=14",
+   "contentLength": 31890872272,
+   "headerEnd": 15197435,
+   "target": 1481.88,
+   "reads": [
+    [
+     0,
+     25165824
+    ],
+    [
+     31890571768,
+     31890872272
+    ],
+    [
+     15197435,
+     40363259
+    ],
+    [
+     3458910952,
+     3459436137
+    ],
+    [
+     3447621838,
+     3557477096
+    ]
+   ],
+   "points": [
+    [
+     15197435,
+     0.0
+    ],
+    [
+     3458910952,
+     1479.175
+    ],
+    [
+     3557477096,
+     1518.354
+    ],
+    [
+     31890872272,
+     13620.64
+    ]
+   ],
+   "loggedAnchorCount": 34
+  },
+  {
+   "name": "log1738-run2",
+   "source": "2026-12-06T17:41:01.946 line 6152: run=2 seek begin target=1684.98 format=matroska,webm headerEnd=15197435 mpvAnchors=174 newestAnchor=4146749199 mpvFrontier=4148279613 openMs=45",
+   "contentLength": 31890872272,
+   "headerEnd": 15197435,
+   "target": 1684.98,
+   "reads": [
+    [
+     0,
+     25165824
+    ],
+    [
+     31890571768,
+     31890872272
+    ],
+    [
+     15197435,
+     40363259
+    ],
+    [
+     3458910952,
+     3459436137
+    ],
+    [
+     3447621838,
+     4148279613
+    ]
+   ],
+   "points": [
+    [
+     15197435,
+     0.0
+    ],
+    [
+     3458910952,
+     1479.175
+    ],
+    [
+     3465249674,
+     1482.11
+    ],
+    [
+     31890872272,
+     13620.64
+    ]
+   ],
+   "loggedAnchorCount": 174
+  },
+  {
+   "name": "log1738-run3",
+   "source": "2026-12-06T17:41:11.396 line 6551: run=3 seek begin target=1801.76 format=matroska,webm headerEnd=15197435 mpvAnchors=200 newestAnchor=4280523990 mpvFrontier=4281113814 openMs=19",
+   "contentLength": 31890872272,
+   "headerEnd": 15197435,
+   "target": 1801.76,
+   "reads": [
+    [
+     0,
+     25165824
+    ],
+    [
+     31890571768,
+     31890872272
+    ],
+    [
+     15197435,
+     40363259
+    ],
+    [
+     3458910952,
+     3459436137
+    ],
+    [
+     3447621838,
+     4191297286
+    ],
+    [
+     4221487383,
+     4281113814
+    ]
+   ],
+   "points": [
+    [
+     15197435,
+     0.0
+    ],
+    [
+     3458910952,
+     1479.175
+    ],
+    [
+     3465249674,
+     1482.11
+    ],
+    [
+     3963675200,
+     1684.97
+    ],
+    [
+     4221487383,
+     1801.846
+    ],
+    [
+     31890872272,
+     13620.64
+    ]
+   ],
+   "loggedAnchorCount": 200
+  },
+  {
+   "name": "log1738-derived-from-start",
+   "source": "derived: playback from 0 s on the same file geometry",
+   "contentLength": 31890872272,
+   "headerEnd": 15197435,
+   "target": 3.0,
+   "reads": [
+    [
+     0,
+     25165824
+    ],
+    [
+     31890571768,
+     31890872272
+    ],
+    [
+     15197435,
+     231713639
+    ]
+   ],
+   "points": [
+    [
+     15197435,
+     0.0
+    ],
+    [
+     3458910952,
+     1479.175
+    ],
+    [
+     3557477096,
+     1518.354
+    ],
+    [
+     31890872272,
+     13620.64
+    ]
+   ],
+   "loggedAnchorCount": 34
+  },
+  {
+   "name": "log1738-derived-drag",
+   "source": "derived: drag to 5039.64 s after the logged reads",
+   "contentLength": 31890872272,
+   "headerEnd": 15197435,
+   "target": 5039.64,
+   "reads": [
+    [
+     0,
+     25165824
+    ],
+    [
+     31890571768,
+     31890872272
+    ],
+    [
+     15197435,
+     40363259
+    ],
+    [
+     3458910952,
+     3459436137
+    ],
+    [
+     3447621838,
+     3557477096
+    ],
+    [
+     11800202566,
+     12012077601
+    ]
+   ],
+   "points": [
+    [
+     15197435,
+     0.0
+    ],
+    [
+     3458910952,
+     1479.175
+    ],
+    [
+     3557477096,
+     1518.354
+    ],
+    [
+     11800202566,
+     5039.14
+    ],
+    [
+     31890872272,
+     13620.64
+    ]
+   ],
+   "loggedAnchorCount": 34
+  },
+  {
+   "name": "log1738-derived-dragback-old-frontier",
+   "source": "derived: after run3 (17:41:11 reads), drag back to 1600 s inside the old range 1481.7-1717.7 -> reader restarts at its frontier 1717.7",
+   "contentLength": 31890872272,
+   "headerEnd": 15197435,
+   "target": 1717.7,
+   "reads": [
+    [
+     0,
+     25165824
+    ],
+    [
+     31890571768,
+     31890872272
+    ],
+    [
+     15197435,
+     40363259
+    ],
+    [
+     3458910952,
+     3459436137
+    ],
+    [
+     3447621838,
+     4191297286
+    ],
+    [
+     4221487383,
+     4281113814
+    ]
+   ],
+   "points": [
+    [
+     15197435,
+     0.0
+    ],
+    [
+     3458910952,
+     1479.175
+    ],
+    [
+     3465249674,
+     1482.11
+    ],
+    [
+     3963675200,
+     1684.97
+    ],
+    [
+     4221487383,
+     1801.846
+    ],
+    [
+     31890872272,
+     13620.64
+    ]
+   ],
+   "loggedAnchorCount": 200
+  }
+ ],
+ "jumps": [
+  {
+   "name": "log1738-drag-inside-covered",
+   "source": "2026-12-06T17:41:01.754 line 5949: [MPVSeek] id=1 target=1685.037 intent=scrubReleaseFastSeek; run=1 summary window=1481.9-1694.8 seekErrorS=-0.23",
+   "covered": [],
+   "run": [
+    1481.65,
+    1694.8
+   ],
+   "runTarget": 1481.88,
+   "position": 1685.04,
+   "expect": "continue"
+  },
+  {
+   "name": "log1738-drag-forward-outside",
+   "source": "2026-12-06T17:41:11.396 line 6551: run=3 seek begin target=1801.76 (with continue, run1 would have decoded to 1717.7 = run2 end)",
+   "covered": [],
+   "run": [
+    1481.65,
+    1717.7
+   ],
+   "runTarget": 1481.88,
+   "position": 1801.76,
+   "expect": "restart@1801.8"
+  },
+  {
+   "name": "log1738-derived-drag-back-inside-run",
+   "source": "derived from line 6551 state: drag back to 1500 s inside the running range",
+   "covered": [],
+   "run": [
+    1481.65,
+    1717.7
+   ],
+   "runTarget": 1481.88,
+   "position": 1500.0,
+   "expect": "continue"
+  },
+  {
+   "name": "log1738-derived-drag-back-into-old-range",
+   "source": "derived: after the 1801.76 restart (run3 first audio 1801.31, decoded to 1873.2 at line 7364), drag to 1600 s",
+   "covered": [
+    [
+     1481.65,
+     1717.7
+    ]
+   ],
+   "run": [
+    1801.31,
+    1873.2
+   ],
+   "runTarget": 1801.76,
+   "position": 1600.0,
+   "expect": "restart@1717.7"
+  },
+  {
+   "name": "log1738-derived-drag-before-all-coverage",
+   "source": "derived: same state, drag to 1400 s (before any covered range)",
+   "covered": [
+    [
+     1481.65,
+     1717.7
+    ]
+   ],
+   "run": [
+    1801.31,
+    1873.2
+   ],
+   "runTarget": 1801.76,
+   "position": 1400.0,
+   "expect": "restart@1400.0"
+  },
+  {
+   "name": "log1738-derived-track-switch-back",
+   "source": "derived from line 330 (audio-track-changed): back on a track whose transcript covers 1481.7-1717.7, playback at 1600 s, no run yet",
+   "covered": [
+    [
+     1481.65,
+     1717.7
+    ]
+   ],
+   "run": null,
+   "runTarget": 0.0,
+   "position": 1600.0,
+   "expect": "restart@1717.7"
+  },
+  {
+   "name": "log1738-derived-jitter-while-locating",
+   "source": "derived: small jump while run3 is still locating 1801.76",
+   "covered": [
+    [
+     1481.65,
+     1717.7
+    ]
+   ],
+   "run": null,
+   "runTarget": 1801.76,
+   "position": 1802.5,
+   "expect": "continue"
+  }
+ ]
+}
