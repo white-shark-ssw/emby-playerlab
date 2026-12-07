@@ -28,8 +28,10 @@ private final class CStringArena {
 /// sherpa-onnx offline recognizer built from a catalog entry. Not thread-safe: one instance per side-reader run.
 final class SherpaOfflineSpeechRecognizer {
     private let recognizer: OpaquePointer
-    /// SenseVoice language setting: a code from `SpeechModelCatalog.senseVoiceLanguage` or "auto".
+    /// SenseVoice language setting: a code from `SpeechModelCatalog.senseVoiceLanguage` or "auto"; for a
+    /// single-language model, its language.
     let language: String
+    private let reportsLanguage: Bool
 
     /// ONNX Runtime session options, passed as sherpa-onnx's provider config file ("cpu:<path>", key=value lines).
     /// The CPU arena keeps freed activation buffers mapped for reuse and memory patterns pre-plan them per input shape;
@@ -52,6 +54,7 @@ final class SherpaOfflineSpeechRecognizer {
 
     init(descriptor: SpeechModelDescriptor, numThreads: Int32, language: String = "auto") throws {
         self.language = language
+        reportsLanguage = descriptor.kind == .senseVoice
         guard let kind = descriptor.kind, let tokens = descriptor.tokensFileName else { throw SherpaSpeechError.unsupported(descriptor.id) }
         let directory = SpeechModelStore.directory(for: descriptor)
         let arena = CStringArena()
@@ -69,6 +72,11 @@ final class SherpaOfflineSpeechRecognizer {
             config.model_config.sense_voice.model = arena.make(directory.appendingPathComponent(descriptor.modelFileName).path)
             config.model_config.sense_voice.language = arena.make(language)
             config.model_config.sense_voice.use_itn = 1
+        case .transducer:
+            guard let decoder = descriptor.decoderFileName, let joiner = descriptor.joinerFileName else { throw SherpaSpeechError.unsupported(descriptor.id) }
+            config.model_config.transducer.encoder = arena.make(directory.appendingPathComponent(descriptor.modelFileName).path)
+            config.model_config.transducer.decoder = arena.make(directory.appendingPathComponent(decoder).path)
+            config.model_config.transducer.joiner = arena.make(directory.appendingPathComponent(joiner).path)
         case .whisper, .paraformer:
             throw SherpaSpeechError.unsupported(descriptor.id)
         }
@@ -86,7 +94,8 @@ final class SherpaOfflineSpeechRecognizer {
         guard let result = SherpaOnnxGetOfflineStreamResult(stream) else { return SpeechRecognitionResult(text: "", language: "") }
         defer { SherpaOnnxDestroyOfflineRecognizerResult(result) }
         let text = result.pointee.text.map { String(cString: $0) } ?? ""
-        let language = result.pointee.lang.map { String(cString: $0) } ?? ""
+        // A transducer reports no language: it only speaks the one it was trained on.
+        let language = reportsLanguage ? (result.pointee.lang.map { String(cString: $0) } ?? "") : self.language
         return SpeechRecognitionResult(text: text, language: language)
     }
 }

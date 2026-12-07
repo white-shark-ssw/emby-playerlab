@@ -28,7 +28,8 @@ final class SpeechModelStore: NSObject, ObservableObject {
     }
 
     nonisolated static func directory(for descriptor: SpeechModelDescriptor) -> URL {
-        rootDirectory.appendingPathComponent(descriptor.id, isDirectory: true)
+        if descriptor.bundled, let resources = Bundle.main.resourceURL { return resources }
+        return rootDirectory.appendingPathComponent(descriptor.id, isDirectory: true)
     }
 
     /// Size check only; the full SHA-256 is verified once, right after download.
@@ -76,6 +77,7 @@ final class SpeechModelStore: NSObject, ObservableObject {
     }
 
     func delete(_ descriptor: SpeechModelDescriptor) {
+        guard !descriptor.bundled else { return }
         tasks[descriptor.id]?.cancel()
         try? FileManager.default.removeItem(at: Self.directory(for: descriptor))
         states[descriptor.id] = .notDownloaded

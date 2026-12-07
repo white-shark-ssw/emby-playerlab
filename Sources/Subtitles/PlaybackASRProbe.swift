@@ -355,12 +355,18 @@ final class PlaybackASRProbe: @unchecked Sendable {
 
         func currentTranscript() -> (PlaybackASRTranscript, SpeechModelDescriptor, String) {
             let track = currentTrack
-            let model = SpeechModelCatalog.recognizer(forAudioLanguage: track.language)
+            var model = SpeechModelCatalog.recognizer(forAudioLanguage: track.language)
             // Cache key: the user's pick, or "detect". The recognizer runs auto until the transcript has decided the
             // language from the speech itself, then reloads forced to it (track tags lie: Japanese tagged eng).
             let policy = languageOverride ?? "detect"
-            let transcript = transcript(for: track, modelID: model.id, language: policy)
+            var transcript = transcript(for: track, modelID: model.id, language: policy)
             let language = languageOverride ?? transcript.detectedLanguage ?? "auto"
+            // A language with its own installed model (Japanese → ReazonSpeech) switches to it, with a transcript and
+            // cache of its own, so SenseVoice lines cached earlier do not stand in for it.
+            if language != "auto", let dedicated = SpeechModelCatalog.dedicatedRecognizer(forLanguage: language), dedicated.id != model.id, SpeechModelStore.isInstalled(dedicated) {
+                model = dedicated
+                transcript = self.transcript(for: track, modelID: dedicated.id, language: language)
+            }
             if shownTranscript !== transcript {
                 shownTranscript = transcript
                 lock.lock(); active = transcript; lock.unlock()

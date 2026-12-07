@@ -45,7 +45,7 @@ struct AISubtitleSettingsView: View {
                 Button("清零用量") { promptTokens = 0; completionTokens = 0 }
             }
             .onePlayerRowBackground()
-            Section(header: Text("识别模型"), footer: Text("模型首次使用前下载到本机，不随 App 安装。")) {
+            Section(header: Text("识别模型"), footer: Text("识别模型首次使用前下载到本机；切句模型已内置。日语片检测到日语后，若已下载 ReazonSpeech 就换用它，识别更准；没下载则继续用 SenseVoice。")) {
                 ForEach(SpeechModelCatalog.all) { model in modelRow(model) }
             }
             .onePlayerRowBackground()
@@ -107,24 +107,33 @@ struct AISubtitleSettingsView: View {
                 Spacer()
                 Text(ByteCountFormatter.string(fromByteCount: model.totalBytes, countStyle: .file)).foregroundColor(.secondary)
             }
-            switch store.state(model) {
-            case .notDownloaded:
-                Button("下载") { store.download(model) }
-            case .downloading(let fraction):
-                ProgressView(value: fraction)
-                Button("取消下载", role: .destructive) { store.cancelDownload(model) }
-            case .ready:
-                HStack {
-                    Label("已下载", systemImage: "checkmark.circle.fill").foregroundColor(.green)
-                    Spacer()
-                    Button("删除", role: .destructive) { store.delete(model) }
-                }
-            case .failed(let message):
-                Text(message).font(.footnote).foregroundColor(.red)
-                Button("重新下载") { store.download(model) }
+            if model.bundled {
+                Label("已内置", systemImage: "checkmark.circle.fill").foregroundColor(.green)
+            } else {
+                downloadState(model)
             }
         }
         .buttonStyle(.borderless)
         .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private func downloadState(_ model: SpeechModelDescriptor) -> some View {
+        switch store.state(model) {
+        case .notDownloaded:
+            Button("下载") { store.download(model) }
+        case .downloading(let fraction):
+            ProgressView(value: fraction)
+            Button("取消下载", role: .destructive) { store.cancelDownload(model) }
+        case .ready:
+            HStack {
+                Label("已下载", systemImage: "checkmark.circle.fill").foregroundColor(.green)
+                Spacer()
+                Button("删除", role: .destructive) { store.delete(model) }
+            }
+        case .failed(let message):
+            Text(message).font(.footnote).foregroundColor(.red)
+            Button("重新下载") { store.download(model) }
+        }
     }
 }

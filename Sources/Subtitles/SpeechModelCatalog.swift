@@ -6,6 +6,8 @@ enum SpeechModelKind: String, Codable {
     case senseVoice
     case whisper
     case paraformer
+    /// Zipformer transducer (encoder / decoder / joiner), e.g. ReazonSpeech for Japanese.
+    case transducer
 }
 
 struct SpeechModelFile: Hashable {
@@ -26,8 +28,13 @@ struct SpeechModelDescriptor: Identifiable, Hashable {
     /// ISO 639-1 codes; matched against the Emby audio stream Language before falling back to auto-detect.
     let languages: [String]
     let files: [SpeechModelFile]
+    /// The model file; for a transducer, its encoder.
     let modelFileName: String
     let tokensFileName: String?
+    var decoderFileName: String?
+    var joinerFileName: String?
+    /// Shipped inside the app bundle instead of downloaded.
+    var bundled = false
 
     var totalBytes: Int64 { files.reduce(0) { $0 + $1.bytes } }
 }
@@ -61,10 +68,31 @@ enum SpeechModelCatalog {
             SpeechModelFile(name: "silero_vad.onnx", bytes: 643_854, sha256: "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6", urls: [URL(string: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx")!]),
         ],
         modelFileName: "silero_vad.onnx",
-        tokensFileName: nil
+        tokensFileName: nil,
+        bundled: true
     )
 
-    static let recognizers: [SpeechModelDescriptor] = [senseVoiceSmallInt8]
+    /// Japanese-only transducer trained on ReazonSpeech v2 (35k h of Japanese TV); far fewer homophone errors on
+    /// Japanese than SenseVoice (Build393 log: 研修→研襲, 善は急げ→禅は急げ). Outputs no punctuation.
+    static let reazonSpeechJaInt8 = SpeechModelDescriptor(
+        id: "zipformer-ja-reazonspeech-int8-2024-08-01",
+        displayName: "ReazonSpeech（日语专用）",
+        role: .recognizer,
+        kind: .transducer,
+        languages: ["ja"],
+        files: [
+            SpeechModelFile(name: "encoder-epoch-99-avg-1.int8.onnx", bytes: 154_670_139, sha256: "2c7bd08a8a99f9ddd0d9e458456577b1f6279214e51426f114f9eced44c54e1d", urls: huggingFace("csukuangfj/reazonspeech-k2-v2", "encoder-epoch-99-avg-1.int8.onnx")),
+            SpeechModelFile(name: "decoder-epoch-99-avg-1.int8.onnx", bytes: 2_959_337, sha256: "8f0bff94d38797b03b762634ed03211a8e303d06cc4603cdd0cf4199d6eb1485", urls: huggingFace("csukuangfj/reazonspeech-k2-v2", "decoder-epoch-99-avg-1.int8.onnx")),
+            SpeechModelFile(name: "joiner-epoch-99-avg-1.int8.onnx", bytes: 2_696_970, sha256: "49cc7ea1d3d35a40a27442db5e89996da64bf0e683a903dce76e99e57a12e4de", urls: huggingFace("csukuangfj/reazonspeech-k2-v2", "joiner-epoch-99-avg-1.int8.onnx")),
+            SpeechModelFile(name: "tokens.txt", bytes: 45_754, sha256: "2c3ac659818a48a0c04010e0593bbc4d7c8a24a054340b01131499c05fd52def", urls: huggingFace("csukuangfj/reazonspeech-k2-v2", "tokens.txt")),
+        ],
+        modelFileName: "encoder-epoch-99-avg-1.int8.onnx",
+        tokensFileName: "tokens.txt",
+        decoderFileName: "decoder-epoch-99-avg-1.int8.onnx",
+        joinerFileName: "joiner-epoch-99-avg-1.int8.onnx"
+    )
+
+    static let recognizers: [SpeechModelDescriptor] = [senseVoiceSmallInt8, reazonSpeechJaInt8]
     static let all: [SpeechModelDescriptor] = recognizers + [sileroVAD]
 
     /// Picks a recognizer for an Emby audio Language (ISO 639-2 like "jpn" or 639-1 like "ja"); nil language or no
@@ -73,6 +101,11 @@ enum SpeechModelCatalog {
         let code = language.map(normalizedLanguageCode)
         if let code, let match = recognizers.first(where: { $0.languages.contains(code) }) { return match }
         return senseVoiceSmallInt8
+    }
+
+    /// A single-language model for a language decided from the speech (or picked by the user), if the catalog has one.
+    static func dedicatedRecognizer(forLanguage language: String) -> SpeechModelDescriptor? {
+        recognizers.first { $0.languages == [language] }
     }
 
     /// SenseVoice's `language` setting for an audio track: the track's language when SenseVoice supports it, otherwise
