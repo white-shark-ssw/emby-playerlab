@@ -136,7 +136,7 @@ struct AISubtitleOverlay: View {
     @AppStorage(AISubtitleSettings.displayModeKey) private var modeRaw = AISubtitleSettings.DisplayMode.bilingual.rawValue
     @AppStorage(AISubtitleSettings.captionScaleKey) private var captionScale = 1.0
     @AppStorage(AISubtitleSettings.originalScaleKey) private var originalScale = AISubtitleSettings.defaultOriginalScale
-    @AppStorage(AISubtitleSettings.captionOffsetKey) private var captionOffset = 0.0
+    @AppStorage(AISubtitleSettings.captionPositionKey) private var captionPosition = AISubtitleSettings.defaultCaptionPosition
     @AppStorage(AISubtitleSettings.backgroundOpacityKey) private var backgroundOpacity = AISubtitleSettings.defaultBackgroundOpacity
 
     private var mode: AISubtitleSettings.DisplayMode { AISubtitleSettings.DisplayMode(rawValue: modeRaw) ?? .bilingual }
@@ -160,8 +160,7 @@ struct AISubtitleOverlay: View {
     private func captionView(_ caption: (String, String?), height: CGFloat) -> some View {
         // Scale 1 ≈ 20 pt on an iPhone in landscape, about two thirds of MPV's default subtitle.
         let font = height * 55 / 720 * 0.62 * captionScale
-        let margin = height * 22 / 720
-        let bottom = margin + height * captionOffset / 100
+        let position = min(100, max(0, captionPosition)) / 100
         return VStack(spacing: 2) {
             Text(caption.0)
                 .font(.system(size: font, weight: .semibold))
@@ -178,8 +177,9 @@ struct AISubtitleOverlay: View {
         .padding(.vertical, 4)
         .background(Color.black.opacity(backgroundOpacity))
         .cornerRadius(4)
+        // 0 = the caption's bottom on the screen's bottom edge, 100 = its top on the top edge.
+        .alignmentGuide(.bottom) { dimensions in dimensions[.bottom] + (height - dimensions.height) * position }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .padding(.bottom, max(0, bottom))
         .padding(.horizontal, 24)
     }
 

@@ -301,7 +301,7 @@ private struct PlayerSubtitleSettingsFloatingPanel: View {
     @AppStorage(PlayerSubtitleStyle.positionOffsetKey) private var positionOffset = 0.0
     @AppStorage(AISubtitleSettings.captionScaleKey) private var aiScale = 1.0
     @AppStorage(AISubtitleSettings.originalScaleKey) private var aiOriginalScale = AISubtitleSettings.defaultOriginalScale
-    @AppStorage(AISubtitleSettings.captionOffsetKey) private var aiOffset = 0.0
+    @AppStorage(AISubtitleSettings.captionPositionKey) private var aiPosition = AISubtitleSettings.defaultCaptionPosition
     @AppStorage(AISubtitleSettings.backgroundOpacityKey) private var aiBackground = AISubtitleSettings.defaultBackgroundOpacity
     @AppStorage(AISubtitleSettings.displayModeKey) private var aiModeRaw = AISubtitleSettings.DisplayMode.bilingual.rawValue
     @ObservedObject private var aiStatus = AISubtitleLiveStatus.shared
@@ -377,13 +377,13 @@ private struct PlayerSubtitleSettingsFloatingPanel: View {
         }
         PlayerAdjustmentRow(title: "AI 字幕大小", value: $aiScale, range: 0.5...2.5, step: 0.05, format: { String(format: "%.2f", $0) }) { _ in }
         PlayerAdjustmentRow(title: "双语原文大小", value: $aiOriginalScale, range: 0.5...1.2, step: 0.05, format: { String(format: "%.2f", $0) }) { _ in }
-        PlayerAdjustmentRow(title: "AI 垂直位置", value: $aiOffset, range: -10...60, step: 1, format: { String(format: "%.0f", $0) }) { _ in }
+        PlayerAdjustmentRow(title: "AI 垂直位置", value: $aiPosition, range: 0...100, step: 1, format: { String(format: "%.0f", $0) }) { _ in }
         PlayerAdjustmentRow(title: "AI 背景深浅", value: $aiBackground, range: 0...0.9, step: 0.05, format: { String(format: "%.0f%%", $0 * 100) }) { _ in }
-        PlayerAdjustmentNote(text: "识别语言只对这一集生效；自动检测会先听几句再固定语言。AI 字幕和自带字幕各自调整，互不影响。")
+        PlayerAdjustmentNote(text: "识别语言只对这一集生效；自动检测会先听几句再固定语言。AI 垂直位置 0 贴屏幕底边，100 贴顶边；和自带字幕各自调整，互不影响。")
         PlayerAdjustmentResetButton {
             aiScale = 1
             aiOriginalScale = AISubtitleSettings.defaultOriginalScale
-            aiOffset = 0
+            aiPosition = AISubtitleSettings.defaultCaptionPosition
             aiBackground = AISubtitleSettings.defaultBackgroundOpacity
         }
     }

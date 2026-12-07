@@ -612,7 +612,7 @@ final class PlayerController: ObservableObject {
             let cast = people.filter { ($0.type ?? "Actor").caseInsensitiveCompare("Actor") == .orderedSame || $0.type?.caseInsensitiveCompare("GuestStar") == .orderedSame }.map { person in
                 person.role.flatMap { $0.isEmpty ? nil : "\(person.name) 饰 \($0)" } ?? person.name
             }
-            return AISubtitleMetadata(title: item.name, seriesName: item.seriesName, year: item.productionYear, overview: overview, cast: cast)
+            return AISubtitleMetadata(title: item.name, seriesName: item.seriesName, year: item.productionYear, overview: overview, cast: cast, genres: item.genres + item.tags)
         }
     }
 

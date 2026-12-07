@@ -20,6 +20,7 @@ final class PlaybackASRTranscript: @unchecked Sendable {
         var translations: [String: [String: String]]
         var endSeconds: Double?
         var detectedLanguage: String?
+        var glossaries: [String: [String: String]]?
     }
 
     /// Two decoded ranges closer than this are one covered range (VAD/packet edges are not exact).
@@ -33,6 +34,7 @@ final class PlaybackASRTranscript: @unchecked Sendable {
     private var dirty = false
     private var endSeconds: Double?
     private var detected: String?
+    private var glossaries: [String: [String: String]] = [:]
     private var languageSeconds: [String: Double] = [:]
     private var languageVotes = 0
     private var revisionValue = 0
@@ -43,6 +45,7 @@ final class PlaybackASRTranscript: @unchecked Sendable {
         segments = stored.segments.sorted { $0.start < $1.start }
         endSeconds = stored.endSeconds
         detected = stored.detectedLanguage
+        glossaries = stored.glossaries ?? [:]
         covered = stored.covered.compactMap { $0.count == 2 && $0[0] <= $0[1] ? $0[0]...$0[1] : nil }
         for (version, map) in stored.translations {
             translations[version] = Dictionary(uniqueKeysWithValues: map.compactMap { key, value in Int(key).map { ($0, value) } })
@@ -186,6 +189,23 @@ final class PlaybackASRTranscript: @unchecked Sendable {
         revisionValue += 1
     }
 
+    /// Names and terms the translator settled on for this title (source spelling → Chinese), per translator version.
+    static let glossaryLimit = 80
+
+    func glossary(version: String) -> [String: String] {
+        lock.lock(); defer { lock.unlock() }
+        return glossaries[version] ?? [:]
+    }
+
+    func mergeGlossary(_ terms: [String: String], version: String) {
+        lock.lock(); defer { lock.unlock() }
+        var current = glossaries[version] ?? [:]
+        // Earlier choices win: the point is a stable rendering across the film.
+        for (source, zh) in terms where current[source] == nil && current.count < Self.glossaryLimit { current[source] = zh }
+        glossaries[version] = current
+        dirty = true
+    }
+
     func translatedCount(version: String) -> Int {
         lock.lock(); defer { lock.unlock() }
         return translations[version]?.count ?? 0
@@ -198,7 +218,7 @@ final class PlaybackASRTranscript: @unchecked Sendable {
         guard let cacheURL else { return }
         lock.lock()
         guard dirty else { lock.unlock(); return }
-        let stored = Stored(segments: segments, covered: covered.map { [$0.lowerBound, $0.upperBound] }, translations: translations.mapValues { Dictionary(uniqueKeysWithValues: $0.map { (String($0.key), $0.value) }) }, endSeconds: endSeconds, detectedLanguage: detected)
+        let stored = Stored(segments: segments, covered: covered.map { [$0.lowerBound, $0.upperBound] }, translations: translations.mapValues { Dictionary(uniqueKeysWithValues: $0.map { (String($0.key), $0.value) }) }, endSeconds: endSeconds, detectedLanguage: detected, glossaries: glossaries)
         dirty = false
         lock.unlock()
         do {

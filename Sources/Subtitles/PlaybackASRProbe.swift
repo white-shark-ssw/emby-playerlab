@@ -42,10 +42,12 @@ enum AISubtitleSettings {
     /// AI caption style (independent of MPV's own subtitle style).
     static let captionScaleKey = "OnePlayer.AISubtitles.CaptionScale"
     static let originalScaleKey = "OnePlayer.AISubtitles.OriginalScale"
-    static let captionOffsetKey = "OnePlayer.AISubtitles.CaptionOffset"
-    static let backgroundOpacityKey = "OnePlayer.AISubtitles.BackgroundOpacity"
+    /// 0 = caption touches the bottom edge, 100 = the top edge.
+    static let captionPositionKey = "OnePlayer.AISubtitles.CaptionPosition"
+    static let defaultCaptionPosition = 4.0
+    static let backgroundOpacityKey = "OnePlayer.AISubtitles.CaptionBackground"
     static let defaultOriginalScale = 0.8
-    static let defaultBackgroundOpacity = 0.35
+    static let defaultBackgroundOpacity = 0.0
 
     static let translationBaseURLKey = "OnePlayer.AISubtitles.TranslationBaseURL"
     static let translationModelKey = "OnePlayer.AISubtitles.TranslationModel"

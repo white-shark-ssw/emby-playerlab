@@ -436,6 +436,12 @@ final class ASRSelfTests: XCTestCase {
         XCTAssertEqual((sent["thinking"] as? [String: String])?["type"], "disabled")
         let system = ((sent["messages"] as? [[String: String]])?.first?["content"]) ?? ""
         XCTAssertTrue(system.contains("Walter White") && system.contains("JSON"))
+        let withTerms: [String: Any] = ["choices": [["message": ["content": "{\"items\":[],\"terms\":[{\"src\":\"Walter\",\"zh\":\"沃尔特\"}]}"]]]]
+        XCTAssertEqual(AISubtitleTranslator.parseTerms(try JSONSerialization.data(withJSONObject: withTerms)), ["Walter": "沃尔特"])
+        transcript.mergeGlossary(["Walter": "沃尔特"], version: version)
+        transcript.mergeGlossary(["Walter": "华特"], version: version)
+        XCTAssertEqual(transcript.glossary(version: version)["Walter"], "沃尔特", "the first rendering stays")
+        XCTAssertTrue(AISubtitleTranslator.systemPrompt(metadata: nil, glossary: transcript.glossary(version: version)).contains("Walter = 沃尔特"))
 
         // Cache round trip: a new transcript on the same file sees sentences, coverage and translations.
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("asr-cache-test-\(UUID().uuidString).json")

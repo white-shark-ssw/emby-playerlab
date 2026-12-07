@@ -8,10 +8,13 @@ struct AISubtitleMetadata: Equatable {
     var overview: String?
     /// "Name 饰 Role" lines (cast first).
     var cast: [String]
+    /// Emby genres and tags: set the register (comedy, crime, adult, …).
+    var genres: [String] = []
 
     var promptText: String {
         var lines = ["片名：\(seriesName.map { "\($0) / " } ?? "")\(title)\(year.map { "（\($0)）" } ?? "")"]
         if let overview, !overview.isEmpty { lines.append("简介：\(overview.prefix(600))") }
+        if !genres.isEmpty { lines.append("类型与标签：\(genres.prefix(12).joined(separator: "、"))") }
         if !cast.isEmpty { lines.append("演员与角色：\(cast.prefix(20).joined(separator: "；"))") }
         return lines.joined(separator: "\n")
     }
@@ -58,13 +61,13 @@ struct AISubtitleTokenUsage: Equatable {
 final class AISubtitleTranslator: @unchecked Sendable {
     typealias Send = (URLRequest) async throws -> (Data, URLResponse)
 
-    static let promptVersion = "p1"
+    static let promptVersion = "p2"
     static let batchMinimum = 20
     static let batchMaximum = 30
     /// A batch goes out early when its first sentence is this close to the playhead.
     /// Recognition runs about 50-60 s ahead (Build390 log: batches of 3-8 with 25 s, lead down to 4.5 s).
     static let urgentLeadSeconds = 45.0
-    static let contextBefore = 5
+    static let contextBefore = 8
     static let contextAfter = 3
     /// A gap longer than this ends a scene: a batch does not cross it.
     static let sceneGapSeconds = 20.0
@@ -122,7 +125,11 @@ final class AISubtitleTranslator: @unchecked Sendable {
             }
             let started = Date()
             do {
-                let (map, used) = try await translate(batch: batch, metadata: info)
+                let (map, used, terms) = try await translate(batch: batch, metadata: info, glossary: transcript.glossary(version: version))
+                if !terms.isEmpty {
+                    transcript.mergeGlossary(terms, version: version)
+                    DiagnosticsLogger.shared.playback("AITranslate", "terms added=\(terms.map { "\($0.key)=\($0.value)" }.joined(separator: ",")) total=\(transcript.glossary(version: version).count)")
+                }
                 // Sentences the model skipped get an empty entry (shown as the original) instead of being re-sent forever.
                 var stored = map
                 if !map.isEmpty { for item in batch.items where stored[item.id] == nil { stored[item.id] = "" } }
@@ -133,6 +140,7 @@ final class AISubtitleTranslator: @unchecked Sendable {
                 failures = 0
                 let missing = batch.items.count - map.count
                 DiagnosticsLogger.shared.playback("AITranslate", "batch items=\(batch.items.count) translated=\(map.count) missing=\(missing) first=\(String(format: "%.1f", batch.items.first!.start)) last=\(String(format: "%.1f", batch.items.last!.start)) lead=\(String(format: "%.1f", batch.items.first!.start - clock.snapshot.position))s ms=\(Int(Date().timeIntervalSince(started) * 1000)) promptTokens=\(used.prompt) completionTokens=\(used.completion)")
+                for item in batch.items { DiagnosticsLogger.shared.playback("AITranslate", "line t=\(String(format: "%.1f", item.start)) src=\"\(item.text)\" zh=\"\(map[item.id] ?? "")\"") }
                 onEvent?(.translated(count: map.count, total: transcript.translatedCount(version: version), usage: total))
                 if missing > 0, map.isEmpty { throw TranslationError.emptyResult }
             } catch {
@@ -189,14 +197,20 @@ final class AISubtitleTranslator: @unchecked Sendable {
         }
     }
 
-    static func systemPrompt(metadata: AISubtitleMetadata?) -> String {
+    static func systemPrompt(metadata: AISubtitleMetadata?, glossary: [String: String] = [:]) -> String {
         var text = """
-        你是影视字幕翻译。把 items 里的每一句台词翻译成自然、口语化的简体中文字幕，保持原意和语气，不增删信息。
-        人名、地名按下面的影片信息和演员角色表统一译法；同一个名字全片保持同一个译法。
-        context_before 和 context_after 只用来理解上下文，不要翻译它们。
-        每句单独翻译，不要合并或拆分；原文是识别结果，可能有错字，按上下文理解。
-        只输出 JSON：{"items":[{"id":<原 id>,"zh":"<译文>"}]}，id 与输入一一对应。
+        你是影视字幕翻译。把 items 里的每一句台词翻译成自然、口语化的简体中文字幕。
+        规则：
+        1. 忠实原意和语气，不增删信息，不美化、弱化或回避任何内容；粗口、俚语、成人内容照实译成对应的中文说法。
+        2. 原文来自语音识别，常有同音错字、漏字、断句错误和多余空格：按读音和前后文推断说话人本来的词再翻译；实在判断不了的，只译能确定的部分，不要编造。
+        3. 语气词和单字感叹（あ、え、うん、はい、嗯、oh、yeah 等）译成对应的简短中文（啊、诶、嗯、好、哦），不要扩写成句子。
+        4. 人名、地名、称呼按影片信息和演员角色表统一译法，同一个名字全片保持一致；日语的さん、先生、ちゃん等按人物关系译成自然的中文称呼。
+        5. 每句单独翻译，不合并也不拆分；context_before（带已有译文）和 context_after 只用来理解上下文，不要翻译它们，并与已有译文保持用词一致。
+        6. 只输出 JSON：{"items":[{"id":<原 id>,"zh":"<译文>"}],"terms":[{"src":"<原文写法>","zh":"<译法>"}]}，items 的 id 与输入一一对应；terms 列出这批里新出现的人名、称呼、地名和专有词及你定下的译法（没有就给空数组），后面的批次会沿用。
         """
+        if !glossary.isEmpty {
+            text += "\n\n本片已定译法（出现时照此翻译，保持全片一致）：\n" + glossary.sorted { $0.key < $1.key }.map { "\($0.key) = \($0.value)" }.joined(separator: "\n")
+        }
         if let metadata { text += "\n\n影片信息：\n\(metadata.promptText)" }
         return text
     }
@@ -216,7 +230,7 @@ final class AISubtitleTranslator: @unchecked Sendable {
         return String(decoding: data, as: UTF8.self)
     }
 
-    func makeRequest(batch: Batch, metadata: AISubtitleMetadata?) throws -> URLRequest {
+    func makeRequest(batch: Batch, metadata: AISubtitleMetadata?, glossary: [String: String] = [:]) throws -> URLRequest {
         guard let base = URL(string: endpoint.baseURL) else { throw TranslationError.badResponse("base URL") }
         var request = URLRequest(url: base.appendingPathComponent("chat/completions"))
         request.httpMethod = "POST"
@@ -226,7 +240,7 @@ final class AISubtitleTranslator: @unchecked Sendable {
         var body: [String: Any] = [
             "model": endpoint.model,
             "messages": [
-                ["role": "system", "content": Self.systemPrompt(metadata: metadata)],
+                ["role": "system", "content": Self.systemPrompt(metadata: metadata, glossary: glossary)],
                 ["role": "user", "content": Self.userPayload(batch: batch)],
             ],
             "response_format": ["type": "json_object"],
@@ -238,12 +252,25 @@ final class AISubtitleTranslator: @unchecked Sendable {
         return request
     }
 
-    private func translate(batch: Batch, metadata: AISubtitleMetadata?) async throws -> ([Int: String], AISubtitleTokenUsage) {
-        let request = try makeRequest(batch: batch, metadata: metadata)
+    private func translate(batch: Batch, metadata: AISubtitleMetadata?, glossary: [String: String] = [:]) async throws -> ([Int: String], AISubtitleTokenUsage, [String: String]) {
+        let request = try makeRequest(batch: batch, metadata: metadata, glossary: glossary)
         let (data, response) = try await send(request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else { throw TranslationError.http(status, String(decoding: data.prefix(300), as: UTF8.self)) }
-        return try Self.parse(data, expectedIDs: Set(batch.items.map(\.id)))
+        let (map, usage) = try Self.parse(data, expectedIDs: Set(batch.items.map(\.id)))
+        return (map, usage, Self.parseTerms(data))
+    }
+
+    /// The optional `terms` list of the model's JSON: names and terms it settled on, carried into later batches.
+    static func parseTerms(_ data: Data) -> [String: String] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let choices = root["choices"] as? [[String: Any]], let message = choices.first?["message"] as? [String: Any], let content = message["content"] as? String,
+              let inner = try? JSONSerialization.jsonObject(with: Data(content.utf8)) as? [String: Any], let terms = inner["terms"] as? [[String: Any]] else { return [:] }
+        var map: [String: String] = [:]
+        for term in terms {
+            guard let source = (term["src"] as? String)?.trimmingCharacters(in: .whitespaces), let zh = (term["zh"] as? String)?.trimmingCharacters(in: .whitespaces), !source.isEmpty, !zh.isEmpty, source.count <= 30 else { continue }
+            map[source] = zh
+        }
+        return map
     }
 
     /// Parses an OpenAI-style completion whose message content is `{"items":[{"id":…,"zh":…}]}`; ids not in the batch
@@ -276,7 +303,7 @@ final class AISubtitleTranslator: @unchecked Sendable {
         let translator = AISubtitleTranslator(endpoint: endpoint, clock: PlaybackASRClock(), metadata: { nil }, send: send)
         let batch = Batch(items: [segment], before: [], after: [])
         do {
-            let (map, usage) = try await translator.translate(batch: batch, metadata: nil)
+            let (map, usage, _) = try await translator.translate(batch: batch, metadata: nil)
             guard let text = map[segment.id] else { return .failure(TranslationError.emptyResult) }
             AISubtitleSettings.addTokenUsage(usage)
             return .success((text, usage))
