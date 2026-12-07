@@ -574,7 +574,7 @@ final class PlayerController: ObservableObject {
     /// 字幕菜单里的「AI 字幕 · 双语」一行（仅 MPV），点开是系统带动效的二级菜单：原文 / 双语 / 中文 / 关闭。
     /// 和自带字幕的勾选完全独立。
     func aiSubtitleMenu() -> UIMenuElement? {
-        guard let engine = engine as? MPVPlayerEngine else { return nil }
+        guard AISubtitleSettings.enabled, let engine = engine as? MPVPlayerEngine else { return nil }
         let running = AISubtitleLiveStatus.shared.active
         let current = AISubtitleSettings.displayMode
         var actions: [UIMenuElement] = [AISubtitleSettings.DisplayMode.original, .bilingual, .chinese].map { mode in
@@ -585,7 +585,7 @@ final class PlayerController: ObservableObject {
     }
 
     func aiSubtitlePanelActions() -> AISubtitlePanelActions? {
-        guard engine is MPVPlayerEngine else { return nil }
+        guard AISubtitleSettings.enabled, engine is MPVPlayerEngine else { return nil }
         let itemId = source.itemId
         return AISubtitlePanelActions(
             setMode: { [weak self] mode in (self?.engine as? MPVPlayerEngine)?.setAISubtitles(mode: mode) },

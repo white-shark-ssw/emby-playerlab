@@ -1359,7 +1359,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         let context = aiSubtitleContext
         let reason: String
         if manual { reason = "menu" }
-        else if aiSubtitlesDismissed { return }
+        else if aiSubtitlesDismissed || !AISubtitleSettings.enabled { return }
         else if AISubtitleSettings.validationEnabled { reason = "validation" }
         else if AISubtitleSettings.autoGenerate, let context, !context.hasChineseSubtitles { reason = "auto" }
         else { return }
@@ -1399,10 +1399,11 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         let liveStatus = AISubtitleLiveStatus.shared
         let mode = AISubtitleSettings.displayMode
         let endpoint = AISubtitleSettings.translationEndpoint
-        if !mode.needsTranslation || !endpoint.isConfigured {
+        let wantsTranslation = mode.needsTranslation && AISubtitleSettings.translationEnabled
+        if !wantsTranslation || !endpoint.isConfigured {
             aiTranslator?.cancel()
             aiTranslator = nil
-            let missingKey = mode.needsTranslation && !endpoint.isConfigured
+            let missingKey = wantsTranslation && !endpoint.isConfigured
             if missingKey { DiagnosticsLogger.shared.playback("AITranslate", "skip reason=no-api-key mode=\(mode.rawValue)") }
             DispatchQueue.main.async { liveStatus.setTranslation(version: nil, failure: missingKey ? "未设置翻译 API Key（设置 → AI 字幕）" : nil) }
             return

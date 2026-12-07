@@ -1,55 +1,118 @@
 import SwiftUI
 
+/// 设置 → AI 字幕：总开关、语音转字幕（按语言管理模型）、字幕翻译（服务商 / 模型 / 规则 / 测试）、用量、调试。
 struct AISubtitleSettingsView: View {
+    @AppStorage(AISubtitleSettings.enabledKey) private var enabled = true
+    @AppStorage(AISubtitleSettings.autoGenerateKey) private var autoGenerate = false
+    @AppStorage(AISubtitleSettings.displayModeKey) private var modeRaw = AISubtitleSettings.DisplayMode.bilingual.rawValue
+    @AppStorage(AISubtitleSettings.translationEnabledKey) private var translationEnabled = true
+    @AppStorage(AISubtitleSettings.providerKey) private var providerRaw = AISubtitleSettings.provider.rawValue
+    @AppStorage(AISubtitleSettings.translationBaseURLKey) private var customBaseURL = ""
+    @AppStorage(AISubtitleSettings.translationModelKey) private var model = AISubtitleSettings.translationEndpoint.model
+    @AppStorage(AISubtitleSettings.promptPresetKey) private var presetRaw = AISubtitlePromptPreset.standard.rawValue
     @AppStorage(AISubtitleSettings.validationEnabledKey) private var validationEnabled = false
     @AppStorage(AISubtitleSettings.validationStartSecondsKey) private var startSeconds = 0
     @AppStorage(AISubtitleSettings.overlayEnabledKey) private var overlayEnabled = true
-    @AppStorage(AISubtitleSettings.autoGenerateKey) private var autoGenerate = false
-    @AppStorage(AISubtitleSettings.displayModeKey) private var modeRaw = AISubtitleSettings.DisplayMode.bilingual.rawValue
-    @AppStorage(AISubtitleSettings.translationBaseURLKey) private var baseURL = AISubtitleTranslationEndpoint.deepSeekBaseURL
-    @AppStorage(AISubtitleSettings.translationModelKey) private var model = AISubtitleTranslationEndpoint.deepSeekModel
-    @AppStorage(AISubtitleSettings.promptTokensKey) private var promptTokens = 0
-    @AppStorage(AISubtitleSettings.completionTokensKey) private var completionTokens = 0
-    @State private var apiKey = KeychainStore.get(account: AISubtitleSettings.translationKeyAccount) ?? ""
+    @State private var apiKey = ""
+    @State private var models: [String] = []
+    @State private var fetchState: String?
+    @State private var fetching = false
+    @State private var manualModel = false
     @State private var testState: String?
     @State private var testing = false
+    @State private var usage: [AISubtitleSettings.ModelUsageEntry] = []
     @ObservedObject private var store = SpeechModelStore.shared
+
+    private var provider: AISubtitleTranslationProvider { AISubtitleTranslationProvider(rawValue: providerRaw) ?? .deepSeek }
 
     var body: some View {
         Form {
-            Section(header: Text("AI 字幕"), footer: Text("打开“自动生成”后，没有中文字幕的片子开始播放就在本机识别对白并翻译；也可以在播放器的字幕菜单里选“AI 字幕”手动打开或关闭；字幕大小、位置在播放器的“字幕设置”里调。识别结果和译文保存在本机，再次播放同一集直接读取，不再识别也不消耗 tokens。")) {
-                Toggle("自动生成 AI 字幕", isOn: $autoGenerate)
-                Picker("显示", selection: $modeRaw) {
-                    ForEach(AISubtitleSettings.DisplayMode.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+            Section(footer: Text("打开“没有中文字幕时自动生成”后，这类片子开始播放就在本机识别对白并翻译；也可以随时在播放器字幕菜单的“AI 字幕”里手动开关。字幕大小、位置在播放器的“字幕设置”里调。识别结果和译文保存在本机，再次播放直接读取。")) {
+                Toggle("启用 AI 字幕", isOn: $enabled)
+                if enabled {
+                    Toggle("没有中文字幕时自动生成", isOn: $autoGenerate)
+                    Picker("显示", selection: $modeRaw) {
+                        ForEach(AISubtitleSettings.DisplayMode.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                    }
                 }
             }
             .onePlayerRowBackground()
-            Section(header: Text("翻译服务"), footer: Text("兼容 OpenAI 接口（默认 DeepSeek）。API Key 只保存在本机钥匙串。")) {
-                HStack { Text("地址"); TextField(AISubtitleTranslationEndpoint.deepSeekBaseURL, text: $baseURL).multilineTextAlignment(.trailing).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL) }
-                HStack { Text("模型"); TextField(AISubtitleTranslationEndpoint.deepSeekModel, text: $model).multilineTextAlignment(.trailing).textInputAutocapitalization(.never).autocorrectionDisabled() }
-                HStack {
-                    Text("API Key")
-                    SecureField("sk-…", text: $apiKey).multilineTextAlignment(.trailing).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .onChange(of: apiKey) { value in
-                            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-                            if trimmed.isEmpty { KeychainStore.remove(account: AISubtitleSettings.translationKeyAccount) } else { try? KeychainStore.set(trimmed, account: AISubtitleSettings.translationKeyAccount) }
+
+            Section(header: betaHeader, footer: Text("识别在本机运行，会占用额外内存。内存不足时改用同语言的小模型；仍不够时停止识别并提示。")) {
+                NavigationLink(destination: SpeechModelLanguagesView()) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("识别音轨中的语音，生成字幕。")
+                            Text("模型：\(installedLanguagesText)").font(.footnote).foregroundColor(.secondary)
                         }
+                        Spacer()
+                        Text(recognitionReady ? "可用" : "未下载").foregroundColor(recognitionReady ? .green : .secondary)
+                    }
+                    .padding(.vertical, 2)
                 }
-                Button(testing ? "测试中…" : "测试翻译") { runTest() }.disabled(testing || apiKey.isEmpty)
-                if let testState { Text(testState).font(.footnote).foregroundColor(.secondary) }
-                HStack {
-                    Text("累计用量")
-                    Spacer()
-                    Text("输入 \(promptTokens) · 输出 \(completionTokens) tokens").foregroundColor(.secondary).font(.footnote)
-                }
-                Button("清零用量") { promptTokens = 0; completionTokens = 0 }
             }
             .onePlayerRowBackground()
-            Section(header: Text("识别模型"), footer: Text("识别模型首次使用前下载到本机；切句模型已内置。检测到日语后换用已下载的日语专用模型：优先 Parakeet（最准但多占约 550 MB 内存，可用内存不足 1.6 GB 时不用它），其次 ReazonSpeech；都没下载则继续用 SenseVoice。")) {
-                ForEach(SpeechModelCatalog.all) { model in modelRow(model) }
+
+            Section(header: Text("字幕翻译"), footer: Text("API Key 只保存在本机钥匙串，每个服务商分开保存。模型列表从服务商接口获取，取不到时可以手动输入。")) {
+                Toggle("使用 AI 翻译", isOn: $translationEnabled)
+                if translationEnabled {
+                    Picker("服务商", selection: $providerRaw) {
+                        ForEach(AISubtitleTranslationProvider.allCases) { Text($0.title).tag($0.rawValue) }
+                    }
+                    .pickerStyle(.menu)
+                    if provider == .custom {
+                        TextField("https://…/v1", text: $customBaseURL)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                    }
+                    HStack {
+                        Text("API Key")
+                        SecureField("sk-…", text: $apiKey).multilineTextAlignment(.trailing).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .onChange(of: apiKey) { saveKey($0) }
+                    }
+                    modelRow
+                    NavigationLink(destination: AISubtitlePromptRulesView()) {
+                        HStack {
+                            Text("翻译规则")
+                            Spacer()
+                            Text((AISubtitlePromptPreset(rawValue: presetRaw) ?? .standard).title).foregroundColor(.secondary)
+                        }
+                    }
+                    Button { runTest() } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(testing ? "测试中…" : "测试翻译服务")
+                                Text("发送一句测试字幕，确认当前配置可以完成翻译。").font(.footnote).foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "globe").foregroundColor(.secondary)
+                        }
+                    }
+                    .disabled(testing || apiKey.isEmpty)
+                    if let testState { Text(testState).font(.footnote).foregroundColor(.secondary) }
+                }
             }
             .onePlayerRowBackground()
-            Section(header: Text("调试"), footer: Text("“每次播放都识别”只用于测试：不管片子有没有中文字幕都会启动，平时请关掉，用上面的自动生成或字幕菜单。识别过程写入播放日志（实时率、内存、领先秒数和识别原文）。打开“屏幕调试信息”时，画面左上角显示当前阶段和失败原因（红字）。音频只从已缓存的数据读取，不额外请求网络。设了起始时间时，播放走到该时间点才开始识别；为 0 时从当前位置开始。拖动进度或切换音轨后在新位置、新音轨上重新开始；定位或读取失败 3 秒后自动重试；可用内存低于 600 MB 时停止识别。")) {
+
+            Section(header: Text("翻译用量")) {
+                if usage.isEmpty {
+                    Text("还没有翻译记录").foregroundColor(.secondary)
+                } else {
+                    ForEach(usage) { entry in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(entry.model)
+                                Text("输入 \(entry.usage.prompt.formatted()) · 输出 \(entry.usage.completion.formatted())\(entry.usage.calls > 0 ? " · \(entry.usage.calls) 次" : "")").font(.footnote).foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            Text("\(entry.usage.total.formatted()) tokens").foregroundColor(.secondary)
+                        }
+                    }
+                    Button("清零用量", role: .destructive) { AISubtitleSettings.resetUsage(); usage = [] }
+                }
+            }
+            .onePlayerRowBackground()
+
+            Section(header: Text("调试"), footer: Text("“每次播放都识别”只用于测试：不管片子有没有中文字幕都会启动，平时请关掉。识别过程写入播放日志（实时率、内存、领先秒数和识别原文）。打开“屏幕调试信息”时，画面左上角显示当前阶段和失败原因（红字）。音频只从已缓存的数据读取，不额外请求网络。设了起始时间时，播放走到该时间点才开始识别；为 0 时从当前位置开始。可用内存低于 600 MB 时停止识别。")) {
                 Toggle("每次播放都识别（测试）", isOn: $validationEnabled)
                 Toggle("屏幕调试信息", isOn: $overlayEnabled)
                 HStack {
@@ -68,6 +131,107 @@ struct AISubtitleSettingsView: View {
         .navigationTitle("AI 字幕")
         .navigationBarTitleDisplayMode(.inline)
         .systemNavigationBarVisible(true)
+        .onAppear {
+            loadProvider()
+            usage = AISubtitleSettings.usageByModel
+        }
+        .onChange(of: providerRaw) { _ in
+            model = provider.defaultModel
+            loadProvider()
+        }
+    }
+
+    private var betaHeader: some View {
+        HStack(spacing: 6) {
+            Text("语音转字幕")
+            Text("Beta").font(.caption2.weight(.semibold)).foregroundColor(.white)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(Capsule().fill(Color.orange))
+        }
+    }
+
+    @ViewBuilder
+    private var modelRow: some View {
+        HStack {
+            Text("模型")
+            Spacer()
+            Menu {
+                ForEach(models, id: \.self) { name in
+                    Button { model = name; manualModel = false } label: {
+                        if name == model { Label(name, systemImage: "checkmark") } else { Text(name) }
+                    }
+                }
+                if !models.isEmpty { Divider() }
+                Button("刷新模型列表") { fetchModels() }
+                Button("手动输入") { manualModel = true }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(model.isEmpty ? "未选择" : model).lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down").font(.footnote)
+                }
+                .foregroundColor(.secondary)
+            }
+        }
+        if manualModel || (model.isEmpty && models.isEmpty) {
+            TextField("模型名称，例如 \(provider == .doubao ? "doubao-seed-…" : "deepseek-flash")", text: $model)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+        }
+        if fetching {
+            Text("正在获取模型列表…").font(.footnote).foregroundColor(.secondary)
+        } else if let fetchState {
+            Text(fetchState).font(.footnote).foregroundColor(.secondary)
+        }
+    }
+
+    private var installedRecognizers: [SpeechModelDescriptor] {
+        SpeechModelCatalog.recognizers.filter { store.state($0) == .ready }
+    }
+
+    private var installedLanguagesText: String {
+        let codes = Set(installedRecognizers.flatMap(\.languages))
+        let names = AISubtitleSettings.recognitionLanguages.filter { codes.contains($0.code) }.map(\.title)
+        return names.isEmpty ? "未下载" : names.joined(separator: "、")
+    }
+
+    /// Auto-detect needs the multilingual model; a dedicated one alone works with a language picked per item.
+    private var recognitionReady: Bool { store.state(SpeechModelCatalog.senseVoiceSmallInt8) == .ready }
+
+    private func loadProvider() {
+        apiKey = KeychainStore.get(account: provider.keychainAccount) ?? ""
+        models = UserDefaults.standard.stringArray(forKey: AISubtitleSettings.modelListKey(provider)) ?? []
+        fetchState = models.isEmpty ? nil : "已获取 \(models.count) 个模型"
+        manualModel = false
+        testState = nil
+    }
+
+    private func saveKey(_ value: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { KeychainStore.remove(account: provider.keychainAccount) } else { try? KeychainStore.set(trimmed, account: provider.keychainAccount) }
+    }
+
+    private func fetchModels() {
+        let endpoint = AISubtitleSettings.translationEndpoint
+        let target = provider
+        guard !endpoint.apiKey.isEmpty else { fetchState = "先填写 API Key"; return }
+        fetching = true
+        Task {
+            let result: Result<[String], Error>
+            do { result = .success(try await AISubtitleTranslator.listModels(endpoint: endpoint)) } catch { result = .failure(error) }
+            await MainActor.run {
+                fetching = false
+                guard target == provider else { return }
+                switch result {
+                case .success(let list):
+                    models = list
+                    UserDefaults.standard.set(list, forKey: AISubtitleSettings.modelListKey(target))
+                    fetchState = "已获取 \(list.count) 个模型"
+                    if model.isEmpty, let first = list.first { model = first }
+                case .failure(let error):
+                    fetchState = "获取失败：\((error as? AISubtitleTranslator.TranslationError)?.message ?? error.localizedDescription)。可以手动输入模型名称。"
+                    manualModel = true
+                }
+            }
+        }
     }
 
     private func runTest() {
@@ -78,8 +242,9 @@ struct AISubtitleSettingsView: View {
             let result = await AISubtitleTranslator.test(endpoint: endpoint)
             await MainActor.run {
                 testing = false
+                usage = AISubtitleSettings.usageByModel
                 switch result {
-                case .success(let (text, usage)): testState = "成功：Where is Walter? → \(text)（\(usage.prompt + usage.completion) tokens）"
+                case .success(let (text, used)): testState = "成功：Where is Walter? → \(text)（\(used.prompt + used.completion) tokens）"
                 case .failure(let error): testState = "失败：\((error as? AISubtitleTranslator.TranslationError)?.message ?? error.localizedDescription)"
                 }
             }
@@ -98,42 +263,148 @@ struct AISubtitleSettingsView: View {
             }
         )
     }
+}
 
-    @ViewBuilder
-    private func modelRow(_ model: SpeechModelDescriptor) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(model.displayName)
-                Spacer()
-                Text(ByteCountFormatter.string(fromByteCount: model.totalBytes, countStyle: .file)).foregroundColor(.secondary)
+/// 语音识别模型：顶部汇总，下面按语言列出，点进去管理这个语言能用的模型。
+struct SpeechModelLanguagesView: View {
+    @ObservedObject private var store = SpeechModelStore.shared
+
+    var body: some View {
+        let installed = SpeechModelCatalog.recognizers.filter { store.state($0) == .ready }
+        Form {
+            Section {
+                HStack { Text("模型数量"); Spacer(); Text("\(installed.count)").foregroundColor(.secondary) }
+                HStack { Text("空间占用"); Spacer(); Text(ByteCountFormatter.string(fromByteCount: installed.reduce(0) { $0 + $1.totalBytes }, countStyle: .file)).foregroundColor(.secondary) }
             }
-            if model.bundled {
-                Label("已内置", systemImage: "checkmark.circle.fill").foregroundColor(.green)
-            } else {
-                downloadState(model)
+            .onePlayerRowBackground()
+            Section(footer: Text("播放器会按检测到的语言和可用内存自动选用已下载的模型。同一模型支持多种语言时只需下载一次；内存不足时退回同语言的小模型。切句模型已内置。")) {
+                ForEach(AISubtitleSettings.recognitionLanguages, id: \.code) { language in
+                    let ready = SpeechModelCatalog.recognizers(forLanguage: language.code).contains { store.state($0) == .ready }
+                    NavigationLink(destination: SpeechModelLanguageView(code: language.code, title: language.title)) {
+                        HStack {
+                            Text(language.title)
+                            Spacer()
+                            Text(ready ? "已下载" : "未下载").foregroundColor(ready ? .green : .secondary)
+                        }
+                    }
+                }
             }
+            .onePlayerRowBackground()
         }
-        .buttonStyle(.borderless)
-        .padding(.vertical, 2)
+        .onePlayerFormBackdrop()
+        .navigationTitle("语音识别模型")
+        .navigationBarTitleDisplayMode(.inline)
+        .systemNavigationBarVisible(true)
+    }
+}
+
+/// One language's models, best first, each with download / delete.
+struct SpeechModelLanguageView: View {
+    let code: String
+    let title: String
+    @ObservedObject private var store = SpeechModelStore.shared
+
+    var body: some View {
+        Form {
+            Section(footer: Text(footer)) {
+                ForEach(SpeechModelCatalog.recognizers(forLanguage: code)) { model in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(model.displayName)
+                                Text(detail(model)).font(.footnote).foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            action(model)
+                        }
+                        if let fraction = downloadFraction(model) { ProgressView(value: fraction) }
+                        if let message = failure(model) { Text(message).font(.footnote).foregroundColor(.red) }
+                    }
+                    .buttonStyle(.borderless)
+                    .padding(.vertical, 2)
+                }
+            }
+            .onePlayerRowBackground()
+        }
+        .onePlayerFormBackdrop()
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .systemNavigationBarVisible(true)
+    }
+
+    private var footer: String {
+        "按音轨语言、模型大小和可用内存自动选择已下载的模型，排在前面的优先。标“高内存”的模型在可用内存不足时不使用。"
+    }
+
+    private func downloadFraction(_ model: SpeechModelDescriptor) -> Double? {
+        if case .downloading(let fraction) = store.state(model) { return fraction }
+        return nil
+    }
+
+    private func failure(_ model: SpeechModelDescriptor) -> String? {
+        if case .failed(let message) = store.state(model) { return message }
+        return nil
+    }
+
+    private func detail(_ model: SpeechModelDescriptor) -> String {
+        var parts = [model.summary, ByteCountFormatter.string(fromByteCount: model.totalBytes, countStyle: .file)].filter { !$0.isEmpty }
+        if model.minimumAvailableMB > 0 { parts.append("高内存") }
+        return parts.joined(separator: " · ")
     }
 
     @ViewBuilder
-    private func downloadState(_ model: SpeechModelDescriptor) -> some View {
+    private func action(_ model: SpeechModelDescriptor) -> some View {
         switch store.state(model) {
-        case .notDownloaded:
+        case .notDownloaded, .failed:
             Button("下载") { store.download(model) }
-        case .downloading(let fraction):
-            ProgressView(value: fraction)
-            Button("取消下载", role: .destructive) { store.cancelDownload(model) }
+        case .downloading:
+            Button("取消", role: .destructive) { store.cancelDownload(model) }
         case .ready:
-            HStack {
-                Label("已下载", systemImage: "checkmark.circle.fill").foregroundColor(.green)
-                Spacer()
-                Button("删除", role: .destructive) { store.delete(model) }
-            }
-        case .failed(let message):
-            Text(message).font(.footnote).foregroundColor(.red)
-            Button("重新下载") { store.download(model) }
+            Button("删除", role: .destructive) { store.delete(model) }
         }
+    }
+}
+
+/// 翻译规则：内置几套提示词，也可以自己改写；输出格式由 App 固定附加。
+struct AISubtitlePromptRulesView: View {
+    @AppStorage(AISubtitleSettings.promptPresetKey) private var presetRaw = AISubtitlePromptPreset.standard.rawValue
+    @AppStorage(AISubtitleSettings.customPromptKey) private var customPrompt = ""
+
+    var body: some View {
+        Form {
+            Section(footer: Text("改了规则后，之前翻译过的片子会按新规则重新翻译（各规则的译文分开缓存）。")) {
+                ForEach(AISubtitlePromptPreset.allCases) { preset in
+                    Button {
+                        presetRaw = preset.rawValue
+                        if preset == .custom, customPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { customPrompt = AISubtitlePromptPreset.standard.rules ?? "" }
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(preset.title).foregroundColor(.primary)
+                                Text(preset.summary).font(.footnote).foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            if preset.rawValue == presetRaw { Image(systemName: "checkmark").foregroundColor(.accentColor) }
+                        }
+                    }
+                }
+            }
+            .onePlayerRowBackground()
+            if presetRaw == AISubtitlePromptPreset.custom.rawValue {
+                Section(header: Text("自定义提示词"), footer: Text("这里只写翻译风格和规则。JSON 输出格式、术语表和修订要求由 App 固定加在最后，改这里不会让翻译出错。留空时按“默认”翻译。")) {
+                    TextEditor(text: $customPrompt).frame(minHeight: 280).font(.callout)
+                    Menu("用预设内容替换") {
+                        ForEach(AISubtitlePromptPreset.allCases.filter { $0 != .custom }) { preset in
+                            Button(preset.title) { customPrompt = preset.rules ?? "" }
+                        }
+                    }
+                }
+                .onePlayerRowBackground()
+            }
+        }
+        .onePlayerFormBackdrop()
+        .navigationTitle("翻译规则")
+        .navigationBarTitleDisplayMode(.inline)
+        .systemNavigationBarVisible(true)
     }
 }

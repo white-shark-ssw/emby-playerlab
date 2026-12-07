@@ -441,6 +441,22 @@ final class ASRSelfTests: XCTestCase {
         XCTAssertEqual((sent["thinking"] as? [String: String])?["type"], "disabled")
         let system = ((sent["messages"] as? [[String: String]])?.first?["content"]) ?? ""
         XCTAssertTrue(system.contains("Walter White") && system.contains("JSON"))
+        // Presets keep rules 1-5 in order; the default keeps the pre-preset cache version; a pasted full URL works.
+        for preset in AISubtitlePromptPreset.allCases where preset != .custom {
+            let rules = try XCTUnwrap(preset.rules)
+            let positions = (1...5).compactMap { rules.range(of: "\n\($0). ")?.lowerBound }
+            XCTAssertEqual(positions.count, 5, preset.rawValue)
+            XCTAssertEqual(positions, positions.sorted(), preset.rawValue)
+        }
+        XCTAssertEqual(translator.version, "deepseek-flash|\(AISubtitleTranslator.promptVersion)")
+        var custom = endpoint
+        custom.baseURL = "https://example.com/v1/chat/completions"
+        custom.promptRules = "把台词翻成文言文。"
+        custom.promptID = "custom-abc"
+        XCTAssertEqual(custom.apiBase?.absoluteString, "https://example.com/v1")
+        XCTAssertNil(custom.temperature)
+        XCTAssertTrue(AISubtitleTranslator(endpoint: custom, clock: PlaybackASRClock(), metadata: { nil }).version.hasSuffix("|custom-abc"))
+        XCTAssertTrue(AISubtitleTranslator.systemPrompt(metadata: nil, rules: custom.promptRules).contains("输出要求（必须遵守）"))
         let withTerms: [String: Any] = ["choices": [["message": ["content": "{\"items\":[],\"terms\":[{\"src\":\"Walter\",\"zh\":\"沃尔特\"}]}"]]]]
         XCTAssertEqual(AISubtitleTranslator.parseTerms(try JSONSerialization.data(withJSONObject: withTerms)), ["Walter": "沃尔特"])
         transcript.mergeGlossary(["Walter": "沃尔特"], version: version)

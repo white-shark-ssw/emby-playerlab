@@ -39,6 +39,8 @@ struct SpeechModelDescriptor: Identifiable, Hashable {
     var bundled = false
     /// Only loaded when at least this much memory is available; otherwise the next model for the language is used.
     var minimumAvailableMB = 0
+    /// One line for the model page.
+    var summary = ""
 
     var totalBytes: Int64 { files.reduce(0) { $0 + $1.bytes } }
 }
@@ -59,7 +61,8 @@ enum SpeechModelCatalog {
             SpeechModelFile(name: "tokens.txt", bytes: 315_894, sha256: "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc", urls: huggingFace("csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17", "tokens.txt")),
         ],
         modelFileName: "model.int8.onnx",
-        tokensFileName: "tokens.txt"
+        tokensFileName: "tokens.txt",
+        summary: "多语言通用，自动检测语言（自动检测需要它）"
     )
 
     static let sileroVAD = SpeechModelDescriptor(
@@ -93,7 +96,8 @@ enum SpeechModelCatalog {
         modelFileName: "encoder-epoch-99-avg-1.int8.onnx",
         tokensFileName: "tokens.txt",
         decoderFileName: "decoder-epoch-99-avg-1.int8.onnx",
-        joinerFileName: "joiner-epoch-99-avg-1.int8.onnx"
+        joinerFileName: "joiner-epoch-99-avg-1.int8.onnx",
+        summary: "日语专用，速度快、内存小，输出不带标点"
     )
 
     /// Larger Japanese model (600M params, punctuated output). Linux bench, 150 clips each: CER 9.4% TV dialogue /
@@ -111,7 +115,8 @@ enum SpeechModelCatalog {
         modelFileName: "model.int8.onnx",
         tokensFileName: "tokens.txt",
         // Load costs ~550 MB more than ReazonSpeech; the probe stops below 600 MB available, so keep ~1 GB headroom.
-        minimumAvailableMB: 1600
+        minimumAvailableMB: 1600,
+        summary: "识别效果优先，带标点，需要更多内存"
     )
 
     /// Single-language models come best first: the first installed one whose memory need is met is used.
@@ -124,6 +129,12 @@ enum SpeechModelCatalog {
         let code = language.map(normalizedLanguageCode)
         if let code, let match = recognizers.first(where: { $0.languages.contains(code) }) { return match }
         return senseVoiceSmallInt8
+    }
+
+    /// Every recognizer for a language, as the model page lists them: dedicated ones first (best first), then
+    /// multilingual ones.
+    static func recognizers(forLanguage language: String) -> [SpeechModelDescriptor] {
+        dedicatedRecognizers(forLanguage: language) + recognizers.filter { $0.languages.count > 1 && $0.languages.contains(language) }
     }
 
     /// Single-language models for a language decided from the speech (or picked by the user), best first.

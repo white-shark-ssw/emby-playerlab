@@ -54,12 +54,14 @@ enum AISubtitleSettings {
 
     static let translationBaseURLKey = "OnePlayer.AISubtitles.TranslationBaseURL"
     static let translationModelKey = "OnePlayer.AISubtitles.TranslationModel"
-    static let translationKeyAccount = "AISubtitles.TranslationAPIKey"
+    /// The custom provider's URL lives under `translationBaseURLKey`; presets carry their own.
     static var translationEndpoint: AISubtitleTranslationEndpoint {
         let defaults = UserDefaults.standard
-        let base = defaults.string(forKey: translationBaseURLKey).flatMap { $0.isEmpty ? nil : $0 } ?? AISubtitleTranslationEndpoint.deepSeekBaseURL
-        let model = defaults.string(forKey: translationModelKey).flatMap { $0.isEmpty ? nil : $0 } ?? AISubtitleTranslationEndpoint.deepSeekModel
-        return AISubtitleTranslationEndpoint(baseURL: base, model: model, apiKey: KeychainStore.get(account: translationKeyAccount) ?? "")
+        let provider = provider
+        let base = provider.baseURL ?? defaults.string(forKey: translationBaseURLKey) ?? ""
+        let model = defaults.string(forKey: translationModelKey).flatMap { $0.isEmpty ? nil : $0 } ?? provider.defaultModel
+        let rules = promptRules
+        return AISubtitleTranslationEndpoint(baseURL: base, model: model, apiKey: KeychainStore.get(account: provider.keychainAccount) ?? "", promptRules: rules.text, promptID: rules.id)
     }
 
     /// Recognition language the user picked for one item (nil = detect from the speech).
@@ -74,13 +76,9 @@ enum AISubtitleSettings {
         UserDefaults.standard.set(map, forKey: recognitionLanguageKey)
     }
 
+    /// Totals from before per-model counting (read-only now, see `usageByModel`).
     static let promptTokensKey = "OnePlayer.AISubtitles.PromptTokens"
     static let completionTokensKey = "OnePlayer.AISubtitles.CompletionTokens"
-    static func addTokenUsage(_ usage: AISubtitleTokenUsage) {
-        let defaults = UserDefaults.standard
-        defaults.set(defaults.integer(forKey: promptTokensKey) + usage.prompt, forKey: promptTokensKey)
-        defaults.set(defaults.integer(forKey: completionTokensKey) + usage.completion, forKey: completionTokensKey)
-    }
 }
 
 struct PlaybackASRConfiguration {

@@ -37,18 +37,33 @@ struct AISubtitleContext {
     }
 }
 
-/// OpenAI-compatible chat endpoint settings (DeepSeek by default). The key lives in the Keychain only.
+/// OpenAI-compatible chat endpoint settings plus the translation rules in use. The key lives in the Keychain only.
 struct AISubtitleTranslationEndpoint: Equatable {
     var baseURL: String
     var model: String
     var apiKey: String
+    /// Preset or user-written instructions; the output format is appended by the translator.
+    var promptRules: String = AISubtitlePromptPreset.standard.rules!
+    var promptID: String = AISubtitlePromptPreset.standard.rawValue
 
     static let deepSeekBaseURL = "https://api.deepseek.com"
     static let deepSeekModel = "deepseek-flash"
 
-    var isConfigured: Bool { !apiKey.isEmpty && URL(string: baseURL) != nil && !model.isEmpty }
-    /// DeepSeek defaults to thinking mode; translation needs none of it (latency and tokens).
-    var disablesThinking: Bool { (URL(string: baseURL)?.host ?? "").contains("deepseek") }
+    var isConfigured: Bool { !apiKey.isEmpty && apiBase != nil && !model.isEmpty }
+    private var host: String { apiBase?.host ?? "" }
+    /// DeepSeek and Doubao (Ark) default to thinking mode; translation needs none of it (latency and tokens).
+    var disablesThinking: Bool { host.contains("deepseek") || host.contains("volces.com") }
+    /// DeepSeek recommends 1.3 for translation; other services keep their own default.
+    var temperature: Double? { host.contains("deepseek") ? 1.3 : nil }
+
+    /// Base URL; a pasted full ".../chat/completions" URL is accepted too.
+    var apiBase: URL? {
+        var text = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        while text.hasSuffix("/") { text.removeLast() }
+        if text.hasSuffix("/chat/completions") { text.removeLast("/chat/completions".count) }
+        guard let url = URL(string: text), url.scheme?.hasPrefix("http") == true, url.host != nil else { return nil }
+        return url
+    }
 }
 
 struct AISubtitleTokenUsage: Equatable {
@@ -79,7 +94,11 @@ final class AISubtitleTranslator: @unchecked Sendable {
     }
 
     let endpoint: AISubtitleTranslationEndpoint
-    var version: String { "\(endpoint.model)|\(Self.promptVersion)" }
+    /// Cache key of the translations: the default rules keep the version they had before presets existed.
+    var version: String {
+        let base = "\(endpoint.model)|\(Self.promptVersion)"
+        return endpoint.promptID == AISubtitlePromptPreset.standard.rawValue ? base : "\(base)|\(endpoint.promptID)"
+    }
     var onEvent: ((Event) -> Void)?
 
     private let clock: PlaybackASRClock
@@ -143,7 +162,7 @@ final class AISubtitleTranslator: @unchecked Sendable {
                 transcript.setTranslations(stored, version: version)
                 transcript.saveIfDirty()
                 lock.lock(); usage.prompt += used.prompt; usage.completion += used.completion; let total = usage; lock.unlock()
-                AISubtitleSettings.addTokenUsage(used)
+                AISubtitleSettings.addTokenUsage(used, model: endpoint.model)
                 failures = 0
                 let missing = batch.items.count - map.count
                 DiagnosticsLogger.shared.playback("AITranslate", "batch items=\(batch.items.count) translated=\(map.count) missing=\(missing) first=\(String(format: "%.1f", batch.items.first!.start)) last=\(String(format: "%.1f", batch.items.last!.start)) lead=\(String(format: "%.1f", batch.items.first!.start - clock.snapshot.position))s ms=\(Int(Date().timeIntervalSince(started) * 1000)) promptTokens=\(used.prompt) completionTokens=\(used.completion)")
@@ -210,15 +229,11 @@ final class AISubtitleTranslator: @unchecked Sendable {
         }
     }
 
-    static func systemPrompt(metadata: AISubtitleMetadata?, glossary: [String: String] = [:]) -> String {
-        var text = """
-        你是影视字幕翻译。把 items 里的每一句台词翻译成自然、口语化的简体中文字幕。
-        规则：
-        1. 忠实原意和语气，不增删信息，不美化、弱化或回避任何内容；粗口、俚语、成人内容照实译成对应的中文说法。
-        2. 原文来自语音识别，常有同音错字、漏字、断句错误和多余空格：按读音和前后文推断说话人本来的词再翻译；实在判断不了的，只译能确定的部分，不要编造。
-        3. 语气词和单字感叹（あ、え、うん、はい、嗯、oh、yeah 等）译成对应的简短中文（啊、诶、嗯、好、哦），不要扩写成句子。
-        4. 人名、地名、称呼按影片信息和演员角色表统一译法，同一个名字全片保持一致；日语的さん、先生、ちゃん等按人物关系译成自然的中文称呼。
-        5. 每句单独翻译，不合并也不拆分；context_before（带已有译文）和 context_after 只用来理解上下文，不要翻译它们，并与已有译文保持用词一致。
+    /// The rules (preset or the user's), then the fixed output format, glossary and title facts.
+    static func systemPrompt(metadata: AISubtitleMetadata?, glossary: [String: String] = [:], rules: String = AISubtitlePromptPreset.standard.rules!) -> String {
+        // Presets number their rules 1-5; the user's own text gets the format under a heading of its own.
+        let separator = rules.contains("\n5. ") ? "\n" : "\n\n输出要求（必须遵守）：\n"
+        var text = rules + separator + """
         6. 只输出 JSON：{"items":[{"id":<原 id>,"zh":"<译文>"}],"terms":[{"src":"<原文写法>","zh":"<译法>"}]}，items 的 id 与输入一一对应；terms 只列这批里新出现的人名、称呼和地名及你定下的译法，普通词语不要列，拿不准的也不要列（没有就给空数组），后面的批次会沿用。
         7. context_before 里标了 "revisable":true 的句子还没播出：如果结合本批台词发现它的已有译文译错了（理解错、识别错字没纠正、称呼不一致，不是措辞偏好），在 JSON 里加 "revise":[{"id":<原 id>,"zh":"<改正后的译文>"}]；没有要改的就给空数组。
         """
@@ -246,7 +261,7 @@ final class AISubtitleTranslator: @unchecked Sendable {
     }
 
     func makeRequest(batch: Batch, metadata: AISubtitleMetadata?, glossary: [String: String] = [:]) throws -> URLRequest {
-        guard let base = URL(string: endpoint.baseURL) else { throw TranslationError.badResponse("base URL") }
+        guard let base = endpoint.apiBase else { throw TranslationError.badResponse("base URL") }
         var request = URLRequest(url: base.appendingPathComponent("chat/completions"))
         request.httpMethod = "POST"
         request.timeoutInterval = 60
@@ -255,13 +270,13 @@ final class AISubtitleTranslator: @unchecked Sendable {
         var body: [String: Any] = [
             "model": endpoint.model,
             "messages": [
-                ["role": "system", "content": Self.systemPrompt(metadata: metadata, glossary: glossary)],
+                ["role": "system", "content": Self.systemPrompt(metadata: metadata, glossary: glossary, rules: endpoint.promptRules)],
                 ["role": "user", "content": Self.userPayload(batch: batch)],
             ],
             "response_format": ["type": "json_object"],
-            "temperature": 1.3,
             "stream": false,
         ]
+        if let temperature = endpoint.temperature { body["temperature"] = temperature }
         if endpoint.disablesThinking { body["thinking"] = ["type": "disabled"] }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
@@ -324,6 +339,19 @@ final class AISubtitleTranslator: @unchecked Sendable {
         return (map, usage)
     }
 
+    /// Model ids from the service's OpenAI-style `GET {base}/models` (DeepSeek supports it; others may not).
+    static func listModels(endpoint: AISubtitleTranslationEndpoint, send: @escaping Send = { try await URLSession.shared.data(for: $0) }) async throws -> [String] {
+        guard let base = endpoint.apiBase else { throw TranslationError.badResponse("base URL") }
+        var request = URLRequest(url: base.appendingPathComponent("models"))
+        request.timeoutInterval = 20
+        request.setValue("Bearer \(endpoint.apiKey)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await send(request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else { throw TranslationError.http(status, String(decoding: data.prefix(300), as: UTF8.self)) }
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any], let list = root["data"] as? [[String: Any]] else { throw TranslationError.badResponse("no data[] in /models") }
+        return list.compactMap { $0["id"] as? String }.sorted()
+    }
+
     /// One tiny request for the settings page's test button.
     static func test(endpoint: AISubtitleTranslationEndpoint, send: @escaping Send = { try await URLSession.shared.data(for: $0) }) async -> Result<(String, AISubtitleTokenUsage), Error> {
         let transcript = PlaybackASRTranscript(cacheURL: nil)
@@ -333,7 +361,7 @@ final class AISubtitleTranslator: @unchecked Sendable {
         do {
             let (map, usage, _, _) = try await translator.translate(batch: batch, metadata: nil)
             guard let text = map[segment.id] else { return .failure(TranslationError.emptyResult) }
-            AISubtitleSettings.addTokenUsage(usage)
+            AISubtitleSettings.addTokenUsage(usage, model: endpoint.model)
             return .success((text, usage))
         } catch {
             return .failure(error)
