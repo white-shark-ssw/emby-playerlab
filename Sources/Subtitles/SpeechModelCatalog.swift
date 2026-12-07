@@ -67,7 +67,7 @@ enum SpeechModelCatalog {
         modelFileName: "model.int8.onnx",
         tokensFileName: "tokens.txt",
         loadedMB: 390,
-        summary: "多语言通用，自动检测语言（自动检测需要它）"
+        summary: "多语言通用，自动检测语言时需要它"
     )
 
     static let sileroVAD = SpeechModelDescriptor(

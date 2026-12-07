@@ -13,7 +13,7 @@ struct AISubtitleSettingsView: View {
     @AppStorage(AISubtitleSettings.promptPresetKey) private var presetRaw = AISubtitlePromptPreset.standard.rawValue
     @AppStorage(AISubtitleSettings.validationEnabledKey) private var validationEnabled = false
     @AppStorage(AISubtitleSettings.validationStartSecondsKey) private var startSeconds = 0
-    @AppStorage(AISubtitleSettings.overlayEnabledKey) private var overlayEnabled = true
+    @AppStorage(AISubtitleSettings.overlayEnabledKey) private var overlayEnabled = false
     @State private var apiKey = ""
     @State private var models: [String] = []
     @State private var thinkingRaw = AISubtitleThinkingLevel.off.rawValue
@@ -29,7 +29,7 @@ struct AISubtitleSettingsView: View {
 
     var body: some View {
         Form {
-            Section(footer: Text("打开“没有中文字幕时自动生成”后，这类片子开始播放就在本机识别对白并翻译；也可以随时在播放器字幕菜单的“AI 字幕”里手动开关。字幕大小、位置在播放器的“字幕设置”里调。打开“缓存 AI 字幕”时，识别结果和译文保存在本机，再次播放直接读取；关掉后每次播放都重新识别和翻译，方便对比不同模型。")) {
+            Section(footer: Text("开启“没有中文字幕时自动生成”后，这类片子播放时会自动识别并翻译；也可以在播放器字幕菜单的“AI 字幕”里随时开关。字幕大小和位置在播放器的“字幕设置”里调。关闭“缓存 AI 字幕”后，每次播放都重新识别和翻译。")) {
                 Toggle("启用 AI 字幕", isOn: $enabled)
                 if enabled {
                     Toggle("没有中文字幕时自动生成", isOn: $autoGenerate)
@@ -41,7 +41,7 @@ struct AISubtitleSettingsView: View {
             }
             .onePlayerRowBackground()
 
-            Section(header: betaHeader, footer: Text("识别在本机运行，会占用额外内存。内存不足时改用同语言的小模型；仍不够时停止识别并提示。播放时可以在字幕菜单的“语音模型”里选主模型，并多选校对模型：校对模型的识别结果只交给翻译参考，用来纠正听错的词，每个多占 300–700 MB 内存，内存不够时自动跳过。")) {
+            Section(header: betaHeader, footer: Text("识别默认在本机运行，会占用额外内存，内存不足时改用小模型或停止识别。播放时可在字幕菜单的“语音模型”里选主模型（也可选 DeepSeek 云端识别，按音频时长计费，使用翻译的 DeepSeek Key），多选校对模型（只给翻译参考），或打开“去除背景声”。")) {
                 NavigationLink(destination: SpeechModelLanguagesView()) {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
@@ -124,7 +124,7 @@ struct AISubtitleSettingsView: View {
             }
             .onePlayerRowBackground()
 
-            Section(header: Text("调试"), footer: Text("“每次播放都识别”只用于测试：不管片子有没有中文字幕都会启动，平时请关掉。识别过程写入播放日志（实时率、内存、领先秒数和识别原文）。打开“屏幕调试信息”时，画面左上角显示当前阶段和失败原因（红字）。音频只从已缓存的数据读取，不额外请求网络。设了起始时间时，播放走到该时间点才开始识别；为 0 时从当前位置开始。可用内存低于 600 MB 时停止识别。")) {
+            Section(header: Text("调试"), footer: Text("“每次播放都识别”只用于测试，平时请关掉。识别过程会写入播放日志。“屏幕调试信息”在画面左上角显示识别阶段和失败原因。设了起始时间时，播放到该时间才开始识别。")) {
                 Toggle("每次播放都识别（测试）", isOn: $validationEnabled)
                 Toggle("屏幕调试信息", isOn: $overlayEnabled)
                 HStack {
@@ -297,7 +297,7 @@ struct SpeechModelLanguagesView: View {
                 HStack { Text("空间占用"); Spacer(); Text(ByteCountFormatter.string(fromByteCount: installed.reduce(0) { $0 + $1.totalBytes }, countStyle: .file)).foregroundColor(.secondary) }
             }
             .onePlayerRowBackground()
-            Section(footer: Text("播放器会按检测到的语言和可用内存自动选用已下载的模型。同一模型支持多种语言时只需下载一次；内存不足时退回同语言的小模型。切句模型已内置。")) {
+            Section(footer: Text("播放器会按检测到的语言和可用内存自动选用已下载的模型。同一模型支持多种语言时只需下载一次；内存不足时退回同语言的小模型。切句模型和降噪模型已内置。")) {
                 ForEach(AISubtitleSettings.recognitionLanguages, id: \.code) { language in
                     let ready = SpeechModelCatalog.recognizers(forLanguage: language.code).contains { store.state($0) == .ready }
                     NavigationLink(destination: SpeechModelLanguageView(code: language.code, title: language.title)) {

@@ -607,7 +607,7 @@ final class PlayerController: ObservableObject {
             return UIAction(title: model.shortName, state: enabled ? .on : .off) { _ in engine.setAICrossCheck(model, enabled: !enabled) }
         }
         let denoise = AISubtitleSettings.denoise
-        let denoiseAction = UIAction(title: "去除背景声（识别前降噪）", state: denoise ? .on : .off) { _ in engine.setAIDenoise(!denoise) }
+        let denoiseAction = UIAction(title: "去除背景声", state: denoise ? .on : .off) { _ in engine.setAIDenoise(!denoise) }
         let crossTitle = crossIDs.isEmpty ? "" : " + \(crossIDs.count)"
         let modelMenu = UIMenu(title: "语音模型 · \(forced?.shortName ?? "自动")\(crossTitle)\(denoise ? " · 降噪" : "")", image: UIImage(systemName: "waveform"), children: [
             UIMenu(title: "主模型（显示原文）", options: .displayInline, children: mains),

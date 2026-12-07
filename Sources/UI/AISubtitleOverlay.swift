@@ -151,7 +151,7 @@ struct AISubtitlePanelActions {
 /// compare directly. Fully independent of MPV's own subtitle: the user places both (they may overlap).
 struct AISubtitleOverlay: View {
     @ObservedObject private var status = AISubtitleLiveStatus.shared
-    @AppStorage(AISubtitleSettings.overlayEnabledKey) private var overlayEnabled = true
+    @AppStorage(AISubtitleSettings.overlayEnabledKey) private var overlayEnabled = false
     @AppStorage(AISubtitleSettings.displayModeKey) private var modeRaw = AISubtitleSettings.DisplayMode.bilingual.rawValue
     @AppStorage(AISubtitleSettings.captionScaleKey) private var captionScale = 1.0
     @AppStorage(AISubtitleSettings.originalScaleKey) private var originalScale = AISubtitleSettings.defaultOriginalScale
