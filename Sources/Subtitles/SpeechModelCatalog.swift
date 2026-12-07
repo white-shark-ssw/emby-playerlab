@@ -10,6 +10,8 @@ enum SpeechModelKind: String, Codable {
     case transducer
     /// NeMo CTC (single model file), e.g. Parakeet TDT-CTC 0.6B Japanese.
     case nemoCtc
+    /// DeepSeek's speech-to-text API (/v1/tools/asr): each sentence is uploaded as WAV; nothing to download.
+    case cloudDeepSeek
 }
 
 struct SpeechModelFile: Hashable {
@@ -21,7 +23,7 @@ struct SpeechModelFile: Hashable {
 }
 
 struct SpeechModelDescriptor: Identifiable, Hashable {
-    enum Role: String { case recognizer, voiceActivity }
+    enum Role: String { case recognizer, voiceActivity, enhancement }
 
     let id: String
     let displayName: String
@@ -82,6 +84,22 @@ enum SpeechModelCatalog {
         bundled: true
     )
 
+    /// GTCRN speech enhancement (~0.5 MB): strips music / room noise from a sentence before recognition. Optional,
+    /// toggled in the player's 语音模型 menu to compare.
+    static let gtcrnDenoiser = SpeechModelDescriptor(
+        id: "gtcrn-simple",
+        displayName: "GTCRN（去除背景声）",
+        role: .enhancement,
+        kind: nil,
+        languages: [],
+        files: [
+            SpeechModelFile(name: "gtcrn_simple.onnx", bytes: 535_638, sha256: "e77603ac0c23dac3227dd2d7135b3a585cbee2679048aecfa886657d3ae1b534", urls: [URL(string: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/gtcrn_simple.onnx")!]),
+        ],
+        modelFileName: "gtcrn_simple.onnx",
+        tokensFileName: nil,
+        bundled: true
+    )
+
     /// Japanese-only transducer trained on ReazonSpeech v2 (35k h of Japanese TV); far fewer homophone errors on
     /// Japanese than SenseVoice (Build393 log: 研修→研襲, 善は急げ→禅は急げ). Outputs no punctuation.
     static let reazonSpeechJaInt8 = SpeechModelDescriptor(
@@ -124,9 +142,25 @@ enum SpeechModelCatalog {
         summary: "识别效果优先，带标点，需要更多内存"
     )
 
+    /// Cloud recognition with the DeepSeek translation key (0.78 元 per audio hour, 12-07 docs). Only the speech the
+    /// VAD cut is sent. Picked from the player's 语音模型 menu; never chosen automatically.
+    static let deepSeekCloud = SpeechModelDescriptor(
+        id: "deepseek-asr",
+        displayName: "DeepSeek 云端识别（需联网）",
+        role: .recognizer,
+        kind: .cloudDeepSeek,
+        languages: ["zh", "yue", "en", "ja", "ko", "de", "fr", "es", "pt", "it", "ru"],
+        files: [],
+        modelFileName: "",
+        tokensFileName: nil,
+        loadedMB: 10
+    )
+
     /// Single-language models come best first: the first installed one whose memory need is met is used.
     static let recognizers: [SpeechModelDescriptor] = [senseVoiceSmallInt8, parakeetJaInt8, reazonSpeechJaInt8]
-    static let all: [SpeechModelDescriptor] = recognizers + [sileroVAD]
+    static let all: [SpeechModelDescriptor] = recognizers + [sileroVAD, gtcrnDenoiser]
+    /// What the player's 语音模型 menu offers: downloaded models plus cloud recognition.
+    static let selectable: [SpeechModelDescriptor] = recognizers + [deepSeekCloud]
 
     /// Picks a recognizer for an Emby audio Language (ISO 639-2 like "jpn" or 639-1 like "ja"); nil language or no
     /// match falls back to the first multilingual model, which auto-detects the language.

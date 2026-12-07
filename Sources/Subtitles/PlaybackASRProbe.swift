@@ -92,17 +92,24 @@ enum AISubtitleSettings {
     static var recognizerOverride: SpeechModelDescriptor? {
         get {
             guard let id = UserDefaults.standard.string(forKey: recognizerOverrideKey) else { return nil }
-            return SpeechModelCatalog.recognizers.first { $0.id == id && SpeechModelStore.isInstalled($0) }
+            return SpeechModelCatalog.selectable.first { $0.id == id && SpeechModelStore.isInstalled($0) }
         }
         set { UserDefaults.standard.set(newValue?.id, forKey: recognizerOverrideKey) }
     }
 
     /// Cross-check models picked in the player menu: they hear every sentence too, only for the translator.
+    /// Player menu 语音模型 → 去除背景声: GTCRN cleans each sentence before recognition (comparison switch, default off).
+    static let denoiseKey = "OnePlayer.AISubtitles.Denoise"
+    static var denoise: Bool {
+        get { UserDefaults.standard.bool(forKey: denoiseKey) }
+        set { UserDefaults.standard.set(newValue, forKey: denoiseKey) }
+    }
+
     static let crossCheckModelsKey = "OnePlayer.AISubtitles.CrossCheckModels"
     static var crossCheckModels: [SpeechModelDescriptor] {
         get {
             let ids = UserDefaults.standard.stringArray(forKey: crossCheckModelsKey) ?? []
-            return SpeechModelCatalog.recognizers.filter { ids.contains($0.id) && SpeechModelStore.isInstalled($0) }
+            return SpeechModelCatalog.selectable.filter { ids.contains($0.id) && SpeechModelStore.isInstalled($0) }
         }
         set { UserDefaults.standard.set(newValue.map(\.id), forKey: crossCheckModelsKey) }
     }
@@ -128,7 +135,8 @@ struct PlaybackASRConfiguration {
     var retrySeconds: Double = 3
     var maxCacheWaitSeconds: Double = 5
     /// The reader keeps about this far ahead of playback and reads on demand instead of draining the whole cache.
-    var maximumLeadSeconds: Double = 60
+    /// 80 s (user, 12-07) gives slow thinking translators time; MPV's own read-ahead (~90 s) is the ceiling.
+    var maximumLeadSeconds: Double = 80
     /// While building up the lead, decode at most this many media seconds per wall second.
     var catchUpSpeed: Double = 3
     /// Recognition stops when the app's own headroom (os_proc_available_memory) drops below this.
@@ -138,6 +146,7 @@ struct PlaybackASRConfiguration {
     /// Also run these on every sentence and hand their readings to the translator: models mishear different words
     /// (Build398/402: Parakeet 靴 / 今シーズン, SenseVoice 口 / 沈).
     var crossCheckModels: [SpeechModelDescriptor] = []
+    var denoise = false
 }
 
 /// What the on-screen debug overlay shows; sent from the worker thread.
@@ -364,7 +373,9 @@ final class PlaybackASRProbe: @unchecked Sendable {
     }
 
     /// One transcript per (audio track, model, language), loaded from the local cache when it exists.
-    private func transcript(for track: (index: Int32?, language: String?, generation: Int), modelID: String, language: String) -> PlaybackASRTranscript {
+    private func transcript(for track: (index: Int32?, language: String?, generation: Int), modelID recognizerID: String, language: String) -> PlaybackASRTranscript {
+        // Denoised recognition is cached apart, so switching the comparison does not show the other variant's lines.
+        let modelID = configuration.denoise ? "\(recognizerID)+gtcrn" : recognizerID
         let key = "\(track.index ?? -1)|\(modelID)|\(language)"
         if let existing = transcripts[key] { return existing }
         let url = mediaKey.map { PlaybackASRTranscript.cacheURL(itemId: $0.itemId, mediaSourceId: $0.mediaSourceId, audioStreamIndex: track.index ?? -1, modelId: modelID, language: language) }
@@ -382,9 +393,15 @@ final class PlaybackASRProbe: @unchecked Sendable {
     #if canImport(SherpaOnnxKit) && canImport(Libavformat) && canImport(Libswresample)
     private func run() {
         let vadModel = SpeechModelCatalog.sileroVAD
-        var recognizer: SherpaOfflineSpeechRecognizer?
+        var recognizer: SpeechRecognizing?
         var recognizerKey: String?
-        var crossCheckers: [SherpaOfflineSpeechRecognizer] = []
+        var crossCheckers: [SpeechRecognizing] = []
+        var denoiser: SherpaSpeechDenoiser?
+        if configuration.denoise {
+            do { denoiser = try SherpaSpeechDenoiser(descriptor: SpeechModelCatalog.gtcrnDenoiser) } catch {
+                DiagnosticsLogger.shared.playback("PlaybackASR", "denoiser-load-failed error=\(error.localizedDescription) action=recognize-without")
+            }
+        }
         var memoryBeforeLoad = Self.footprintMB()
         var memoryAfterLoad = memoryBeforeLoad
         var runNumber = 0
@@ -403,7 +420,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
         func currentTranscript() -> (PlaybackASRTranscript, SpeechModelDescriptor, String) {
             let track = currentTrack
             // A forced single-language model (Parakeet / ReazonSpeech) runs in its own language from the start.
-            if let forced = modelOverride, forced.kind != .senseVoice, let forcedLanguage = forced.languages.first {
+            if let forced = modelOverride, forced.languages.count == 1, let forcedLanguage = forced.languages.first {
                 let transcript = self.transcript(for: track, modelID: forced.id, language: forcedLanguage)
                 if shownTranscript !== transcript {
                     shownTranscript = transcript
@@ -503,7 +520,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
                 let loadStarted = CACurrentMediaTime()
                 onStatus?(.loadingModel)
                 do {
-                    recognizer = try SherpaOfflineSpeechRecognizer(descriptor: model, numThreads: configuration.numThreads, language: language)
+                    recognizer = try SpeechRecognizerFactory.make(descriptor: model, numThreads: configuration.numThreads, language: language)
                 } catch {
                     DiagnosticsLogger.shared.playback("PlaybackASR", "skip reason=recognizer-load-failed model=\(model.id) error=\(error.localizedDescription)")
                     onStatus?(.stopped(reason: "recognizer-load-failed"))
@@ -521,7 +538,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
                         guard crossModel.kind == .senseVoice || crossModel.languages.contains(language) else { continue }
                         let available = Self.availableMB()
                         let need = configuration.lowMemoryThresholdMB + crossModel.loadedMB + Self.crossCheckDecodeHeadroomMB
-                        if available >= need, let checker = try? SherpaOfflineSpeechRecognizer(descriptor: crossModel, numThreads: configuration.numThreads, language: language) {
+                        if available >= need, let checker = try? SpeechRecognizerFactory.make(descriptor: crossModel, numThreads: configuration.numThreads, language: language) {
                             crossCheckers.append(checker)
                             loadedCross.append(crossModel)
                         } else {
@@ -539,7 +556,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
             }
             guard let recognizer else { return }
             runNumber += 1
-            var report = runWindow(number: runNumber, track: track, transcript: transcript, windowStart: target, recognizer: recognizer, crossCheckers: crossCheckers, vadModel: vadModel, memoryBeforeLoad: memoryBeforeLoad, memoryAfterLoad: memoryAfterLoad)
+            var report = runWindow(number: runNumber, track: track, transcript: transcript, windowStart: target, recognizer: recognizer, crossCheckers: crossCheckers, denoiser: denoiser, vadModel: vadModel, memoryBeforeLoad: memoryBeforeLoad, memoryAfterLoad: memoryAfterLoad)
             transcript.saveIfDirty()
             report.judge(configuration: configuration)
             logVerdict(report)
@@ -574,7 +591,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
         }
     }
 
-    private func runWindow(number: Int, track: (index: Int32?, language: String?, generation: Int), transcript: PlaybackASRTranscript, windowStart: Double, recognizer: SherpaOfflineSpeechRecognizer, crossCheckers: [SherpaOfflineSpeechRecognizer], vadModel: SpeechModelDescriptor, memoryBeforeLoad: Int, memoryAfterLoad: Int) -> PlaybackASRRunReport {
+    private func runWindow(number: Int, track: (index: Int32?, language: String?, generation: Int), transcript: PlaybackASRTranscript, windowStart: Double, recognizer: SpeechRecognizing, crossCheckers: [SpeechRecognizing], denoiser: SherpaSpeechDenoiser?, vadModel: SpeechModelDescriptor, memoryBeforeLoad: Int, memoryAfterLoad: Int) -> PlaybackASRRunReport {
         let initial = clock.snapshot
         let windowEnd = windowStart + configuration.windowSeconds
         let warningsAtStart = memoryWarningCount
@@ -735,7 +752,11 @@ final class PlaybackASRProbe: @unchecked Sendable {
                 let start = origin + Double(startSample) / 16_000
                 let duration = Double(samples.count) / 16_000
                 let started = CACurrentMediaTime()
-                let (heard, gain) = Self.liftQuietSpeech(samples)
+                // Clean first, then lift: the gain should measure speech, not the music it was buried in.
+                let denoiseStarted = CACurrentMediaTime()
+                let cleaned = denoiser?.denoise(samples) ?? samples
+                let denoiseMs = denoiser == nil ? -1 : Int((CACurrentMediaTime() - denoiseStarted) * 1000)
+                let (heard, gain) = Self.liftQuietSpeech(cleaned)
                 let result = heard.withUnsafeBufferPointer { recognizer.recognize($0) }
                 let crossTexts = crossCheckers.map { checker in heard.withUnsafeBufferPointer { checker.recognize($0) }.text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces) }
                 let elapsed = CACurrentMediaTime() - started
@@ -766,7 +787,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
                 }
                 nextStatusAt = 0
                 sendStatusIfDue()
-                DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) seg=\(report.segments.count) t=\(String(format: "%.2f", start))-\(String(format: "%.2f", start + duration)) asrMs=\(Int(elapsed * 1000)) segRTF=\(String(format: "%.3f", elapsed / max(0.001, duration))) lead=\(String(format: "%.1f", lead))s lang=\(result.language) gain=\(String(format: "%.1f", gain)) footprintMB=\(memory) availableMB=\(available) text=\"\(text)\"\(alts.map { " alt=\"\($0)\"" }.joined())")
+                DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) seg=\(report.segments.count) t=\(String(format: "%.2f", start))-\(String(format: "%.2f", start + duration)) asrMs=\(Int(elapsed * 1000)) segRTF=\(String(format: "%.3f", elapsed / max(0.001, duration))) lead=\(String(format: "%.1f", lead))s lang=\(result.language) gain=\(String(format: "%.1f", gain))\(denoiseMs >= 0 ? " denoiseMs=\(denoiseMs)" : "") footprintMB=\(memory) availableMB=\(available) text=\"\(text)\"\(alts.map { " alt=\"\($0)\"" }.joined())")
             }
         }
 

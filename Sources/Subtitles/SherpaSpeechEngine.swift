@@ -1,10 +1,25 @@
 import Foundation
-#if canImport(SherpaOnnxKit)
-import SherpaOnnxKit
 
 struct SpeechRecognitionResult {
     let text: String
     let language: String
+}
+
+/// One loaded recognizer, called synchronously from the probe's run thread. Not thread-safe.
+protocol SpeechRecognizing: AnyObject {
+    /// The language it was loaded for, or "auto".
+    var language: String { get }
+    func recognize(_ samples: UnsafeBufferPointer<Float>) -> SpeechRecognitionResult
+}
+
+#if canImport(SherpaOnnxKit)
+import SherpaOnnxKit
+
+enum SpeechRecognizerFactory {
+    static func make(descriptor: SpeechModelDescriptor, numThreads: Int32, language: String) throws -> SpeechRecognizing {
+        if descriptor.kind == .cloudDeepSeek { return try DeepSeekSpeechRecognizer(language: language) }
+        return try SherpaOfflineSpeechRecognizer(descriptor: descriptor, numThreads: numThreads, language: language)
+    }
 }
 
 /// Copies Swift strings into C strings that stay valid until `release()`; sherpa-onnx copies config strings on create.
@@ -26,7 +41,7 @@ private final class CStringArena {
 }
 
 /// sherpa-onnx offline recognizer built from a catalog entry. Not thread-safe: one instance per side-reader run.
-final class SherpaOfflineSpeechRecognizer {
+final class SherpaOfflineSpeechRecognizer: SpeechRecognizing {
     private let recognizer: OpaquePointer
     /// SenseVoice language setting: a code from `SpeechModelCatalog.senseVoiceLanguage` or "auto"; for a
     /// single-language model, its language.
@@ -79,7 +94,7 @@ final class SherpaOfflineSpeechRecognizer {
             config.model_config.transducer.joiner = arena.make(directory.appendingPathComponent(joiner).path)
         case .nemoCtc:
             config.model_config.nemo_ctc.model = arena.make(directory.appendingPathComponent(descriptor.modelFileName).path)
-        case .whisper, .paraformer:
+        case .whisper, .paraformer, .cloudDeepSeek:
             throw SherpaSpeechError.unsupported(descriptor.id)
         }
         guard let created = SherpaOnnxCreateOfflineRecognizer(&config) else { throw SherpaSpeechError.createFailed(descriptor.id) }
@@ -156,6 +171,34 @@ final class SherpaVoiceActivityDetector {
             SherpaOnnxVoiceActivityDetectorPop(detector)
         }
         return segments
+    }
+}
+
+/// GTCRN offline denoiser: one sentence in, the same length out (16 kHz mono).
+final class SherpaSpeechDenoiser {
+    private let denoiser: OpaquePointer
+
+    init(descriptor: SpeechModelDescriptor) throws {
+        let arena = CStringArena()
+        defer { arena.release() }
+        var config = SherpaOnnxOfflineSpeechDenoiserConfig()
+        config.model.gtcrn.model = arena.make(SpeechModelStore.directory(for: descriptor).appendingPathComponent(descriptor.modelFileName).path)
+        config.model.num_threads = 1
+        config.model.provider = arena.make("cpu")
+        guard let created = SherpaOnnxCreateOfflineSpeechDenoiser(&config) else { throw SherpaSpeechError.createFailed(descriptor.id) }
+        denoiser = created
+    }
+
+    deinit { SherpaOnnxDestroyOfflineSpeechDenoiser(denoiser) }
+
+    /// The input unchanged when the denoiser returns nothing.
+    func denoise(_ samples: [Float]) -> [Float] {
+        let output = samples.withUnsafeBufferPointer { SherpaOnnxOfflineSpeechDenoiserRun(denoiser, $0.baseAddress, Int32($0.count), 16_000) }
+        guard let output else { return samples }
+        defer { SherpaOnnxDestroyDenoisedAudio(output) }
+        let count = Int(output.pointee.n)
+        guard count > 0, let pointer = output.pointee.samples, output.pointee.sample_rate == 16_000 else { return samples }
+        return Array(UnsafeBufferPointer(start: pointer, count: count))
     }
 }
 

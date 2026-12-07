@@ -593,7 +593,7 @@ final class PlayerController: ObservableObject {
         }
         // Forcing models makes side-by-side comparison possible without deleting downloads; only installed ones listed.
         // Main = the caption text; cross-check models only feed the translator.
-        let installed = SpeechModelCatalog.recognizers.filter { SpeechModelStore.isInstalled($0) }
+        let installed = SpeechModelCatalog.selectable.filter { SpeechModelStore.isInstalled($0) }
         let forced = AISubtitleSettings.recognizerOverride
         let crossIDs = Set(AISubtitleSettings.crossCheckModels.map(\.id))
         var mains: [UIMenuElement] = [UIAction(title: "自动（按语言和内存）", state: forced == nil ? .on : .off) { _ in engine.setAIRecognizer(nil) }]
@@ -606,10 +606,13 @@ final class PlayerController: ObservableObject {
             let enabled = crossIDs.contains(model.id)
             return UIAction(title: model.shortName, state: enabled ? .on : .off) { _ in engine.setAICrossCheck(model, enabled: !enabled) }
         }
+        let denoise = AISubtitleSettings.denoise
+        let denoiseAction = UIAction(title: "去除背景声（识别前降噪）", state: denoise ? .on : .off) { _ in engine.setAIDenoise(!denoise) }
         let crossTitle = crossIDs.isEmpty ? "" : " + \(crossIDs.count)"
-        let modelMenu = UIMenu(title: "语音模型 · \(forced?.shortName ?? "自动")\(crossTitle)", image: UIImage(systemName: "waveform"), children: [
+        let modelMenu = UIMenu(title: "语音模型 · \(forced?.shortName ?? "自动")\(crossTitle)\(denoise ? " · 降噪" : "")", image: UIImage(systemName: "waveform"), children: [
             UIMenu(title: "主模型（显示原文）", options: .displayInline, children: mains),
             UIMenu(title: "校对模型（可多选，只给翻译参考）", options: .displayInline, children: checks),
+            UIMenu(title: "", options: .displayInline, children: [denoiseAction]),
         ])
         menus.append(modelMenu)
         return UIMenu(title: "", options: .displayInline, children: menus)
