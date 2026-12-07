@@ -659,10 +659,12 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             }
 
             if request.forceRendererRefresh {
-                let temporaryAspect = targetAspect == "no" ? "1:1" : "no"
+                // Paused, the temporary aspect stays on screen until the next decoder restart (~0.7 s, Build399 log), so 1:1 showed as a visible squash. A 0.5% change still alters the VO params but is not visible.
+                let pausedTemporaryAspect = pending.pausedDisplayBaseline == nil ? nil : self.nearbyTemporaryAspect(handle: handle)
+                let temporaryAspect = pausedTemporaryAspect ?? (targetAspect == "no" ? "1:1" : "no")
                 self.applyVideoGeometry(handle: handle, panscan: targetPanscan, aspect: temporaryAspect)
                 DiagnosticsLogger.shared.log("MPVRenderer", "refresh begin generation=\(request.generation) temporaryAspect=\(temporaryAspect) targetAspect=\(targetAspect) target=\(Int(request.surface.expectedBackingSize.width))x\(Int(request.surface.expectedBackingSize.height))")
-                self.queue.asyncAfter(deadline: .now() + (pending.pausedDisplayBaseline == nil ? 0.08 : 1.0)) { [weak self, weak pending] in
+                self.queue.asyncAfter(deadline: .now() + (pending.pausedDisplayBaseline == nil ? 0.08 : 1.5)) { [weak self, weak pending] in
                     guard let self, let pending, self.pendingRendererLayout === pending, pending.phase == .waitingTemporaryReconfig, let handle = self.mpv, !self.isStopping else { return }
                     self.applyRendererTarget(handle: handle, pending: pending, reason: "temporary-timeout")
                 }
@@ -1522,6 +1524,11 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             pending.phase = .polling
             scheduleRendererViewportPoll(handle: handle, pending: pending, delay: 0)
         }
+    }
+
+    private func nearbyTemporaryAspect(handle: OpaquePointer) -> String? {
+        guard let width = getStringProperty(handle: handle, name: "dwidth").flatMap(Double.init), let height = getStringProperty(handle: handle, name: "dheight").flatMap(Double.init), width > 0, height > 0 else { return nil }
+        return String(format: "%.6f", width / height * 1.005)
     }
 
     private func displayDimensions(handle: OpaquePointer) -> String {
