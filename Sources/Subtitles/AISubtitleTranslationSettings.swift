@@ -33,8 +33,43 @@ enum AISubtitleTranslationProvider: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Offered when /models gives no list (Ark has none for API keys; ids from its reasoning_effort model table).
+    var knownModels: [String] {
+        switch self {
+        case .deepSeek: return ["deepseek-flash", "deepseek-v4-pro"]
+        case .doubao: return ["doubao-seed-2-1-pro-260915", "doubao-seed-2-1-lite-260915", "doubao-seed-2-1-turbo-260628", "doubao-seed-2-0-pro-260215", "doubao-seed-2-0-lite-260428", "doubao-seed-2-0-mini-260428"]
+        case .custom: return []
+        }
+    }
+
+    /// Thinking levels the service's chat API takes (DeepSeek maps medium to high; Ark takes low / medium / high).
+    var thinkingLevels: [AISubtitleThinkingLevel] {
+        switch self {
+        case .deepSeek: return [.off, .low, .high, .max]
+        case .doubao: return [.off, .low, .medium, .high]
+        case .custom: return [.off]
+        }
+    }
+
     /// DeepSeek's key keeps the account it had before providers existed.
     var keychainAccount: String { self == .deepSeek ? "AISubtitles.TranslationAPIKey" : "AISubtitles.TranslationAPIKey.\(rawValue)" }
+}
+
+/// How long the translation model may reason before answering: `thinking` + `reasoning_effort` in the request.
+enum AISubtitleThinkingLevel: String, CaseIterable, Identifiable {
+    case off, low, medium, high, max
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .off: return "关闭"
+        case .low: return "低"
+        case .medium: return "中"
+        case .high: return "高"
+        case .max: return "最高"
+        }
+    }
 }
 
 /// Built-in translation instructions; the output format (JSON items / terms / revise) is always appended by the

@@ -11,6 +11,8 @@ final class AISubtitleLiveStatus: ObservableObject {
     @Published private(set) var failure: String?
     @Published private(set) var transcript: PlaybackASRTranscript?
     @Published private(set) var recognizerName: String?
+    @Published private(set) var crossCheckNames: [String] = []
+    @Published private(set) var skippedCrossCheckNames: [String] = []
     @Published private(set) var translationVersion: String?
     @Published private(set) var translationDetail: String?
     @Published private(set) var translationFailure: String?
@@ -24,6 +26,8 @@ final class AISubtitleLiveStatus: ObservableObject {
         failure = nil
         transcript = nil
         recognizerName = nil
+        crossCheckNames = []
+        skippedCrossCheckNames = []
         translationVersion = nil
         translationDetail = nil
         translationFailure = nil
@@ -40,11 +44,13 @@ final class AISubtitleLiveStatus: ObservableObject {
         active ? AISubtitleSettings.displayMode.title : nil
     }
 
-    /// Above the progress bar: which models make the captions now, "Parakeet 0.6B · deepseek-flash".
+    /// Above the progress bar: which models make the captions now, "Parakeet 0.6B + ReazonSpeech · deepseek-flash · 思考高".
     var modelLabel: String? {
         guard active, let recognizerName else { return nil }
-        let translator = translationVersion.flatMap { $0.split(separator: "|").first.map(String.init) }
-        return [recognizerName, translator].compactMap { $0 }.joined(separator: " · ")
+        let recognizers = ([recognizerName] + crossCheckNames).joined(separator: " + ") + (skippedCrossCheckNames.isEmpty ? "" : "（\(skippedCrossCheckNames.joined(separator: "、")) 内存不足未加载）")
+        let parts = translationVersion?.split(separator: "|").map(String.init) ?? []
+        let thinking = parts.first { $0.hasPrefix("think-") }.flatMap { AISubtitleThinkingLevel(rawValue: String($0.dropFirst(6))) }.map { "思考\($0.title)" }
+        return [recognizers, parts.first, thinking].compactMap { $0 }.joined(separator: " · ")
     }
 
     func setTranslation(version: String?, failure: String?) {
@@ -85,6 +91,9 @@ final class AISubtitleLiveStatus: ObservableObject {
         case .transcript(let value, let model):
             transcript = value
             recognizerName = model.shortName
+        case .crossCheck(let loaded, let skipped):
+            crossCheckNames = loaded.map(\.shortName)
+            skippedCrossCheckNames = skipped.map(\.shortName)
         case .covered(let lead):
             failure = nil
             phase = "AI 字幕：已识别（缓存）"

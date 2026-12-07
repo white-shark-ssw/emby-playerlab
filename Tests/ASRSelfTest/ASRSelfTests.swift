@@ -457,6 +457,16 @@ final class ASRSelfTests: XCTestCase {
         XCTAssertNil(custom.temperature)
         XCTAssertTrue(AISubtitleTranslator(endpoint: custom, clock: PlaybackASRClock(), metadata: { nil }).version.hasSuffix("|custom-abc"))
         XCTAssertTrue(AISubtitleTranslator.systemPrompt(metadata: nil, rules: custom.promptRules).contains("输出要求（必须遵守）"))
+        // Thinking: enabled + reasoning_effort, no temperature, and a version of its own (translations cached apart).
+        var thinkingEndpoint = AISubtitleTranslationEndpoint(baseURL: "https://api.deepseek.com", model: "deepseek-flash", apiKey: "k")
+        thinkingEndpoint.thinking = .high
+        let thinkingTranslator = AISubtitleTranslator(endpoint: thinkingEndpoint, clock: PlaybackASRClock(), metadata: { nil })
+        XCTAssertTrue(thinkingTranslator.version.hasSuffix("|think-high"))
+        let thinkingBody = try JSONSerialization.jsonObject(with: try thinkingTranslator.makeRequest(batch: AISubtitleTranslator.Batch(items: [], before: [], after: []), metadata: nil).httpBody ?? Data()) as? [String: Any]
+        XCTAssertEqual((thinkingBody?["thinking"] as? [String: String])?["type"], "enabled")
+        XCTAssertEqual(thinkingBody?["reasoning_effort"] as? String, "high")
+        XCTAssertNil(thinkingBody?["temperature"])
+        XCTAssertEqual(AISubtitleTranslationProvider.deepSeek.thinkingLevels, [.off, .low, .high, .max])
         let withTerms: [String: Any] = ["choices": [["message": ["content": "{\"items\":[],\"terms\":[{\"src\":\"Walter\",\"zh\":\"沃尔特\"}]}"]]]]
         XCTAssertEqual(AISubtitleTranslator.parseTerms(try JSONSerialization.data(withJSONObject: withTerms)), ["Walter": "沃尔特"])
         transcript.mergeGlossary(["Walter": "沃尔特"], version: version)

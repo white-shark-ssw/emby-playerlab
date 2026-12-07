@@ -582,15 +582,41 @@ final class PlayerController: ObservableObject {
         }
         actions.append(UIAction(title: "关闭", state: running ? .off : .on) { _ in engine.setAISubtitles(mode: nil) })
         let aiMenu = UIMenu(title: "AI 字幕 · \(running ? current.title : "关闭")", image: UIImage(systemName: "sparkles"), children: actions)
-        // Forcing a model makes side-by-side comparison possible without deleting downloads; only installed ones listed.
+        var menus: [UIMenuElement] = [aiMenu]
+        let provider = AISubtitleSettings.provider
+        if AISubtitleSettings.translationEnabled, provider.thinkingLevels.count > 1 {
+            let thinking = AISubtitleSettings.thinking(for: provider)
+            let levels = provider.thinkingLevels.map { level in
+                UIAction(title: level.title, state: level == thinking ? .on : .off) { _ in engine.setAIThinking(level) }
+            }
+            menus.append(UIMenu(title: "思考 · \(thinking.title)", image: UIImage(systemName: "brain"), children: levels))
+        }
+        // Forcing models makes side-by-side comparison possible without deleting downloads; only installed ones listed.
+        // Main = the caption text; cross-check models only feed the translator.
         let installed = SpeechModelCatalog.recognizers.filter { SpeechModelStore.isInstalled($0) }
         let forced = AISubtitleSettings.recognizerOverride
-        var models: [UIMenuElement] = [UIAction(title: "自动（按语言和内存）", state: forced == nil ? .on : .off) { _ in engine.setAIRecognizer(nil) }]
-        models += installed.map { model in
+        let crossIDs = Set(AISubtitleSettings.crossCheckModels.map(\.id))
+        var mains: [UIMenuElement] = [UIAction(title: "自动（按语言和内存）", state: forced == nil ? .on : .off) { _ in engine.setAIRecognizer(nil) }]
+        mains += installed.map { model in
             UIAction(title: model.shortName, state: forced?.id == model.id ? .on : .off) { _ in engine.setAIRecognizer(model) }
         }
-        let modelMenu = UIMenu(title: "语音模型 · \(forced?.shortName ?? "自动")", image: UIImage(systemName: "waveform"), children: models)
-        return UIMenu(title: "", options: .displayInline, children: [aiMenu, modelMenu])
+        let checks: [UIMenuElement] = installed.map { model in
+            let action = UIAction(title: model.shortName, state: crossIDs.contains(model.id) ? .on : .off) { action in
+                // From the setting, not the action: the menu may hand back a copy whose state never changed.
+                let enable = !AISubtitleSettings.crossCheckModels.contains { $0.id == model.id }
+                if #available(iOS 16.0, *) { action.state = enable ? .on : .off }
+                engine.setAICrossCheck(model, enabled: enable)
+            }
+            if #available(iOS 16.0, *) { action.attributes = .keepsMenuPresented }
+            return action
+        }
+        let crossTitle = crossIDs.isEmpty ? "" : " + \(crossIDs.count)"
+        let modelMenu = UIMenu(title: "语音模型 · \(forced?.shortName ?? "自动")\(crossTitle)", image: UIImage(systemName: "waveform"), children: [
+            UIMenu(title: "主模型（显示原文）", options: .displayInline, children: mains),
+            UIMenu(title: "校对模型（可多选，只给翻译参考）", options: .displayInline, children: checks),
+        ])
+        menus.append(modelMenu)
+        return UIMenu(title: "", options: .displayInline, children: menus)
     }
 
     func aiSubtitlePanelActions() -> AISubtitlePanelActions? {

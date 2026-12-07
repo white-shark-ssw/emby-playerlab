@@ -39,6 +39,8 @@ struct SpeechModelDescriptor: Identifiable, Hashable {
     var bundled = false
     /// Only loaded when at least this much memory is available; otherwise the next model for the language is used.
     var minimumAvailableMB = 0
+    /// Approximate memory the loaded model takes (device logs); gates extra cross-check models.
+    var loadedMB = 400
     /// One line for the model page.
     var summary = ""
 
@@ -62,6 +64,7 @@ enum SpeechModelCatalog {
         ],
         modelFileName: "model.int8.onnx",
         tokensFileName: "tokens.txt",
+        loadedMB: 390,
         summary: "多语言通用，自动检测语言（自动检测需要它）"
     )
 
@@ -97,6 +100,7 @@ enum SpeechModelCatalog {
         tokensFileName: "tokens.txt",
         decoderFileName: "decoder-epoch-99-avg-1.int8.onnx",
         joinerFileName: "joiner-epoch-99-avg-1.int8.onnx",
+        loadedMB: 300,
         summary: "日语专用，速度快、内存小，输出不带标点"
     )
 
@@ -116,6 +120,7 @@ enum SpeechModelCatalog {
         tokensFileName: "tokens.txt",
         // Load costs ~550 MB more than ReazonSpeech; the probe stops below 600 MB available, so keep ~1 GB headroom.
         minimumAvailableMB: 1600,
+        loadedMB: 700,
         summary: "识别效果优先，带标点，需要更多内存"
     )
 

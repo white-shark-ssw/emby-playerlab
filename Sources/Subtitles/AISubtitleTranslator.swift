@@ -45,6 +45,7 @@ struct AISubtitleTranslationEndpoint: Equatable {
     /// Preset or user-written instructions; the output format is appended by the translator.
     var promptRules: String = AISubtitlePromptPreset.standard.rules!
     var promptID: String = AISubtitlePromptPreset.standard.rawValue
+    var thinking: AISubtitleThinkingLevel = .off
 
     static let deepSeekBaseURL = "https://api.deepseek.com"
     static let deepSeekModel = "deepseek-flash"
@@ -76,7 +77,7 @@ struct AISubtitleTokenUsage: Equatable {
 final class AISubtitleTranslator: @unchecked Sendable {
     typealias Send = (URLRequest) async throws -> (Data, URLResponse)
 
-    static let promptVersion = "p5"
+    static let promptVersion = "p6"
     static let batchMinimum = 20
     static let batchMaximum = 30
     /// A batch goes out early when its first sentence is this close to the playhead.
@@ -97,7 +98,8 @@ final class AISubtitleTranslator: @unchecked Sendable {
     /// Cache key of the translations: the default rules keep the version they had before presets existed.
     var version: String {
         let base = "\(endpoint.model)|\(Self.promptVersion)"
-        return endpoint.promptID == AISubtitlePromptPreset.standard.rawValue ? base : "\(base)|\(endpoint.promptID)"
+        let withRules = endpoint.promptID == AISubtitlePromptPreset.standard.rawValue ? base : "\(base)|\(endpoint.promptID)"
+        return endpoint.thinking == .off ? withRules : "\(withRules)|think-\(endpoint.thinking.rawValue)"
     }
     var onEvent: ((Event) -> Void)?
 
@@ -236,7 +238,7 @@ final class AISubtitleTranslator: @unchecked Sendable {
         var text = rules + separator + """
         6. 只输出 JSON：{"items":[{"id":<原 id>,"zh":"<译文>"}],"terms":[{"src":"<原文写法>","zh":"<译法>"}]}，items 的 id 与输入一一对应；terms 只列这批里新出现的人名、称呼和地名及你定下的译法，普通词语不要列，拿不准的也不要列（没有就给空数组），后面的批次会沿用。
         7. context_before 里标了 "revisable":true 的句子还没播出：如果结合本批台词发现它的已有译文译错了（理解错、识别错字没纠正、称呼不一致，不是措辞偏好），在 JSON 里加 "revise":[{"id":<原 id>,"zh":"<改正后的译文>"}]；没有要改的就给空数组。
-        8. 带 "alt" 的句子：alt 是另一个识别模型对同一段语音的识别结果。text 和 alt 不一致时，两者各有可能听错，结合读音、场景和前后句判断说话人的原话再翻译；一致的部分可信度更高。
+        8. 带 "alt" 的句子：alt 里是其他识别模型对同一段语音的识别结果。text 和 alt 不一致时，每一份都可能听错，结合读音、场景和前后句判断说话人的原话再翻译；几份都一致的部分可信度更高。
         """
         if !glossary.isEmpty {
             text += "\n\n本片已定译法（出现时照此翻译，保持全片一致）：\n" + glossary.sorted { $0.key < $1.key }.map { "\($0.key) = \($0.value)" }.joined(separator: "\n")
@@ -248,7 +250,7 @@ final class AISubtitleTranslator: @unchecked Sendable {
     static func userPayload(batch: Batch) -> String {
         func entry(_ segment: PlaybackASRTranscript.Segment, zh: String? = nil) -> [String: Any] {
             var value: [String: Any] = ["id": segment.id, "text": segment.text]
-            if let alt = segment.alt { value["alt"] = alt }
+            if let alts = segment.alts, !alts.isEmpty { value["alt"] = alts }
             if let zh { value["zh"] = zh }
             if batch.revisable.contains(segment.id) { value["revisable"] = true }
             return value
@@ -266,7 +268,8 @@ final class AISubtitleTranslator: @unchecked Sendable {
         guard let base = endpoint.apiBase else { throw TranslationError.badResponse("base URL") }
         var request = URLRequest(url: base.appendingPathComponent("chat/completions"))
         request.httpMethod = "POST"
-        request.timeoutInterval = 60
+        // Reasoning adds tens of seconds at the higher levels.
+        request.timeoutInterval = endpoint.thinking == .off ? 60 : 120
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(endpoint.apiKey)", forHTTPHeaderField: "Authorization")
         var body: [String: Any] = [
@@ -278,8 +281,14 @@ final class AISubtitleTranslator: @unchecked Sendable {
             "response_format": ["type": "json_object"],
             "stream": false,
         ]
-        if let temperature = endpoint.temperature { body["temperature"] = temperature }
-        if endpoint.disablesThinking { body["thinking"] = ["type": "disabled"] }
+        if endpoint.thinking != .off {
+            // Thinking mode ignores temperature (DeepSeek docs).
+            body["thinking"] = ["type": "enabled"]
+            body["reasoning_effort"] = endpoint.thinking.rawValue
+        } else {
+            if let temperature = endpoint.temperature { body["temperature"] = temperature }
+            if endpoint.disablesThinking { body["thinking"] = ["type": "disabled"] }
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
     }

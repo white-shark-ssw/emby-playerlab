@@ -6,7 +6,6 @@ struct AISubtitleSettingsView: View {
     @AppStorage(AISubtitleSettings.autoGenerateKey) private var autoGenerate = false
     @AppStorage(AISubtitleSettings.displayModeKey) private var modeRaw = AISubtitleSettings.DisplayMode.bilingual.rawValue
     @AppStorage(AISubtitleSettings.cacheEnabledKey) private var cacheEnabled = true
-    @AppStorage(AISubtitleSettings.crossCheckKey) private var crossCheck = true
     @AppStorage(AISubtitleSettings.translationEnabledKey) private var translationEnabled = true
     @AppStorage(AISubtitleSettings.providerKey) private var providerRaw = AISubtitleSettings.provider.rawValue
     @AppStorage(AISubtitleSettings.translationBaseURLKey) private var customBaseURL = ""
@@ -17,6 +16,7 @@ struct AISubtitleSettingsView: View {
     @AppStorage(AISubtitleSettings.overlayEnabledKey) private var overlayEnabled = true
     @State private var apiKey = ""
     @State private var models: [String] = []
+    @State private var thinkingRaw = AISubtitleThinkingLevel.off.rawValue
     @State private var fetchState: String?
     @State private var fetching = false
     @State private var manualModel = false
@@ -41,7 +41,7 @@ struct AISubtitleSettingsView: View {
             }
             .onePlayerRowBackground()
 
-            Section(header: betaHeader, footer: Text("识别在本机运行，会占用额外内存。内存不足时改用同语言的小模型；仍不够时停止识别并提示。打开“双模型交叉校对”后，用日语等专用模型识别时，SenseVoice 会再听一遍每句话，两份原文一起交给翻译判断听错的词；多占约 400 MB 内存，可用内存不够时自动跳过。")) {
+            Section(header: betaHeader, footer: Text("识别在本机运行，会占用额外内存。内存不足时改用同语言的小模型；仍不够时停止识别并提示。播放时可以在字幕菜单的“语音模型”里选主模型，并多选校对模型：校对模型的识别结果只交给翻译参考，用来纠正听错的词，每个多占 300–700 MB 内存，内存不够时自动跳过。")) {
                 NavigationLink(destination: SpeechModelLanguagesView()) {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
@@ -53,7 +53,6 @@ struct AISubtitleSettingsView: View {
                     }
                     .padding(.vertical, 2)
                 }
-                Toggle("双模型交叉校对", isOn: $crossCheck)
             }
             .onePlayerRowBackground()
 
@@ -74,6 +73,15 @@ struct AISubtitleSettingsView: View {
                             .onChange(of: apiKey) { saveKey($0) }
                     }
                     modelRow
+                    if provider.thinkingLevels.count > 1 {
+                        Picker("思考", selection: $thinkingRaw) {
+                            ForEach(provider.thinkingLevels) { Text($0.title).tag($0.rawValue) }
+                        }
+                        .pickerStyle(.menu)
+                        .onChange(of: thinkingRaw) { raw in
+                            AISubtitleSettings.setThinking(AISubtitleThinkingLevel(rawValue: raw) ?? .off, for: provider)
+                        }
+                    }
                     NavigationLink(destination: AISubtitlePromptRulesView()) {
                         HStack {
                             Text("翻译规则")
@@ -202,8 +210,10 @@ struct AISubtitleSettingsView: View {
 
     private func loadProvider() {
         apiKey = KeychainStore.get(account: provider.keychainAccount) ?? ""
-        models = UserDefaults.standard.stringArray(forKey: AISubtitleSettings.modelListKey(provider)) ?? []
-        fetchState = models.isEmpty ? nil : "已获取 \(models.count) 个模型"
+        let fetched = UserDefaults.standard.stringArray(forKey: AISubtitleSettings.modelListKey(provider)) ?? []
+        models = fetched.isEmpty ? provider.knownModels : fetched
+        fetchState = fetched.isEmpty ? nil : "已获取 \(fetched.count) 个模型"
+        thinkingRaw = AISubtitleSettings.thinking(for: provider).rawValue
         manualModel = false
         testState = nil
     }
@@ -231,8 +241,14 @@ struct AISubtitleSettingsView: View {
                     fetchState = "已获取 \(list.count) 个模型"
                     if model.isEmpty, let first = list.first { model = first }
                 case .failure(let error):
-                    fetchState = "获取失败：\((error as? AISubtitleTranslator.TranslationError)?.message ?? error.localizedDescription)。可以手动输入模型名称。"
-                    manualModel = true
+                    let reason = (error as? AISubtitleTranslator.TranslationError)?.message ?? error.localizedDescription
+                    if target.knownModels.isEmpty {
+                        fetchState = "获取失败：\(reason)。可以手动输入模型名称。"
+                        manualModel = true
+                    } else {
+                        models = target.knownModels
+                        fetchState = "服务商没有返回模型列表（\(reason)），已列出常用模型，也可以手动输入。"
+                    }
                 }
             }
         }

@@ -11,8 +11,8 @@ final class PlaybackASRTranscript: @unchecked Sendable {
         let end: Double
         let text: String
         let language: String
-        /// The second recognizer's reading of the same audio when it differs (cross-check for the translator).
-        var alt: String? = nil
+        /// Other recognizers' readings of the same audio where they differ (cross-check for the translator).
+        var alts: [String]? = nil
     }
 
     private struct Stored: Codable {
@@ -142,8 +142,8 @@ final class PlaybackASRTranscript: @unchecked Sendable {
 
     /// Adds a recognised sentence; a sentence already present at the same start (re-decoded edge) is kept once.
     @discardableResult
-    func add(start: Double, end: Double, text: String, language: String, alt: String? = nil) -> Segment? {
-        let segment = Segment(id: Int((start * 1000).rounded()), start: start, end: end, text: text, language: language, alt: alt)
+    func add(start: Double, end: Double, text: String, language: String, alts: [String]? = nil) -> Segment? {
+        let segment = Segment(id: Int((start * 1000).rounded()), start: start, end: end, text: text, language: language, alts: alts)
         lock.lock(); defer { lock.unlock() }
         if segments.contains(where: { abs($0.start - start) < 0.3 || ($0.start <= start && end <= $0.end) }) { return nil }
         let index = segments.firstIndex { $0.start > start } ?? segments.count

@@ -61,7 +61,17 @@ enum AISubtitleSettings {
         let base = provider.baseURL ?? defaults.string(forKey: translationBaseURLKey) ?? ""
         let model = defaults.string(forKey: translationModelKey).flatMap { $0.isEmpty ? nil : $0 } ?? provider.defaultModel
         let rules = promptRules
-        return AISubtitleTranslationEndpoint(baseURL: base, model: model, apiKey: KeychainStore.get(account: provider.keychainAccount) ?? "", promptRules: rules.text, promptID: rules.id)
+        return AISubtitleTranslationEndpoint(baseURL: base, model: model, apiKey: KeychainStore.get(account: provider.keychainAccount) ?? "", promptRules: rules.text, promptID: rules.id, thinking: thinking(for: provider))
+    }
+
+    /// Thinking level per provider (each service offers its own levels).
+    static func thinkingKey(_ provider: AISubtitleTranslationProvider) -> String { "OnePlayer.AISubtitles.Thinking.\(provider.rawValue)" }
+    static func thinking(for provider: AISubtitleTranslationProvider) -> AISubtitleThinkingLevel {
+        let level = UserDefaults.standard.string(forKey: thinkingKey(provider)).flatMap(AISubtitleThinkingLevel.init(rawValue:)) ?? .off
+        return provider.thinkingLevels.contains(level) ? level : .off
+    }
+    static func setThinking(_ level: AISubtitleThinkingLevel, for provider: AISubtitleTranslationProvider) {
+        UserDefaults.standard.set(level.rawValue, forKey: thinkingKey(provider))
     }
 
     /// Recognition language the user picked for one item (nil = detect from the speech).
@@ -87,11 +97,14 @@ enum AISubtitleSettings {
         set { UserDefaults.standard.set(newValue?.id, forKey: recognizerOverrideKey) }
     }
 
-    /// Second opinion from SenseVoice on every sentence a language-specific model recognises (see crossCheck).
-    static let crossCheckKey = "OnePlayer.AISubtitles.CrossCheck"
-    static var crossCheck: Bool {
-        get { UserDefaults.standard.object(forKey: crossCheckKey) as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: crossCheckKey) }
+    /// Cross-check models picked in the player menu: they hear every sentence too, only for the translator.
+    static let crossCheckModelsKey = "OnePlayer.AISubtitles.CrossCheckModels"
+    static var crossCheckModels: [SpeechModelDescriptor] {
+        get {
+            let ids = UserDefaults.standard.stringArray(forKey: crossCheckModelsKey) ?? []
+            return SpeechModelCatalog.recognizers.filter { ids.contains($0.id) && SpeechModelStore.isInstalled($0) }
+        }
+        set { UserDefaults.standard.set(newValue.map(\.id), forKey: crossCheckModelsKey) }
     }
 
     /// Off: transcripts and translations are neither read from nor written to disk, every playback recognises afresh.
@@ -122,9 +135,9 @@ struct PlaybackASRConfiguration {
     var lowMemoryThresholdMB = 600
     var maximumRTF: Double = 0.3
     var numThreads: Int32 = 2
-    /// Also run SenseVoice on every sentence a language-specific model recognises and hand both readings to the
-    /// translator: the models mishear different words (Build398/402: Parakeet 靴 / 今シーズン, SenseVoice 口 / 沈).
-    var crossCheck = false
+    /// Also run these on every sentence and hand their readings to the translator: models mishear different words
+    /// (Build398/402: Parakeet 靴 / 今シーズン, SenseVoice 口 / 沈).
+    var crossCheckModels: [SpeechModelDescriptor] = []
 }
 
 /// What the on-screen debug overlay shows; sent from the worker thread.
@@ -138,6 +151,8 @@ enum PlaybackASRStatusEvent {
     case stopped(reason: String)
     /// The sentence store for the current audio track (from the local cache when it exists).
     case transcript(PlaybackASRTranscript, model: SpeechModelDescriptor)
+    /// Cross-check models in use after a model load; skipped = picked but not enough memory.
+    case crossCheck(loaded: [SpeechModelDescriptor], skipped: [SpeechModelDescriptor])
     /// Playback is inside already-recognised time; nothing is decoded until it gets within the lead limit of the frontier.
     case covered(lead: Double)
 }
@@ -369,7 +384,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
         let vadModel = SpeechModelCatalog.sileroVAD
         var recognizer: SherpaOfflineSpeechRecognizer?
         var recognizerKey: String?
-        var crossChecker: SherpaOfflineSpeechRecognizer?
+        var crossCheckers: [SherpaOfflineSpeechRecognizer] = []
         var memoryBeforeLoad = Self.footprintMB()
         var memoryAfterLoad = memoryBeforeLoad
         var runNumber = 0
@@ -378,7 +393,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
         var pickedDedicated: [String: SpeechModelDescriptor?] = [:]
         defer {
             recognizer = nil
-            crossChecker = nil
+            crossCheckers = []
             setModelLoaded(false)
             saveTranscripts()
             DiagnosticsLogger.shared.playback("PlaybackASR", "finished model-released \(memoryState())")
@@ -481,7 +496,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
             let key = "\(model.id)|\(language)"
             if recognizerKey != key {
                 recognizer = nil
-                crossChecker = nil
+                crossCheckers = []
                 setModelLoaded(false)
                 memoryBeforeLoad = Self.footprintMB()
                 let availableBefore = Self.availableMB()
@@ -497,16 +512,26 @@ final class PlaybackASRProbe: @unchecked Sendable {
                 recognizerKey = key
                 setModelLoaded(true)
                 memoryAfterLoad = Self.footprintMB()
-                let crossModel = SpeechModelCatalog.senseVoiceSmallInt8
-                if configuration.crossCheck, model.kind != .senseVoice, language != "auto", SpeechModelStore.isInstalled(crossModel) {
-                    // SenseVoice costs ~390 MB; it must leave the stop threshold plus room for decoding.
-                    let available = Self.availableMB()
-                    if available >= configuration.lowMemoryThresholdMB + Self.crossCheckHeadroomMB {
-                        crossChecker = try? SherpaOfflineSpeechRecognizer(descriptor: crossModel, numThreads: configuration.numThreads, language: language)
+                // Only once the language is known (single-language models are forced to it), and only what fits: each
+                // must leave the stop threshold plus room for decoding.
+                var loadedCross: [SpeechModelDescriptor] = []
+                var skippedCross: [SpeechModelDescriptor] = []
+                if language != "auto" {
+                    for crossModel in configuration.crossCheckModels where crossModel.id != model.id && SpeechModelStore.isInstalled(crossModel) {
+                        guard crossModel.kind == .senseVoice || crossModel.languages.contains(language) else { continue }
+                        let available = Self.availableMB()
+                        let need = configuration.lowMemoryThresholdMB + crossModel.loadedMB + Self.crossCheckDecodeHeadroomMB
+                        if available >= need, let checker = try? SherpaOfflineSpeechRecognizer(descriptor: crossModel, numThreads: configuration.numThreads, language: language) {
+                            crossCheckers.append(checker)
+                            loadedCross.append(crossModel)
+                        } else {
+                            skippedCross.append(crossModel)
+                        }
+                        DiagnosticsLogger.shared.playback("PlaybackASR", "cross-check model=\(crossModel.id) loaded=\(loadedCross.last?.id == crossModel.id) availableMB=\(available)->\(Self.availableMB()) needMB=\(need)")
                     }
                     memoryAfterLoad = Self.footprintMB()
-                    DiagnosticsLogger.shared.playback("PlaybackASR", "cross-check model=\(crossModel.id) loaded=\(crossChecker != nil) availableMB=\(available)->\(Self.availableMB()) needMB=\(configuration.lowMemoryThresholdMB + Self.crossCheckHeadroomMB)")
                 }
+                onStatus?(.crossCheck(loaded: loadedCross, skipped: skippedCross))
                 DiagnosticsLogger.shared.playback("PlaybackASR", "model-loaded id=\(model.id) senseVoiceLang=\(language) loadMs=\(Int((CACurrentMediaTime() - loadStarted) * 1000)) memoryBeforeLoadMB=\(memoryBeforeLoad) memoryAfterLoadMB=\(memoryAfterLoad) modelCostMB=\(memoryAfterLoad - memoryBeforeLoad) availableMB=\(availableBefore)->\(Self.availableMB()) ort=\(SherpaOfflineSpeechRecognizer.sessionConfigSummary) threads=\(configuration.numThreads) qos=utility audioLang=\(track.language ?? "nil")")
                 // Loading takes seconds while playback moves on: recompute the start from the position and coverage
                 // now (CI run 47682703159: a start computed before a 4 s load was already behind playback).
@@ -514,7 +539,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
             }
             guard let recognizer else { return }
             runNumber += 1
-            var report = runWindow(number: runNumber, track: track, transcript: transcript, windowStart: target, recognizer: recognizer, crossChecker: crossChecker, vadModel: vadModel, memoryBeforeLoad: memoryBeforeLoad, memoryAfterLoad: memoryAfterLoad)
+            var report = runWindow(number: runNumber, track: track, transcript: transcript, windowStart: target, recognizer: recognizer, crossCheckers: crossCheckers, vadModel: vadModel, memoryBeforeLoad: memoryBeforeLoad, memoryAfterLoad: memoryAfterLoad)
             transcript.saveIfDirty()
             report.judge(configuration: configuration)
             logVerdict(report)
@@ -549,7 +574,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
         }
     }
 
-    private func runWindow(number: Int, track: (index: Int32?, language: String?, generation: Int), transcript: PlaybackASRTranscript, windowStart: Double, recognizer: SherpaOfflineSpeechRecognizer, crossChecker: SherpaOfflineSpeechRecognizer?, vadModel: SpeechModelDescriptor, memoryBeforeLoad: Int, memoryAfterLoad: Int) -> PlaybackASRRunReport {
+    private func runWindow(number: Int, track: (index: Int32?, language: String?, generation: Int), transcript: PlaybackASRTranscript, windowStart: Double, recognizer: SherpaOfflineSpeechRecognizer, crossCheckers: [SherpaOfflineSpeechRecognizer], vadModel: SpeechModelDescriptor, memoryBeforeLoad: Int, memoryAfterLoad: Int) -> PlaybackASRRunReport {
         let initial = clock.snapshot
         let windowEnd = windowStart + configuration.windowSeconds
         let warningsAtStart = memoryWarningCount
@@ -711,7 +736,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
                 let duration = Double(samples.count) / 16_000
                 let started = CACurrentMediaTime()
                 let result = samples.withUnsafeBufferPointer { recognizer.recognize($0) }
-                let crossText = crossChecker.map { checker in samples.withUnsafeBufferPointer { checker.recognize($0) }.text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces) }
+                let crossTexts = crossCheckers.map { checker in samples.withUnsafeBufferPointer { checker.recognize($0) }.text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces) }
                 let elapsed = CACurrentMediaTime() - started
                 asrSeconds += elapsed
                 let lead = start + duration - clock.snapshot.position
@@ -727,8 +752,8 @@ final class PlaybackASRProbe: @unchecked Sendable {
                     continue
                 }
                 let recognized = PlaybackASRSegment(start: start, end: start + duration, text: text, language: result.language)
-                let alt = crossText.flatMap { $0.isPunctuationOnly || $0.speechCore == text.speechCore ? nil : $0 }
-                guard transcript.add(start: start, end: start + duration, text: text, language: result.language, alt: alt) != nil else {
+                let alts = crossTexts.filter { !$0.isPunctuationOnly && $0.speechCore != text.speechCore }
+                guard transcript.add(start: start, end: start + duration, text: text, language: result.language, alts: alts.isEmpty ? nil : alts) != nil else {
                     DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) drop t=\(String(format: "%.2f", start)) reason=duplicate text=\"\(text)\"")
                     continue
                 }
@@ -740,7 +765,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
                 }
                 nextStatusAt = 0
                 sendStatusIfDue()
-                DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) seg=\(report.segments.count) t=\(String(format: "%.2f", start))-\(String(format: "%.2f", start + duration)) asrMs=\(Int(elapsed * 1000)) segRTF=\(String(format: "%.3f", elapsed / max(0.001, duration))) lead=\(String(format: "%.1f", lead))s lang=\(result.language) footprintMB=\(memory) availableMB=\(available) text=\"\(text)\"\(alt.map { " alt=\"\($0)\"" } ?? "")")
+                DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) seg=\(report.segments.count) t=\(String(format: "%.2f", start))-\(String(format: "%.2f", start + duration)) asrMs=\(Int(elapsed * 1000)) segRTF=\(String(format: "%.3f", elapsed / max(0.001, duration))) lead=\(String(format: "%.1f", lead))s lang=\(result.language) footprintMB=\(memory) availableMB=\(available) text=\"\(text)\"\(alts.map { " alt=\"\($0)\"" }.joined())")
             }
         }
 
@@ -848,8 +873,8 @@ final class PlaybackASRProbe: @unchecked Sendable {
         return finish(outcome, bytes: bytes)
     }
 
-    /// Free memory the cross-check model needs above the stop threshold: its own ~390 MB plus decoding peaks.
-    static let crossCheckHeadroomMB = 700
+    /// Free memory a cross-check model needs beyond its own size and the stop threshold: decoding peaks.
+    static let crossCheckDecodeHeadroomMB = 300
 
     /// Padding added around each VAD segment (16 kHz samples), never overlapping the previous segment.
     static let segmentPadBefore: Int64 = 3_200
