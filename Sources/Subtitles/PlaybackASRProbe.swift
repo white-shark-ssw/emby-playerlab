@@ -735,8 +735,9 @@ final class PlaybackASRProbe: @unchecked Sendable {
                 let start = origin + Double(startSample) / 16_000
                 let duration = Double(samples.count) / 16_000
                 let started = CACurrentMediaTime()
-                let result = samples.withUnsafeBufferPointer { recognizer.recognize($0) }
-                let crossTexts = crossCheckers.map { checker in samples.withUnsafeBufferPointer { checker.recognize($0) }.text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces) }
+                let (heard, gain) = Self.liftQuietSpeech(samples)
+                let result = heard.withUnsafeBufferPointer { recognizer.recognize($0) }
+                let crossTexts = crossCheckers.map { checker in heard.withUnsafeBufferPointer { checker.recognize($0) }.text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces) }
                 let elapsed = CACurrentMediaTime() - started
                 asrSeconds += elapsed
                 let lead = start + duration - clock.snapshot.position
@@ -765,7 +766,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
                 }
                 nextStatusAt = 0
                 sendStatusIfDue()
-                DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) seg=\(report.segments.count) t=\(String(format: "%.2f", start))-\(String(format: "%.2f", start + duration)) asrMs=\(Int(elapsed * 1000)) segRTF=\(String(format: "%.3f", elapsed / max(0.001, duration))) lead=\(String(format: "%.1f", lead))s lang=\(result.language) footprintMB=\(memory) availableMB=\(available) text=\"\(text)\"\(alts.map { " alt=\"\($0)\"" }.joined())")
+                DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) seg=\(report.segments.count) t=\(String(format: "%.2f", start))-\(String(format: "%.2f", start + duration)) asrMs=\(Int(elapsed * 1000)) segRTF=\(String(format: "%.3f", elapsed / max(0.001, duration))) lead=\(String(format: "%.1f", lead))s lang=\(result.language) gain=\(String(format: "%.1f", gain)) footprintMB=\(memory) availableMB=\(available) text=\"\(text)\"\(alts.map { " alt=\"\($0)\"" }.joined())")
             }
         }
 
@@ -871,6 +872,21 @@ final class PlaybackASRProbe: @unchecked Sendable {
         report.averageLead = leads.isEmpty ? nil : leads.reduce(0, +) / Double(leads.count)
         report.minimumLead = leads.min()
         return finish(outcome, bytes: bytes)
+    }
+
+    /// Whispered lines come in far below normal speech: raise a segment quieter than -26 dBFS RMS towards -20 dBFS
+    /// (at most 18 dB), never past a 0.95 peak. Models that normalise features per utterance (Parakeet) barely notice;
+    /// fbank models (ReazonSpeech) see the louder input.
+    static func liftQuietSpeech(_ samples: [Float]) -> ([Float], Float) {
+        guard !samples.isEmpty else { return (samples, 1) }
+        var sum: Float = 0
+        var peak: Float = 0
+        for value in samples { sum += value * value; peak = max(peak, abs(value)) }
+        let rms = (sum / Float(samples.count)).squareRoot()
+        guard rms > 0, rms < 0.05, peak > 0 else { return (samples, 1) }
+        let gain = min(0.1 / rms, 8, 0.95 / peak)
+        guard gain > 1.05 else { return (samples, 1) }
+        return (samples.map { $0 * gain }, gain)
     }
 
     /// Free memory a cross-check model needs beyond its own size and the stop threshold: decoding peaks.

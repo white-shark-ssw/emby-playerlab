@@ -467,6 +467,8 @@ final class ASRSelfTests: XCTestCase {
         XCTAssertEqual(thinkingBody?["reasoning_effort"] as? String, "high")
         XCTAssertNil(thinkingBody?["temperature"])
         XCTAssertEqual(AISubtitleTranslationProvider.deepSeek.thinkingLevels, [.off, .low, .high, .max])
+        // Reading for the translator: the kana the kanji were written from (靴 = くつ).
+        XCTAssertTrue(JapaneseReading.hiragana("じゃあ靴")?.contains("くつ") == true, JapaneseReading.hiragana("じゃあ靴") ?? "nil")
         let withTerms: [String: Any] = ["choices": [["message": ["content": "{\"items\":[],\"terms\":[{\"src\":\"Walter\",\"zh\":\"沃尔特\"}]}"]]]]
         XCTAssertEqual(AISubtitleTranslator.parseTerms(try JSONSerialization.data(withJSONObject: withTerms)), ["Walter": "沃尔特"])
         transcript.mergeGlossary(["Walter": "沃尔特"], version: version)
