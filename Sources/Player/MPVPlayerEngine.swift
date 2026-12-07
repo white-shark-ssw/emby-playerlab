@@ -646,8 +646,22 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             let pending = PendingRendererLayout(request: request, completion: completion, targetPanscan: targetPanscan, targetAspect: targetAspect, phase: phase)
             self.pendingRendererLayout = pending
 
+            // MPVKit's moltenvk context has no resize event: MPV only re-reads layer.drawableSize on a video reconfig, and MoltenVK only grows the drawable to the new bounds when a frame is presented.
+            // Paused, no frame is presented, so the reconfig below would keep the old size and draw the paused frame off-screen (Build394 log: osd stayed 2796x1290 in portrait). Hand the new size to the layer first.
+            if request.forceRendererRefresh, self.getStringProperty(handle: handle, name: "pause") == "yes" {
+                let previous = self.displayLayer.drawableSize
+                self.displayLayer.drawableSize = request.surface.expectedBackingSize
+                DiagnosticsLogger.shared.log("MPVRenderer", "paused drawable resize generation=\(request.generation) from=\(Int(previous.width))x\(Int(previous.height)) to=\(Int(request.surface.expectedBackingSize.width))x\(Int(request.surface.expectedBackingSize.height))")
+            }
+
             if request.forceRendererRefresh {
-                self.beginTemporaryRefresh(handle: handle, pending: pending, reason: "refresh begin")
+                let temporaryAspect = targetAspect == "no" ? "1:1" : "no"
+                self.applyVideoGeometry(handle: handle, panscan: targetPanscan, aspect: temporaryAspect)
+                DiagnosticsLogger.shared.log("MPVRenderer", "refresh begin generation=\(request.generation) temporaryAspect=\(temporaryAspect) targetAspect=\(targetAspect) target=\(Int(request.surface.expectedBackingSize.width))x\(Int(request.surface.expectedBackingSize.height))")
+                self.queue.asyncAfter(deadline: .now() + 0.08) { [weak self, weak pending] in
+                    guard let self, let pending, self.pendingRendererLayout === pending, pending.phase == .waitingTemporaryReconfig, let handle = self.mpv, !self.isStopping else { return }
+                    self.applyRendererTarget(handle: handle, pending: pending, reason: "temporary-timeout")
+                }
             } else {
                 self.applyVideoGeometry(handle: handle, panscan: targetPanscan, aspect: targetAspect)
                 DiagnosticsLogger.shared.log("MPVRenderer", "layout apply generation=\(request.generation) aspect=\(targetAspect) panscan=\(String(format: "%.3f", targetPanscan)) target=\(Int(request.surface.expectedBackingSize.width))x\(Int(request.surface.expectedBackingSize.height))")
@@ -1505,18 +1519,6 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         }
     }
 
-    /// 先切到临时画面比例再切回目标比例，强制 MPV 重新配置并重绘一次。
-    private func beginTemporaryRefresh(handle: OpaquePointer, pending: PendingRendererLayout, reason: String) {
-        pending.phase = .waitingTemporaryReconfig
-        let temporaryAspect = pending.targetAspect == "no" ? "1:1" : "no"
-        applyVideoGeometry(handle: handle, panscan: pending.targetPanscan, aspect: temporaryAspect)
-        DiagnosticsLogger.shared.log("MPVRenderer", "\(reason) generation=\(pending.request.generation) temporaryAspect=\(temporaryAspect) targetAspect=\(pending.targetAspect) target=\(Int(pending.request.surface.expectedBackingSize.width))x\(Int(pending.request.surface.expectedBackingSize.height)) poll=\(pending.pollAttempt)")
-        queue.asyncAfter(deadline: .now() + 0.08) { [weak self, weak pending] in
-            guard let self, let pending, self.pendingRendererLayout === pending, pending.phase == .waitingTemporaryReconfig, let handle = self.mpv, !self.isStopping else { return }
-            self.applyRendererTarget(handle: handle, pending: pending, reason: "temporary-timeout")
-        }
-    }
-
     private func applyRendererTarget(handle: OpaquePointer, pending: PendingRendererLayout, reason: String) {
         guard pendingRendererLayout === pending else { return }
         pending.phase = .waitingTargetReconfig
@@ -1529,8 +1531,6 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         guard pendingRendererLayout === pending else { return }
         queue.asyncAfter(deadline: .now() + delay) { [weak self, weak pending] in
             guard let self, let pending, self.pendingRendererLayout === pending, let currentHandle = self.mpv, currentHandle == handle, !self.isStopping else { return }
-            // A temporary refresh is in flight; applyRendererTarget restarts polling once the target aspect is back.
-            guard pending.phase != .waitingTemporaryReconfig else { return }
             pending.phase = .polling
             pending.pollAttempt += 1
             let actual = self.rendererViewportSize(handle: handle)
@@ -1543,11 +1543,6 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             if pending.pollAttempt >= 24 {
                 self.logVideoOutputGeometry(handle: handle, reason: "renderer-timeout")
                 self.finishRendererLayout(pending: pending, matched: false, actual: actual, detail: "viewport-timeout")
-                return
-            }
-            // Paused, the VO only notices a resized drawable when something wakes it, so a rotation leaves the last frame drawn with the old viewport (top-left, off-screen). Force another redraw until the viewport catches up.
-            if pending.pollAttempt % 4 == 0, self.getStringProperty(handle: handle, name: "pause") == "yes" {
-                self.beginTemporaryRefresh(handle: handle, pending: pending, reason: "paused redraw")
                 return
             }
             self.scheduleRendererViewportPoll(handle: handle, pending: pending, delay: 0.025)
