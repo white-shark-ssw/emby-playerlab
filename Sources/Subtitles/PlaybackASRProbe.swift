@@ -382,9 +382,9 @@ final class PlaybackASRProbe: @unchecked Sendable {
     #if canImport(SherpaOnnxKit) && canImport(Libavformat) && canImport(Libswresample)
     private func run() {
         let vadModel = SpeechModelCatalog.sileroVAD
-        var recognizer: SherpaOfflineSpeechRecognizer?
+        var recognizer: SpeechRecognizing?
         var recognizerKey: String?
-        var crossCheckers: [SherpaOfflineSpeechRecognizer] = []
+        var crossCheckers: [SpeechRecognizing] = []
         var memoryBeforeLoad = Self.footprintMB()
         var memoryAfterLoad = memoryBeforeLoad
         var runNumber = 0
@@ -503,7 +503,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
                 let loadStarted = CACurrentMediaTime()
                 onStatus?(.loadingModel)
                 do {
-                    recognizer = try SherpaOfflineSpeechRecognizer(descriptor: model, numThreads: configuration.numThreads, language: language)
+                    recognizer = try SpeechRecognizerFactory.make(descriptor: model, numThreads: configuration.numThreads, language: language)
                 } catch {
                     DiagnosticsLogger.shared.playback("PlaybackASR", "skip reason=recognizer-load-failed model=\(model.id) error=\(error.localizedDescription)")
                     onStatus?(.stopped(reason: "recognizer-load-failed"))
@@ -521,7 +521,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
                         guard crossModel.kind == .senseVoice || crossModel.languages.contains(language) else { continue }
                         let available = Self.availableMB()
                         let need = configuration.lowMemoryThresholdMB + crossModel.loadedMB + Self.crossCheckDecodeHeadroomMB
-                        if available >= need, let checker = try? SherpaOfflineSpeechRecognizer(descriptor: crossModel, numThreads: configuration.numThreads, language: language) {
+                        if available >= need, let checker = try? SpeechRecognizerFactory.make(descriptor: crossModel, numThreads: configuration.numThreads, language: language) {
                             crossCheckers.append(checker)
                             loadedCross.append(crossModel)
                         } else {
@@ -574,7 +574,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
         }
     }
 
-    private func runWindow(number: Int, track: (index: Int32?, language: String?, generation: Int), transcript: PlaybackASRTranscript, windowStart: Double, recognizer: SherpaOfflineSpeechRecognizer, crossCheckers: [SherpaOfflineSpeechRecognizer], vadModel: SpeechModelDescriptor, memoryBeforeLoad: Int, memoryAfterLoad: Int) -> PlaybackASRRunReport {
+    private func runWindow(number: Int, track: (index: Int32?, language: String?, generation: Int), transcript: PlaybackASRTranscript, windowStart: Double, recognizer: SpeechRecognizing, crossCheckers: [SpeechRecognizing], vadModel: SpeechModelDescriptor, memoryBeforeLoad: Int, memoryAfterLoad: Int) -> PlaybackASRRunReport {
         let initial = clock.snapshot
         let windowEnd = windowStart + configuration.windowSeconds
         let warningsAtStart = memoryWarningCount

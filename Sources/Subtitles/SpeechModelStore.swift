@@ -92,6 +92,8 @@ final class SpeechModelStore: NSObject, ObservableObject {
             let total = Double(max(1, descriptor.totalBytes))
             for file in descriptor.files {
                 let destination = directory.appendingPathComponent(file.name)
+                // CoreML models are directories (X.mlmodelc/weights/weight.bin).
+                try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
                 let existing = (try? FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? NSNumber)?.int64Value
                 if existing != file.bytes {
                     let before = completedBytes

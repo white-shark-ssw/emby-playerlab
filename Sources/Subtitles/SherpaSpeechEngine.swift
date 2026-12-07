@@ -7,6 +7,26 @@ struct SpeechRecognitionResult {
     let language: String
 }
 
+/// One loaded recognizer, called synchronously from the probe's run thread. Not thread-safe.
+protocol SpeechRecognizing: AnyObject {
+    /// The language it was loaded for, or "auto".
+    var language: String { get }
+    func recognize(_ samples: UnsafeBufferPointer<Float>) -> SpeechRecognitionResult
+}
+
+enum SpeechRecognizerFactory {
+    static func make(descriptor: SpeechModelDescriptor, numThreads: Int32, language: String) throws -> SpeechRecognizing {
+        if descriptor.kind == .coreMLWhisper {
+            #if canImport(WhisperKit)
+            return try WhisperKitSpeechRecognizer(descriptor: descriptor, language: language)
+            #else
+            throw SherpaSpeechError.unsupported(descriptor.id)
+            #endif
+        }
+        return try SherpaOfflineSpeechRecognizer(descriptor: descriptor, numThreads: numThreads, language: language)
+    }
+}
+
 /// Copies Swift strings into C strings that stay valid until `release()`; sherpa-onnx copies config strings on create.
 private final class CStringArena {
     private var pointers: [UnsafeMutablePointer<CChar>] = []
@@ -26,7 +46,7 @@ private final class CStringArena {
 }
 
 /// sherpa-onnx offline recognizer built from a catalog entry. Not thread-safe: one instance per side-reader run.
-final class SherpaOfflineSpeechRecognizer {
+final class SherpaOfflineSpeechRecognizer: SpeechRecognizing {
     private let recognizer: OpaquePointer
     /// SenseVoice language setting: a code from `SpeechModelCatalog.senseVoiceLanguage` or "auto"; for a
     /// single-language model, its language.
@@ -79,7 +99,7 @@ final class SherpaOfflineSpeechRecognizer {
             config.model_config.transducer.joiner = arena.make(directory.appendingPathComponent(joiner).path)
         case .nemoCtc:
             config.model_config.nemo_ctc.model = arena.make(directory.appendingPathComponent(descriptor.modelFileName).path)
-        case .whisper, .paraformer:
+        case .whisper, .paraformer, .coreMLWhisper:
             throw SherpaSpeechError.unsupported(descriptor.id)
         }
         guard let created = SherpaOnnxCreateOfflineRecognizer(&config) else { throw SherpaSpeechError.createFailed(descriptor.id) }

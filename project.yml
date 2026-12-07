@@ -3,7 +3,7 @@ name: EmbyPlayerLab
 options:
   bundleIdPrefix: com.embyplayerlab
   deploymentTarget:
-    iOS: "15.0"
+    iOS: "16.0"
   xcodeVersion: "16.4"
   createIntermediateGroups: true
 
@@ -13,22 +13,26 @@ packages:
     exactVersion: 1.0.0
   SherpaOnnxKit:
     path: Packages/SherpaOnnxKit
+  # CoreML Whisper (AI subtitles); requires iOS 16, which is why the deployment target is 16.0.
+  WhisperKit:
+    url: https://github.com/argmaxinc/WhisperKit.git
+    exactVersion: 1.1.1
 
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     ENABLE_USER_SCRIPT_SANDBOXING: "YES"
     CLANG_ENABLE_MODULES: "YES"
-    MARKETING_VERSION: "0.17.0"
-    CURRENT_PROJECT_VERSION: "409"
+    MARKETING_VERSION: "0.17.1"
+    CURRENT_PROJECT_VERSION: "410"
 
 
 targets:
   EmbyPlayerLab:
     type: application
     platform: iOS
-    deploymentTarget: "15.0"
+    deploymentTarget: "16.0"
     sources:
       - path: Sources
       - path: Resources
@@ -38,11 +42,13 @@ targets:
         product: MPVKit
       - package: SherpaOnnxKit
         product: SherpaOnnxKit
+      - package: WhisperKit
+        product: WhisperKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.embyplayerlab.app
-        MARKETING_VERSION: "0.17.0"
-        CURRENT_PROJECT_VERSION: "409"
+        MARKETING_VERSION: "0.17.1"
+        CURRENT_PROJECT_VERSION: "410"
         PRODUCT_NAME: "OnePlayer"
         PRODUCT_MODULE_NAME: EmbyPlayerLab
         TARGETED_DEVICE_FAMILY: "1,2"
