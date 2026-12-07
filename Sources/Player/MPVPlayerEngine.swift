@@ -25,6 +25,8 @@ final class MPVMetalLayer: CAMetalLayer {
     // Paused, MPV needs a decoder restart (~100–700 ms) before it draws at the new size, and the stale drawable shows distorted meanwhile.
     // While paused and the bounds change, cover the layer with a still of the current frame (aspect-fit, like the renderer) until the paused relayout lands.
     var pausedFrameProvider: (() -> CGImage?)?
+    /// Current frame regardless of pause, for the player's rigid rotation animation (PlayerRotationAnimator).
+    var currentFrameProvider: (() -> CGImage?)?
     private var pausedCover: CALayer?
     private var pausedCoverGeneration = 0
 
@@ -227,6 +229,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         displayLayer.contentsScale = UIScreen.main.nativeScale
         displayLayer.framebufferOnly = true
         displayLayer.pausedFrameProvider = { [weak self] in self?.pausedFrameImage() }
+        displayLayer.currentFrameProvider = { [weak self] in self?.frameImage(requirePaused: false) }
     }
 
     deinit { stop() }
@@ -1587,8 +1590,13 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
     /// Main thread. The current paused frame (with subtitles) for the rotation cover, only in plain aspect-fit where it matches what MPV draws.
     private func pausedFrameImage() -> CGImage? {
         guard pausedForCover else { return nil }
-        return queue.sync { () -> CGImage? in
-            guard let handle = mpv, !isStopping, !pictureInPictureVideoTrackSuspended, getStringProperty(handle: handle, name: "pause") == "yes" else { return nil }
+        return frameImage(requirePaused: true)
+    }
+
+    private func frameImage(requirePaused: Bool) -> CGImage? {
+        queue.sync { () -> CGImage? in
+            guard let handle = mpv, !isStopping, !pictureInPictureVideoTrackSuspended else { return nil }
+            if requirePaused, getStringProperty(handle: handle, name: "pause") != "yes" { return nil }
             let panscan = getStringProperty(handle: handle, name: "panscan").flatMap(Double.init) ?? 0
             let aspectOverride = getStringProperty(handle: handle, name: "video-aspect-override").flatMap(Double.init) ?? 0
             guard panscan == 0, aspectOverride <= 0 else { return nil }
@@ -1601,7 +1609,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             }
             defer { mpv_free_node_contents(&result) }
             let image = Self.cgImage(fromScreenshotNode: result)
-            DiagnosticsLogger.shared.log("MPVRenderer", "paused cover captured size=\(image?.width ?? 0)x\(image?.height ?? 0) ms=\(Int((CACurrentMediaTime() - startedAt) * 1000))")
+            DiagnosticsLogger.shared.log("MPVRenderer", "frame captured paused=\(requirePaused) size=\(image?.width ?? 0)x\(image?.height ?? 0) ms=\(Int((CACurrentMediaTime() - startedAt) * 1000))")
             return image
         }
     }

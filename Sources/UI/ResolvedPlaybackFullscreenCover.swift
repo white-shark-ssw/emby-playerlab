@@ -52,8 +52,7 @@ private struct ResolvedPlaybackFullscreenPresenter<Content: View>: UIViewControl
                 }
                 presenting = true
                 let host = DismissAwareHostingController(rootView: builder(source))
-                // Experiment (paused-rotation-offset): overFullScreen keeps the portrait-only presenter in the window, suspected cause of the snapshot cross-fade rotation (two copies at different angles, Build406 screenshot).
-                host.modalPresentationStyle = .fullScreen
+                host.modalPresentationStyle = .overFullScreen
                 host.modalTransitionStyle = .crossDissolve
                 host.view.backgroundColor = .clear
                 host.onDismissed = { [weak self, weak host] in
@@ -65,7 +64,7 @@ private struct ResolvedPlaybackFullscreenPresenter<Content: View>: UIViewControl
                     DiagnosticsLogger.shared.playback("PlayerUI", "fullscreen player dismissed transition=crossDissolve")
                 }
                 hostController = host
-                DiagnosticsLogger.shared.playback("PlayerUI", "fullscreen player present transition=immediate style=fullScreen")
+                DiagnosticsLogger.shared.playback("PlayerUI", "fullscreen player present transition=immediate style=overFullScreen")
                 presenter.present(host, animated: false) { [weak self] in self?.presenting = false }
             } else if let host = hostController, !dismissing {
                 dismissing = true
@@ -99,6 +98,11 @@ private struct ResolvedPlaybackFullscreenPresenter<Content: View>: UIViewControl
 private final class DismissAwareHostingController<Content: View>: UIHostingController<Content> {
     var onDismissed: (() -> Void)?
     private var didNotifyDismissed = false
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        _ = PlayerRotationAnimator.viewWillTransition(in: self, to: size, with: coordinator)
+        super.viewWillTransition(to: size, with: coordinator)
+    }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
