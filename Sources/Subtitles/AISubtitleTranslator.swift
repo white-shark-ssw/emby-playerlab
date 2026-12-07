@@ -76,7 +76,7 @@ struct AISubtitleTokenUsage: Equatable {
 final class AISubtitleTranslator: @unchecked Sendable {
     typealias Send = (URLRequest) async throws -> (Data, URLResponse)
 
-    static let promptVersion = "p3"
+    static let promptVersion = "p4"
     static let batchMinimum = 20
     static let batchMaximum = 30
     /// A batch goes out early when its first sentence is this close to the playhead.

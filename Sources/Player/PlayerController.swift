@@ -581,7 +581,16 @@ final class PlayerController: ObservableObject {
             UIAction(title: mode.title, state: running && mode == current ? .on : .off) { _ in engine.setAISubtitles(mode: mode) }
         }
         actions.append(UIAction(title: "关闭", state: running ? .off : .on) { _ in engine.setAISubtitles(mode: nil) })
-        return UIMenu(title: "AI 字幕 · \(running ? current.title : "关闭")", image: UIImage(systemName: "sparkles"), children: actions)
+        let aiMenu = UIMenu(title: "AI 字幕 · \(running ? current.title : "关闭")", image: UIImage(systemName: "sparkles"), children: actions)
+        // Forcing a model makes side-by-side comparison possible without deleting downloads; only installed ones listed.
+        let installed = SpeechModelCatalog.recognizers.filter { SpeechModelStore.isInstalled($0) }
+        let forced = AISubtitleSettings.recognizerOverride
+        var models: [UIMenuElement] = [UIAction(title: "自动（按语言和内存）", state: forced == nil ? .on : .off) { _ in engine.setAIRecognizer(nil) }]
+        models += installed.map { model in
+            UIAction(title: model.shortName, state: forced?.id == model.id ? .on : .off) { _ in engine.setAIRecognizer(model) }
+        }
+        let modelMenu = UIMenu(title: "语音模型 · \(forced?.shortName ?? "自动")", image: UIImage(systemName: "waveform"), children: models)
+        return UIMenu(title: "", options: .displayInline, children: [aiMenu, modelMenu])
     }
 
     func aiSubtitlePanelActions() -> AISubtitlePanelActions? {

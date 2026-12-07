@@ -156,3 +156,10 @@ enum SpeechModelCatalog {
         return iso639_2[value] ?? value
     }
 }
+
+extension SpeechModelDescriptor {
+    /// Name without the parenthesised note, for the player's model label and menu: "Parakeet 0.6B".
+    var shortName: String {
+        String(displayName.prefix { $0 != "（" }).trimmingCharacters(in: .whitespaces)
+    }
+}

@@ -5,6 +5,7 @@ struct AISubtitleSettingsView: View {
     @AppStorage(AISubtitleSettings.enabledKey) private var enabled = true
     @AppStorage(AISubtitleSettings.autoGenerateKey) private var autoGenerate = false
     @AppStorage(AISubtitleSettings.displayModeKey) private var modeRaw = AISubtitleSettings.DisplayMode.bilingual.rawValue
+    @AppStorage(AISubtitleSettings.cacheEnabledKey) private var cacheEnabled = true
     @AppStorage(AISubtitleSettings.translationEnabledKey) private var translationEnabled = true
     @AppStorage(AISubtitleSettings.providerKey) private var providerRaw = AISubtitleSettings.provider.rawValue
     @AppStorage(AISubtitleSettings.translationBaseURLKey) private var customBaseURL = ""
@@ -27,13 +28,14 @@ struct AISubtitleSettingsView: View {
 
     var body: some View {
         Form {
-            Section(footer: Text("打开“没有中文字幕时自动生成”后，这类片子开始播放就在本机识别对白并翻译；也可以随时在播放器字幕菜单的“AI 字幕”里手动开关。字幕大小、位置在播放器的“字幕设置”里调。识别结果和译文保存在本机，再次播放直接读取。")) {
+            Section(footer: Text("打开“没有中文字幕时自动生成”后，这类片子开始播放就在本机识别对白并翻译；也可以随时在播放器字幕菜单的“AI 字幕”里手动开关。字幕大小、位置在播放器的“字幕设置”里调。打开“缓存 AI 字幕”时，识别结果和译文保存在本机，再次播放直接读取；关掉后每次播放都重新识别和翻译，方便对比不同模型。")) {
                 Toggle("启用 AI 字幕", isOn: $enabled)
                 if enabled {
                     Toggle("没有中文字幕时自动生成", isOn: $autoGenerate)
                     Picker("显示", selection: $modeRaw) {
                         ForEach(AISubtitleSettings.DisplayMode.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
                     }
+                    Toggle("缓存 AI 字幕", isOn: $cacheEnabled)
                 }
             }
             .onePlayerRowBackground()

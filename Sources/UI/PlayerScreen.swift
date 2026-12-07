@@ -404,6 +404,8 @@ private struct PlayerSessionScreen: View {
                 .padding(.bottom, 2)
             }
 
+            AISubtitleModelLabel()
+
             HStack(spacing: 12) {
                 Text(formatTime(controller.displayedPosition)).monospacedDigit().font(.caption)
                 BufferedTimelineSlider(

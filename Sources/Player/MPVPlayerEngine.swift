@@ -1372,17 +1372,19 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         let ffIndex = getStringProperty(handle: handle, name: "current-tracks/audio/ff-index").flatMap(Int32.init)
         let language = getStringProperty(handle: handle, name: "current-tracks/audio/lang")
         let startAt = reason == "validation" ? AISubtitleSettings.validationStartSeconds : 0
-        DiagnosticsLogger.shared.playback("PlaybackASR", "scheduled reason=\(reason) ffIndex=\(ffIndex.map(String.init) ?? "nil") lang=\(language ?? "nil") startAt=\(Int(startAt)) bytes=\(bridge.contentLength) size=\(integerProperty(handle: handle, name: "width"))x\(integerProperty(handle: handle, name: "height")) item=\(context?.itemId ?? "nil") hasChineseSubtitles=\(context.map { String($0.hasChineseSubtitles) } ?? "nil") mode=\(AISubtitleSettings.displayMode.rawValue) recognitionLang=\(context.flatMap { AISubtitleSettings.recognitionLanguage(itemId: $0.itemId) } ?? "detect")")
-        let mediaKey = context.map { PlaybackASRMediaKey(itemId: $0.itemId, mediaSourceId: $0.mediaSourceId) }
+        DiagnosticsLogger.shared.playback("PlaybackASR", "scheduled reason=\(reason) ffIndex=\(ffIndex.map(String.init) ?? "nil") lang=\(language ?? "nil") startAt=\(Int(startAt)) bytes=\(bridge.contentLength) size=\(integerProperty(handle: handle, name: "width"))x\(integerProperty(handle: handle, name: "height")) item=\(context?.itemId ?? "nil") hasChineseSubtitles=\(context.map { String($0.hasChineseSubtitles) } ?? "nil") mode=\(AISubtitleSettings.displayMode.rawValue) recognitionLang=\(context.flatMap { AISubtitleSettings.recognitionLanguage(itemId: $0.itemId) } ?? "detect") model=\(AISubtitleSettings.recognizerOverride?.id ?? "auto") cache=\(AISubtitleSettings.cacheEnabled)")
+        // No key = no disk cache (settings switch off): this playback recognises and translates afresh.
+        let mediaKey = AISubtitleSettings.cacheEnabled ? context.map { PlaybackASRMediaKey(itemId: $0.itemId, mediaSourceId: $0.mediaSourceId) } : nil
         let languageOverride = context.flatMap { AISubtitleSettings.recognitionLanguage(itemId: $0.itemId) }
-        let probe = PlaybackASRProbe(reader: { [session] offset, length, timeout in await session.readCachedPassively(offset: offset, length: length, timeout: timeout) }, contentLength: bridge.contentLength, audioStreamIndex: ffIndex, audioLanguage: language, clock: asrClock, readTrace: bridge.readTrace, startAt: startAt, mediaKey: mediaKey, languageOverride: languageOverride, configuration: PlaybackASRConfiguration(maxCacheWaitSeconds: AISubtitleSettings.maxCacheWaitSeconds))
+        let modelOverride = AISubtitleSettings.recognizerOverride
+        let probe = PlaybackASRProbe(reader: { [session] offset, length, timeout in await session.readCachedPassively(offset: offset, length: length, timeout: timeout) }, contentLength: bridge.contentLength, audioStreamIndex: ffIndex, audioLanguage: language, clock: asrClock, readTrace: bridge.readTrace, startAt: startAt, mediaKey: mediaKey, languageOverride: languageOverride, modelOverride: modelOverride, configuration: PlaybackASRConfiguration(maxCacheWaitSeconds: AISubtitleSettings.maxCacheWaitSeconds))
         asrProbe = probe
         let liveStatus = AISubtitleLiveStatus.shared
         let clock = asrClock
         DispatchQueue.main.async { liveStatus.begin(clock: clock) }
         probe.onStatus = { [weak self] event in
             switch event {
-            case .transcript(let transcript):
+            case .transcript(let transcript, _):
                 self?.queue.async { [weak self] in self?.aiTranslator?.setTranscript(transcript) }
             default:
                 break
@@ -1437,6 +1439,16 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         queue.async { [weak self] in
             guard let self, !self.isStopping, let handle = self.mpv, self.asrProbe != nil else { return }
             DiagnosticsLogger.shared.playback("PlaybackASR", "menu action=recognition-language-\(code ?? "detect") restart=true")
+            self.startASRProbeIfEnabled(handle: handle, manual: true)
+        }
+    }
+
+    /// 字幕菜单「语音模型」：nil = 自动；在运行就按新模型重启识别。
+    func setAIRecognizer(_ model: SpeechModelDescriptor?) {
+        AISubtitleSettings.recognizerOverride = model
+        queue.async { [weak self] in
+            guard let self, !self.isStopping, let handle = self.mpv, self.asrProbe != nil else { return }
+            DiagnosticsLogger.shared.playback("PlaybackASR", "menu action=recognizer-\(model?.id ?? "auto") restart=true")
             self.startASRProbeIfEnabled(handle: handle, manual: true)
         }
     }

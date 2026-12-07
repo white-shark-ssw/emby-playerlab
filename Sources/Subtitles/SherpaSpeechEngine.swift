@@ -118,9 +118,10 @@ final class SherpaVoiceActivityDetector {
         defer { arena.release() }
         var config = SherpaOnnxVadModelConfig()
         config.silero_vad.model = arena.make(SpeechModelStore.directory(for: descriptor).appendingPathComponent(descriptor.modelFileName).path)
-        config.silero_vad.threshold = 0.5
+        // Build398/400 logs: soft, quick lines (760–798 s) never became segments at 0.5 / 0.25 s.
+        config.silero_vad.threshold = 0.35
         config.silero_vad.min_silence_duration = 0.3
-        config.silero_vad.min_speech_duration = 0.25
+        config.silero_vad.min_speech_duration = 0.15
         config.silero_vad.window_size = Int32(Self.windowSize)
         config.silero_vad.max_speech_duration = maxSpeechSeconds
         config.sample_rate = 16_000

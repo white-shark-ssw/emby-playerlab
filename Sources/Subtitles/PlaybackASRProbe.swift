@@ -76,6 +76,24 @@ enum AISubtitleSettings {
         UserDefaults.standard.set(map, forKey: recognitionLanguageKey)
     }
 
+    /// Recognition model forced from the player menu for every playback (nil = pick by language and memory); kept
+    /// until changed so models can be compared on the same scene without deleting downloads.
+    static let recognizerOverrideKey = "OnePlayer.AISubtitles.RecognizerOverride"
+    static var recognizerOverride: SpeechModelDescriptor? {
+        get {
+            guard let id = UserDefaults.standard.string(forKey: recognizerOverrideKey) else { return nil }
+            return SpeechModelCatalog.recognizers.first { $0.id == id && SpeechModelStore.isInstalled($0) }
+        }
+        set { UserDefaults.standard.set(newValue?.id, forKey: recognizerOverrideKey) }
+    }
+
+    /// Off: transcripts and translations are neither read from nor written to disk, every playback recognises afresh.
+    static let cacheEnabledKey = "OnePlayer.AISubtitles.CacheEnabled"
+    static var cacheEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: cacheEnabledKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: cacheEnabledKey) }
+    }
+
     /// Totals from before per-model counting (read-only now, see `usageByModel`).
     static let promptTokensKey = "OnePlayer.AISubtitles.PromptTokens"
     static let completionTokensKey = "OnePlayer.AISubtitles.CompletionTokens"
@@ -109,7 +127,7 @@ enum PlaybackASRStatusEvent {
     case failed(reason: String, retryInSeconds: Double?)
     case stopped(reason: String)
     /// The sentence store for the current audio track (from the local cache when it exists).
-    case transcript(PlaybackASRTranscript)
+    case transcript(PlaybackASRTranscript, model: SpeechModelDescriptor)
     /// Playback is inside already-recognised time; nothing is decoded until it gets within the lead limit of the frontier.
     case covered(lead: Double)
 }
@@ -208,6 +226,8 @@ final class PlaybackASRProbe: @unchecked Sendable {
     private let mediaKey: PlaybackASRMediaKey?
     /// Recognition language picked by the user for this item; nil = detect from the speech.
     private let languageOverride: String?
+    /// Recognition model the user forced from the player menu; nil = pick by language and memory.
+    private let modelOverride: SpeechModelDescriptor?
     private var transcripts: [String: PlaybackASRTranscript] = [:]
     private var active: PlaybackASRTranscript?
 
@@ -225,9 +245,10 @@ final class PlaybackASRProbe: @unchecked Sendable {
     private var modelLoaded = false
     private var memoryObserver: NSObjectProtocol?
 
-    init(reader: @escaping PassiveCacheBytes.Reader, contentLength: Int64, audioStreamIndex: Int32?, audioLanguage: String?, clock: PlaybackASRClock, readTrace: PlaybackReadTrace?, startAt: Double, mediaKey: PlaybackASRMediaKey? = nil, languageOverride: String? = nil, configuration: PlaybackASRConfiguration = PlaybackASRConfiguration()) {
+    init(reader: @escaping PassiveCacheBytes.Reader, contentLength: Int64, audioStreamIndex: Int32?, audioLanguage: String?, clock: PlaybackASRClock, readTrace: PlaybackReadTrace?, startAt: Double, mediaKey: PlaybackASRMediaKey? = nil, languageOverride: String? = nil, modelOverride: SpeechModelDescriptor? = nil, configuration: PlaybackASRConfiguration = PlaybackASRConfiguration()) {
         self.mediaKey = mediaKey
         self.languageOverride = languageOverride
+        self.modelOverride = modelOverride
         self.reader = reader
         self.contentLength = contentLength
         self.audioStreamIndex = audioStreamIndex
@@ -354,7 +375,17 @@ final class PlaybackASRProbe: @unchecked Sendable {
 
         func currentTranscript() -> (PlaybackASRTranscript, SpeechModelDescriptor, String) {
             let track = currentTrack
-            var model = SpeechModelCatalog.recognizer(forAudioLanguage: track.language)
+            // A forced single-language model (Parakeet / ReazonSpeech) runs in its own language from the start.
+            if let forced = modelOverride, forced.kind != .senseVoice, let forcedLanguage = forced.languages.first {
+                let transcript = self.transcript(for: track, modelID: forced.id, language: forcedLanguage)
+                if shownTranscript !== transcript {
+                    shownTranscript = transcript
+                    lock.lock(); active = transcript; lock.unlock()
+                    onStatus?(.transcript(transcript, model: forced))
+                }
+                return (transcript, forced, forcedLanguage)
+            }
+            var model = modelOverride ?? SpeechModelCatalog.recognizer(forAudioLanguage: track.language)
             // Cache key: the user's pick, or "detect". The recognizer runs auto until the transcript has decided the
             // language from the speech itself, then reloads forced to it (track tags lie: Japanese tagged eng).
             let policy = languageOverride ?? "detect"
@@ -363,7 +394,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
             // A language with its own installed model (Japanese → Parakeet or ReazonSpeech) switches to it, with a
             // transcript and cache of its own, so SenseVoice lines cached earlier do not stand in for it. Picked once per
             // language, so memory going up and down does not flip models between runs.
-            if language != "auto" {
+            if language != "auto", modelOverride == nil {
                 if pickedDedicated[language] == nil {
                     let available = Self.availableMB()
                     let installed = SpeechModelCatalog.dedicatedRecognizers(forLanguage: language).filter { SpeechModelStore.isInstalled($0) }
@@ -379,7 +410,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
             if shownTranscript !== transcript {
                 shownTranscript = transcript
                 lock.lock(); active = transcript; lock.unlock()
-                onStatus?(.transcript(transcript))
+                onStatus?(.transcript(transcript, model: model))
             }
             return (transcript, model, language)
         }
@@ -585,6 +616,13 @@ final class PlaybackASRProbe: @unchecked Sendable {
 
         var timelineOrigin: Double?
         var pending: [Float] = []
+        // Recent audio by sample index since timelineOrigin, so a segment can be widened by a little padding: the VAD cuts
+        // right at its threshold crossings and clips the soft start / tail of a quiet line.
+        var history: [Float] = []
+        var historyStart: Int64 = 0
+        var lastSegmentEnd: Int64 = 0
+        var vadSegments = 0
+        var vadSpeechSeconds = 0.0
         var audioSeconds = 0.0
         var decodeSeconds = 0.0
         var vadSeconds = 0.0
@@ -634,10 +672,22 @@ final class PlaybackASRProbe: @unchecked Sendable {
         func recognize(_ list: [SpeechSegment]) {
             guard let origin = timelineOrigin else { return }
             for segment in list where !segment.samples.isEmpty {
-                let start = origin + Double(segment.startSample) / 16_000
-                let duration = Double(segment.samples.count) / 16_000
+                vadSegments += 1
+                vadSpeechSeconds += Double(segment.samples.count) / 16_000
+                let segmentEnd = segment.startSample + Int64(segment.samples.count)
+                let historyEnd = historyStart + Int64(history.count)
+                var startSample = segment.startSample
+                var samples = segment.samples
+                if segment.startSample >= historyStart, segmentEnd <= historyEnd {
+                    startSample = max(segment.startSample - Self.segmentPadBefore, min(lastSegmentEnd, segment.startSample), historyStart)
+                    let end = min(segmentEnd + Self.segmentPadAfter, historyEnd)
+                    samples = Array(history[Int(startSample - historyStart)..<Int(end - historyStart)])
+                }
+                lastSegmentEnd = startSample + Int64(samples.count)
+                let start = origin + Double(startSample) / 16_000
+                let duration = Double(samples.count) / 16_000
                 let started = CACurrentMediaTime()
-                let result = segment.samples.withUnsafeBufferPointer { recognizer.recognize($0) }
+                let result = samples.withUnsafeBufferPointer { recognizer.recognize($0) }
                 let elapsed = CACurrentMediaTime() - started
                 asrSeconds += elapsed
                 let lead = start + duration - clock.snapshot.position
@@ -687,6 +737,12 @@ final class PlaybackASRProbe: @unchecked Sendable {
                 decodingStarted = true
                 audioSeconds += chunkDuration
                 pending.append(contentsOf: samples)
+                history.append(contentsOf: samples)
+                if history.count > Self.historySamples * 2 {
+                    let drop = history.count - Self.historySamples
+                    history.removeFirst(drop)
+                    historyStart += Int64(drop)
+                }
                 let vadStarted = CACurrentMediaTime()
                 let window = SherpaVoiceActivityDetector.windowSize
                 var consumed = 0
@@ -755,6 +811,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
             updateCoverage(vadOpen: false)
         }
         if outcome == "end-of-stream" { transcript.setMediaEnd(decodedEnd) }
+        DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) vad segments=\(vadSegments) speechS=\(String(format: "%.1f", vadSpeechSeconds)) audioS=\(String(format: "%.1f", audioSeconds)) recognized=\(report.segments.count)")
         DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) pacing maxLead=\(Int(configuration.maximumLeadSeconds))s catchUp=\(configuration.catchUpSpeed)x pacedS=\(String(format: "%.1f", pacedSeconds)) behindMPVFrontierS=\(String(format: "%.1f", frontierPausedSeconds))")
         logProgress(number: number, phase: "end outcome=\(outcome)", reader: sideReader, audioSeconds: audioSeconds, wallSeconds: CACurrentMediaTime() - wallStarted, decodeSeconds: decodeSeconds, vadSeconds: vadSeconds, asrSeconds: asrSeconds, segments: report.segments.count, leads: leads, decodedEnd: decodedEnd, peakMB: peakMB, memoryBeforeLoad: memoryBeforeLoad, memoryAfterLoad: memoryAfterLoad)
         let audio = max(0.001, audioSeconds)
@@ -765,6 +822,12 @@ final class PlaybackASRProbe: @unchecked Sendable {
         report.minimumLead = leads.min()
         return finish(outcome, bytes: bytes)
     }
+
+    /// Padding added around each VAD segment (16 kHz samples), never overlapping the previous segment.
+    static let segmentPadBefore: Int64 = 3_200
+    static let segmentPadAfter: Int64 = 2_400
+    /// Audio kept for padding: the VAD holds at most maxSpeechSeconds (8 s) before it emits a segment.
+    static let historySamples = 16_000 * 12
 
     /// The reader stays this far behind MPV's newest read, so one AVIO buffer refill never asks past it.
     static let frontierMarginBytes: Int64 = 512 * 1024
