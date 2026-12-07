@@ -7,6 +7,7 @@ final class MPVSurfaceUIView: UIView {
     private var displayLayer: CAMetalLayer?
     private let presentationCoverView = UIView()
     private var lastGeometryLog = ""
+    private var lastLoggedInheritedDuration: CFTimeInterval = 0
     private var lastReportedGeometry: RendererSurfaceGeometry?
     private var layoutGeneration: UInt64 = 0
     private var lastHandledReplayGeneration: UInt64 = 0
@@ -70,15 +71,31 @@ final class MPVSurfaceUIView: UIView {
         let generation = layoutGeneration
         let scale = window?.screen.nativeScale ?? UIScreen.main.nativeScale
 
+        // The Metal layer is a plain sublayer, so it does not join UIKit's rotation animation by itself; jumping to the final size while the view animates showed the picture cropped / black mid-rotation (Build403 recordings vs EX).
+        // Follow the view's own bounds animation when there is one, so the (stale, aspect-fit) drawable scales with the rotation.
+        let inherited = layer.animation(forKey: "bounds.size") ?? layer.animation(forKey: "bounds")
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         displayLayer.transform = CATransform3DIdentity
         displayLayer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-        displayLayer.frame = bounds
         displayLayer.contentsScale = scale
         displayLayer.isHidden = false
+        CATransaction.commit()
+        CATransaction.begin()
+        if let inherited {
+            CATransaction.setAnimationDuration(inherited.duration)
+            CATransaction.setAnimationTimingFunction(inherited.timingFunction ?? CAMediaTimingFunction(name: .easeInEaseOut))
+        } else {
+            CATransaction.setDisableActions(true)
+        }
+        displayLayer.frame = bounds
+        (displayLayer as? MPVMetalLayer)?.syncPausedCoverFrame()
         displayLayer.setNeedsDisplay()
         CATransaction.commit()
+        if let inherited, lastLoggedInheritedDuration != inherited.duration {
+            lastLoggedInheritedDuration = inherited.duration
+            DiagnosticsLogger.shared.log("MPVSurface", "layer follows view bounds animation duration=\(String(format: "%.3f", inherited.duration))")
+        }
 
         if let geometry = logGeometry(stage: "layout", generation: generation) {
             let settled = reportGeometryIfReady(geometry)

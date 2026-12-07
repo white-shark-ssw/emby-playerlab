@@ -63,13 +63,9 @@ final class MPVMetalLayer: CAMetalLayer {
         CATransaction.commit()
     }
 
-    override func layoutSublayers() {
-        super.layoutSublayers()
-        guard let pausedCover else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        pausedCover.frame = bounds
-        CATransaction.commit()
+    /// Called inside the surface's layout transaction so the cover follows the same (possibly animated) bounds change.
+    func syncPausedCoverFrame() {
+        pausedCover?.frame = bounds
     }
 }
 
@@ -261,6 +257,14 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         } else {
             prepareUnifiedStreamAndLoad(url: url, headers: headers, preferredForwardBuffer: preferredForwardBuffer, startPosition: startPosition, compatibilityMode: true)
         }
+    }
+
+    // Mirrors MPV's pause property for the main thread, so a rotation while playing never waits on the MPV queue.
+    private let pausedForCoverLock = NSLock()
+    private var pausedForCoverValue = false
+    private var pausedForCover: Bool {
+        get { pausedForCoverLock.lock(); defer { pausedForCoverLock.unlock() }; return pausedForCoverValue }
+        set { pausedForCoverLock.lock(); pausedForCoverValue = newValue; pausedForCoverLock.unlock() }
     }
 
     func play() {
@@ -1493,6 +1497,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             var flag = Int32(0)
             if getProperty(handle: handle, name: name, format: MPV_FORMAT_FLAG, value: &flag) >= 0 {
                 snapshot.isPlaying = flag == 0
+                pausedForCover = flag != 0
                 emitOnMain()
             }
         case "paused-for-cache":
@@ -1581,7 +1586,8 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
 
     /// Main thread. The current paused frame (with subtitles) for the rotation cover, only in plain aspect-fit where it matches what MPV draws.
     private func pausedFrameImage() -> CGImage? {
-        queue.sync { () -> CGImage? in
+        guard pausedForCover else { return nil }
+        return queue.sync { () -> CGImage? in
             guard let handle = mpv, !isStopping, !pictureInPictureVideoTrackSuspended, getStringProperty(handle: handle, name: "pause") == "yes" else { return nil }
             let panscan = getStringProperty(handle: handle, name: "panscan").flatMap(Double.init) ?? 0
             let aspectOverride = getStringProperty(handle: handle, name: "video-aspect-override").flatMap(Double.init) ?? 0
