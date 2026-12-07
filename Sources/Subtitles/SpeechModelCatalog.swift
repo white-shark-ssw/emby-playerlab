@@ -8,6 +8,8 @@ enum SpeechModelKind: String, Codable {
     case paraformer
     /// Zipformer transducer (encoder / decoder / joiner), e.g. ReazonSpeech for Japanese.
     case transducer
+    /// NeMo CTC (single model file), e.g. Parakeet TDT-CTC 0.6B Japanese.
+    case nemoCtc
 }
 
 struct SpeechModelFile: Hashable {
@@ -35,6 +37,8 @@ struct SpeechModelDescriptor: Identifiable, Hashable {
     var joinerFileName: String?
     /// Shipped inside the app bundle instead of downloaded.
     var bundled = false
+    /// Only loaded when at least this much memory is available; otherwise the next model for the language is used.
+    var minimumAvailableMB = 0
 
     var totalBytes: Int64 { files.reduce(0) { $0 + $1.bytes } }
 }
@@ -92,7 +96,26 @@ enum SpeechModelCatalog {
         joinerFileName: "joiner-epoch-99-avg-1.int8.onnx"
     )
 
-    static let recognizers: [SpeechModelDescriptor] = [senseVoiceSmallInt8, reazonSpeechJaInt8]
+    /// Larger Japanese model (600M params, punctuated output). Linux bench, 150 clips each: CER 9.4% TV dialogue /
+    /// 6.9% read speech vs ReazonSpeech 5.9% / 7.5%; ~4x slower and ~550 MB more memory. Optional, user's choice.
+    static let parakeetJaInt8 = SpeechModelDescriptor(
+        id: "nemo-parakeet-tdt-ctc-0.6b-ja-int8",
+        displayName: "Parakeet 0.6B（日语最高质量 · 高内存）",
+        role: .recognizer,
+        kind: .nemoCtc,
+        languages: ["ja"],
+        files: [
+            SpeechModelFile(name: "model.int8.onnx", bytes: 655_542_604, sha256: "3addd00ef5bd1742078389e540b77394e4a508bdf2f4c9ad1b4a76d93e76598e", urls: huggingFace("csukuangfj/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8", "model.int8.onnx")),
+            SpeechModelFile(name: "tokens.txt", bytes: 28_557, sha256: "732f64c53909f2620c713f4106b487d92e6f54a6915b3cd3d1dbd32f9f4f392a", urls: huggingFace("csukuangfj/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8", "tokens.txt")),
+        ],
+        modelFileName: "model.int8.onnx",
+        tokensFileName: "tokens.txt",
+        // Load costs ~550 MB more than ReazonSpeech; the probe stops below 600 MB available, so keep ~1 GB headroom.
+        minimumAvailableMB: 1600
+    )
+
+    /// Single-language models come best first: the first installed one whose memory need is met is used.
+    static let recognizers: [SpeechModelDescriptor] = [senseVoiceSmallInt8, parakeetJaInt8, reazonSpeechJaInt8]
     static let all: [SpeechModelDescriptor] = recognizers + [sileroVAD]
 
     /// Picks a recognizer for an Emby audio Language (ISO 639-2 like "jpn" or 639-1 like "ja"); nil language or no
@@ -103,9 +126,9 @@ enum SpeechModelCatalog {
         return senseVoiceSmallInt8
     }
 
-    /// A single-language model for a language decided from the speech (or picked by the user), if the catalog has one.
-    static func dedicatedRecognizer(forLanguage language: String) -> SpeechModelDescriptor? {
-        recognizers.first { $0.languages == [language] }
+    /// Single-language models for a language decided from the speech (or picked by the user), best first.
+    static func dedicatedRecognizers(forLanguage language: String) -> [SpeechModelDescriptor] {
+        recognizers.filter { $0.languages == [language] }
     }
 
     /// SenseVoice's `language` setting for an audio track: the track's language when SenseVoice supports it, otherwise

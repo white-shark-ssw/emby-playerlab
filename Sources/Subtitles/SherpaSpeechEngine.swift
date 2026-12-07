@@ -77,6 +77,8 @@ final class SherpaOfflineSpeechRecognizer {
             config.model_config.transducer.encoder = arena.make(directory.appendingPathComponent(descriptor.modelFileName).path)
             config.model_config.transducer.decoder = arena.make(directory.appendingPathComponent(decoder).path)
             config.model_config.transducer.joiner = arena.make(directory.appendingPathComponent(joiner).path)
+        case .nemoCtc:
+            config.model_config.nemo_ctc.model = arena.make(directory.appendingPathComponent(descriptor.modelFileName).path)
         case .whisper, .paraformer:
             throw SherpaSpeechError.unsupported(descriptor.id)
         }

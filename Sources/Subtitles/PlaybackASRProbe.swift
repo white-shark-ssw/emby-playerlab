@@ -345,6 +345,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
         var runNumber = 0
         var continueFrom: Double?
         var shownTranscript: PlaybackASRTranscript?
+        var pickedDedicated: [String: SpeechModelDescriptor?] = [:]
         defer {
             recognizer = nil
             setModelLoaded(false)
@@ -361,11 +362,21 @@ final class PlaybackASRProbe: @unchecked Sendable {
             let policy = languageOverride ?? "detect"
             var transcript = transcript(for: track, modelID: model.id, language: policy)
             let language = languageOverride ?? transcript.detectedLanguage ?? "auto"
-            // A language with its own installed model (Japanese → ReazonSpeech) switches to it, with a transcript and
-            // cache of its own, so SenseVoice lines cached earlier do not stand in for it.
-            if language != "auto", let dedicated = SpeechModelCatalog.dedicatedRecognizer(forLanguage: language), dedicated.id != model.id, SpeechModelStore.isInstalled(dedicated) {
-                model = dedicated
-                transcript = self.transcript(for: track, modelID: dedicated.id, language: language)
+            // A language with its own installed model (Japanese → Parakeet or ReazonSpeech) switches to it, with a
+            // transcript and cache of its own, so SenseVoice lines cached earlier do not stand in for it. Picked once per
+            // language, so memory going up and down does not flip models between runs.
+            if language != "auto" {
+                if pickedDedicated[language] == nil {
+                    let available = Self.availableMB()
+                    let installed = SpeechModelCatalog.dedicatedRecognizers(forLanguage: language).filter { SpeechModelStore.isInstalled($0) }
+                    let pick = installed.first { available >= $0.minimumAvailableMB }
+                    pickedDedicated[language] = .some(pick)
+                    DiagnosticsLogger.shared.playback("PlaybackASR", "dedicated-model lang=\(language) pick=\(pick?.id ?? "none") installed=[\(installed.map { "\($0.id)>=\($0.minimumAvailableMB)MB" }.joined(separator: ","))] availableMB=\(available)")
+                }
+                if let picked = pickedDedicated[language] ?? nil, picked.id != model.id {
+                    model = picked
+                    transcript = self.transcript(for: track, modelID: picked.id, language: language)
+                }
             }
             if shownTranscript !== transcript {
                 shownTranscript = transcript

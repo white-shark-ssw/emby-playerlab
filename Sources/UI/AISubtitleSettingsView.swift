@@ -45,7 +45,7 @@ struct AISubtitleSettingsView: View {
                 Button("清零用量") { promptTokens = 0; completionTokens = 0 }
             }
             .onePlayerRowBackground()
-            Section(header: Text("识别模型"), footer: Text("识别模型首次使用前下载到本机；切句模型已内置。日语片检测到日语后，若已下载 ReazonSpeech 就换用它，识别更准；没下载则继续用 SenseVoice。")) {
+            Section(header: Text("识别模型"), footer: Text("识别模型首次使用前下载到本机；切句模型已内置。检测到日语后换用已下载的日语专用模型：优先 Parakeet（最准但多占约 550 MB 内存，可用内存不足 1.6 GB 时不用它），其次 ReazonSpeech；都没下载则继续用 SenseVoice。")) {
                 ForEach(SpeechModelCatalog.all) { model in modelRow(model) }
             }
             .onePlayerRowBackground()
