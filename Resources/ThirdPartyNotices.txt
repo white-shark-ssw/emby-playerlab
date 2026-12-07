@@ -27,3 +27,10 @@ Third-party copyright and license notices must be retained in redistributed copi
 The OnePlayer media transport remains unchanged in both variants: STRM/Emby redirects are
 resolved by the client and media bytes flow directly between the iOS device and the final
 115/CDN endpoint. The NAS is not used as a media-byte proxy.
+
+AI subtitles
+------------
+Bundled: Silero VAD model (silero_vad.onnx, MIT License)
+https://github.com/snakers4/silero-vad
+Linked: sherpa-onnx (Apache-2.0) https://github.com/k2-fsa/sherpa-onnx
+Downloaded on demand, not bundled: SenseVoice Small, ReazonSpeech k2 v2 (Apache-2.0).
