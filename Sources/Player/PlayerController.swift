@@ -600,15 +600,11 @@ final class PlayerController: ObservableObject {
         mains += installed.map { model in
             UIAction(title: model.shortName, state: forced?.id == model.id ? .on : .off) { _ in engine.setAIRecognizer(model) }
         }
+        // Build405: changing the action's state in its handler with keepsMenuPresented crashed on the first tap;
+        // the menu closes after each pick and shows the new state when reopened.
         let checks: [UIMenuElement] = installed.map { model in
-            let action = UIAction(title: model.shortName, state: crossIDs.contains(model.id) ? .on : .off) { action in
-                // From the setting, not the action: the menu may hand back a copy whose state never changed.
-                let enable = !AISubtitleSettings.crossCheckModels.contains { $0.id == model.id }
-                if #available(iOS 16.0, *) { action.state = enable ? .on : .off }
-                engine.setAICrossCheck(model, enabled: enable)
-            }
-            if #available(iOS 16.0, *) { action.attributes = .keepsMenuPresented }
-            return action
+            let enabled = crossIDs.contains(model.id)
+            return UIAction(title: model.shortName, state: enabled ? .on : .off) { _ in engine.setAICrossCheck(model, enabled: !enabled) }
         }
         let crossTitle = crossIDs.isEmpty ? "" : " + \(crossIDs.count)"
         let modelMenu = UIMenu(title: "语音模型 · \(forced?.shortName ?? "自动")\(crossTitle)", image: UIImage(systemName: "waveform"), children: [
