@@ -13,11 +13,12 @@ final class WhisperKitSpeechRecognizer: SpeechRecognizing {
     init(descriptor: SpeechModelDescriptor, language: String) throws {
         self.language = language
         let folder = SpeechModelStore.directory(for: descriptor)
-        // Encoder and decoder on the Neural Engine; the first load on a device compiles them for the ANE (slow, once).
+        // Neural Engine by default; the first load on a device compiles for the ANE (Build410: 463 s, once).
+        let encoderCompute: MLComputeUnits = AISubtitleSettings.whisperEncoderGPU ? .cpuAndGPU : .cpuAndNeuralEngine
         let config = WhisperKitConfig(
             modelFolder: folder.path,
             tokenizerFolder: folder,
-            computeOptions: ModelComputeOptions(audioEncoderCompute: .cpuAndNeuralEngine, textDecoderCompute: .cpuAndNeuralEngine),
+            computeOptions: ModelComputeOptions(audioEncoderCompute: encoderCompute, textDecoderCompute: .cpuAndNeuralEngine),
             verbose: false,
             logLevel: .error,
             prewarm: false,
@@ -38,6 +39,8 @@ final class WhisperKitSpeechRecognizer: SpeechRecognizing {
             // Silero VAD already decided these samples are speech; whispered lines must not be dropped as silence.
             noSpeechThreshold: nil
         )
+        let t = pipe.currentTimings
+        DiagnosticsLogger.shared.playback("PlaybackASR", "whisperkit-loaded encoder=\(encoderCompute == .cpuAndGPU ? "gpu" : "ane") total=\(Self.ms(t.modelLoading)) encoderLoad=\(Self.ms(t.encoderLoadTime)) decoderLoad=\(Self.ms(t.decoderLoadTime)) tokenizer=\(Self.ms(t.tokenizerLoadTime))")
     }
 
     func recognize(_ samples: UnsafeBufferPointer<Float>) -> SpeechRecognitionResult {
@@ -47,12 +50,18 @@ final class WhisperKitSpeechRecognizer: SpeechRecognizing {
         do {
             let results = try Self.blocking { try await pipe.transcribe(audioArray: audio, decodeOptions: options) }
             let text = results.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+            // Build410: 62 s per sentence regardless of length; which stage costs it decides ANE vs GPU vs dropping it.
+            if let t = results.first?.timings {
+                DiagnosticsLogger.shared.playback("PlaybackASR", "whisperkit-timing total=\(Self.ms(t.fullPipeline)) logmels=\(Self.ms(t.logmels)) encoding=\(Self.ms(t.encoding)) encodings=\(Int(t.totalEncodingRuns)) decodingLoop=\(Self.ms(t.decodingLoop)) predictions=\(Self.ms(t.decodingPredictions)) tokens=\(Int(t.totalDecodingLoops)) fallbacks=\(Int(t.totalDecodingFallbacks)) windows=\(Int(t.totalDecodingWindows))")
+            }
             return SpeechRecognitionResult(text: text, language: results.first?.language ?? language)
         } catch {
             DiagnosticsLogger.shared.playback("PlaybackASR", "whisperkit-transcribe-failed error=\(error.localizedDescription)")
             return SpeechRecognitionResult(text: "", language: language)
         }
     }
+
+    private static func ms(_ seconds: TimeInterval) -> String { "\(Int(seconds * 1000))ms" }
 
     private final class Box<T>: @unchecked Sendable { var result: Result<T, Error>? }
 

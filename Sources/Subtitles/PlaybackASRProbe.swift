@@ -107,6 +107,11 @@ enum AISubtitleSettings {
         set { UserDefaults.standard.set(newValue.map(\.id), forKey: crossCheckModelsKey) }
     }
 
+    /// Debug comparison: run the CoreML Whisper encoder on the GPU instead of the Neural Engine (Build410 log: 62 s per
+    /// sentence on the ANE path). Read at model load.
+    static let whisperEncoderGPUKey = "OnePlayer.AISubtitles.WhisperEncoderGPU"
+    static var whisperEncoderGPU: Bool { UserDefaults.standard.bool(forKey: whisperEncoderGPUKey) }
+
     /// Off: transcripts and translations are neither read from nor written to disk, every playback recognises afresh.
     static let cacheEnabledKey = "OnePlayer.AISubtitles.CacheEnabled"
     static var cacheEnabled: Bool {
