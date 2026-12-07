@@ -299,7 +299,7 @@ final class ASRSelfTests: XCTestCase {
     }
 
     func test4AudioTrackSwitch() throws {
-        let (harness, probe, runs) = try start(at: 120, stream: 1, fullCache: false)
+        let (harness, probe, runs) = try start(at: 120, stream: 1, fullCache: false, language: "en")
         defer { finish(harness, probe, runs) }
         try waitUntil(timeout: 60) { harness.playbackPosition >= 150 }
         probe.updateAudioTrack(streamIndex: 2, language: "eng")
@@ -313,7 +313,7 @@ final class ASRSelfTests: XCTestCase {
     }
 
     func test5SeekDuringRun() throws {
-        let (harness, probe, runs) = try start(at: 200, stream: 1, fullCache: false)
+        let (harness, probe, runs) = try start(at: 200, stream: 1, fullCache: false, language: "en")
         defer { finish(harness, probe, runs) }
         try waitUntil(timeout: 60) { harness.playbackPosition >= 230 }
         harness.seek(to: 700)
@@ -370,7 +370,7 @@ final class ASRSelfTests: XCTestCase {
     }
 
     func test9DragBackIntoOldCoverageResumesAtItsFrontier() throws {
-        let (harness, probe, runs) = try start(at: 200, stream: 1, fullCache: false)
+        let (harness, probe, runs) = try start(at: 200, stream: 1, fullCache: false, language: "en")
         defer { finish(harness, probe, runs) }
         try waitUntil(timeout: 60) { harness.playbackPosition >= 235 && (probe.activeTranscript?.lead(at: harness.playbackPosition) ?? 0) > 30 }
         harness.seek(to: 700)
@@ -483,11 +483,13 @@ final class ASRSelfTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func start(at position: Double, stream: Int32, fullCache: Bool, cacheMPVReads: Bool = true) throws -> (PlaybackHarness, PlaybackASRProbe, RunCollector) {
+    /// `language` set = the user picked the recognition language, so no run ends early on "language-detected"
+    /// (the one-time reload after auto-detect); tests about seeks and track switches need that.
+    private func start(at position: Double, stream: Int32, fullCache: Bool, cacheMPVReads: Bool = true, language: String? = nil) throws -> (PlaybackHarness, PlaybackASRProbe, RunCollector) {
         let harness = try PlaybackHarness(fixture: fixture, speed: Self.speed, fullCache: fullCache, cacheMPVReads: cacheMPVReads)
         harness.open(at: position)
         let runs = RunCollector()
-        let probe = PlaybackASRProbe(reader: harness.reader, contentLength: fixture.length, audioStreamIndex: stream, audioLanguage: "eng", clock: harness.clock, readTrace: harness.trace, startAt: 0, configuration: Self.configuration)
+        let probe = PlaybackASRProbe(reader: harness.reader, contentLength: fixture.length, audioStreamIndex: stream, audioLanguage: "eng", clock: harness.clock, readTrace: harness.trace, startAt: 0, languageOverride: language, configuration: Self.configuration)
         probe.onRunFinished = { runs.add($0) }
         probe.onFinished = { runs.finish() }
         probe.start()
