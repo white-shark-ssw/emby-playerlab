@@ -19,6 +19,7 @@ final class PlaybackASRTranscript: @unchecked Sendable {
         var covered: [[Double]]
         var translations: [String: [String: String]]
         var endSeconds: Double?
+        var detectedLanguage: String?
     }
 
     /// Two decoded ranges closer than this are one covered range (VAD/packet edges are not exact).
@@ -31,6 +32,9 @@ final class PlaybackASRTranscript: @unchecked Sendable {
     private var translations: [String: [Int: String]] = [:]
     private var dirty = false
     private var endSeconds: Double?
+    private var detected: String?
+    private var languageSeconds: [String: Double] = [:]
+    private var languageVotes = 0
     private var revisionValue = 0
 
     init(cacheURL: URL?) {
@@ -38,6 +42,7 @@ final class PlaybackASRTranscript: @unchecked Sendable {
         guard let cacheURL, let data = try? Data(contentsOf: cacheURL), let stored = try? JSONDecoder().decode(Stored.self, from: data) else { return }
         segments = stored.segments.sorted { $0.start < $1.start }
         endSeconds = stored.endSeconds
+        detected = stored.detectedLanguage
         covered = stored.covered.compactMap { $0.count == 2 && $0[0] <= $0[1] ? $0[0]...$0[1] : nil }
         for (version, map) in stored.translations {
             translations[version] = Dictionary(uniqueKeysWithValues: map.compactMap { key, value in Int(key).map { ($0, value) } })
@@ -71,6 +76,39 @@ final class PlaybackASRTranscript: @unchecked Sendable {
 
     func setMediaEnd(_ seconds: Double) {
         lock.lock(); endSeconds = seconds; dirty = true; lock.unlock()
+    }
+
+    // MARK: Language
+
+    /// The spoken language decided from auto-detected sentences (kept in the cache, so a replay skips detection).
+    var detectedLanguage: String? {
+        lock.lock(); defer { lock.unlock() }
+        return detected
+    }
+
+    /// Sentences needed before the language is decided, and the share of speech time the winner needs.
+    static let detectionMinimumVotes = 6
+    static let detectionShare = 0.7
+
+    /// Feeds one auto-detected sentence; returns the language once it is decided. Track tags are often wrong
+    /// (12-07 log: a Japanese film tagged eng, forced to English → nonsense), so the tag only breaks a near tie.
+    func noteDetectedLanguage(_ raw: String, seconds: Double, trackTag: String?) -> String? {
+        let code = raw.trimmingCharacters(in: CharacterSet(charactersIn: "<|>")).lowercased()
+        guard ["zh", "en", "ja", "ko", "yue"].contains(code), seconds >= 1 else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        if let detected { return detected }
+        languageSeconds[code, default: 0] += seconds
+        languageVotes += 1
+        guard languageVotes >= Self.detectionMinimumVotes else { return nil }
+        let total = languageSeconds.values.reduce(0, +)
+        let ranked = languageSeconds.sorted { $0.value > $1.value }
+        if let tag = trackTag, (languageSeconds[tag] ?? 0) / total >= 0.5 {
+            detected = tag
+        } else if ranked[0].value / total >= Self.detectionShare || languageVotes >= 20 && ranked[0].value / total >= 0.5 {
+            detected = ranked[0].key
+        }
+        if detected != nil { dirty = true }
+        return detected
     }
 
     /// Bumped on every new sentence or translation; display paths compare it to skip work.
@@ -160,7 +198,7 @@ final class PlaybackASRTranscript: @unchecked Sendable {
         guard let cacheURL else { return }
         lock.lock()
         guard dirty else { lock.unlock(); return }
-        let stored = Stored(segments: segments, covered: covered.map { [$0.lowerBound, $0.upperBound] }, translations: translations.mapValues { Dictionary(uniqueKeysWithValues: $0.map { (String($0.key), $0.value) }) }, endSeconds: endSeconds)
+        let stored = Stored(segments: segments, covered: covered.map { [$0.lowerBound, $0.upperBound] }, translations: translations.mapValues { Dictionary(uniqueKeysWithValues: $0.map { (String($0.key), $0.value) }) }, endSeconds: endSeconds, detectedLanguage: detected)
         dirty = false
         lock.unlock()
         do {
@@ -177,11 +215,26 @@ final class PlaybackASRTranscript: @unchecked Sendable {
         return "segments=\(segments.count) covered=\(covered.count) translated=\(translations.values.reduce(0) { $0 + $1.count })"
     }
 
+    static var cacheDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("OnePlayer/AISubtitles", isDirectory: true)
+    }
+
     static func cacheURL(itemId: String, mediaSourceId: String, audioStreamIndex: Int32, modelId: String, language: String) -> URL {
         let key = "\(itemId)|\(mediaSourceId)|a\(audioStreamIndex)|\(modelId)|\(language)"
         let safe = key.map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "." ? String($0) : "_" }.joined()
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("OnePlayer/AISubtitles/\(safe).json")
+        return cacheDirectory.appendingPathComponent("\(safe).json")
+    }
+
+    /// Total size of the on-disk transcript cache (cache management page).
+    static func cacheUsageBytes() -> Int64 {
+        let files = (try? FileManager.default.contentsOfDirectory(at: cacheDirectory, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        return files.reduce(0) { $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+    }
+
+    /// Deletes every cached transcript; a transcript open in a running player keeps its sentences in memory.
+    static func clearCache() throws {
+        guard FileManager.default.fileExists(atPath: cacheDirectory.path) else { return }
+        try FileManager.default.removeItem(at: cacheDirectory)
     }
 }
 

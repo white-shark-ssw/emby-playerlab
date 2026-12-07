@@ -13,8 +13,6 @@ final class AISubtitleLiveStatus: ObservableObject {
     @Published private(set) var translationVersion: String?
     @Published private(set) var translationDetail: String?
     @Published private(set) var translationFailure: String?
-    /// MPV is showing one of the file's own subtitle tracks (sid != no).
-    @Published private(set) var builtInSubtitleActive = false
     private(set) var clock: PlaybackASRClock?
 
     func begin(clock: PlaybackASRClock) {
@@ -33,10 +31,6 @@ final class AISubtitleLiveStatus: ObservableObject {
         active = false
         clock = nil
         transcript = nil
-    }
-
-    func setBuiltInSubtitleActive(_ value: Bool) {
-        if builtInSubtitleActive != value { builtInSubtitleActive = value }
     }
 
     /// Short state for the subtitle menu and panel: "双语" or nil when off.
@@ -125,9 +119,17 @@ final class AISubtitleLiveStatus: ObservableObject {
     }
 }
 
+/// What the player's subtitle panel can do with AI subtitles (MPV only).
+struct AISubtitlePanelActions {
+    let setMode: (AISubtitleSettings.DisplayMode?) -> Void
+    /// The user's recognition language for this item; nil = detect.
+    let recognitionLanguage: () -> String?
+    let setRecognitionLanguage: (String?) -> Void
+}
+
 /// AI subtitles on the player: the captions (self-drawn) and, with 屏幕调试信息 on, the phase line and red failure
 /// reasons. Sizes follow MPV's own subtitle geometry (font 55/720 of the height, margin 22/720) so the two styles
-/// compare directly; while MPV shows its own subtitle the captions sit above it.
+/// compare directly. Fully independent of MPV's own subtitle: the user places both (they may overlap).
 struct AISubtitleOverlay: View {
     @ObservedObject private var status = AISubtitleLiveStatus.shared
     @AppStorage(AISubtitleSettings.overlayEnabledKey) private var overlayEnabled = true
@@ -136,8 +138,6 @@ struct AISubtitleOverlay: View {
     @AppStorage(AISubtitleSettings.originalScaleKey) private var originalScale = AISubtitleSettings.defaultOriginalScale
     @AppStorage(AISubtitleSettings.captionOffsetKey) private var captionOffset = 0.0
     @AppStorage(AISubtitleSettings.backgroundOpacityKey) private var backgroundOpacity = AISubtitleSettings.defaultBackgroundOpacity
-    @AppStorage(PlayerSubtitleStyle.scaleKey) private var builtInScale = 1.0
-    @AppStorage(PlayerSubtitleStyle.positionOffsetKey) private var builtInOffset = 0.0
 
     private var mode: AISubtitleSettings.DisplayMode { AISubtitleSettings.DisplayMode(rawValue: modeRaw) ?? .bilingual }
 
@@ -161,9 +161,7 @@ struct AISubtitleOverlay: View {
         // Scale 1 ≈ 20 pt on an iPhone in landscape, about two thirds of MPV's default subtitle.
         let font = height * 55 / 720 * 0.62 * captionScale
         let margin = height * 22 / 720
-        // Above MPV's subtitle: its bottom offset plus room for two of its lines (55 scaled px each at its scale).
-        let builtInTop = status.builtInSubtitleActive ? height * builtInOffset / 100 + 2 * height * 55 / 720 * 1.15 * builtInScale : 0
-        let bottom = margin + builtInTop + height * captionOffset / 100
+        let bottom = margin + height * captionOffset / 100
         return VStack(spacing: 2) {
             Text(caption.0)
                 .font(.system(size: font, weight: .semibold))

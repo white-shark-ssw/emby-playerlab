@@ -1198,7 +1198,7 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         let properties: [(String, mpv_format)] = [
             ("duration", MPV_FORMAT_DOUBLE), ("time-pos", MPV_FORMAT_DOUBLE), ("pause", MPV_FORMAT_FLAG),
             ("paused-for-cache", MPV_FORMAT_FLAG), ("demuxer-cache-duration", MPV_FORMAT_DOUBLE),
-            ("current-ao", MPV_FORMAT_STRING), ("aid", MPV_FORMAT_STRING), ("sid", MPV_FORMAT_STRING), ("audio-params", MPV_FORMAT_STRING),
+            ("current-ao", MPV_FORMAT_STRING), ("aid", MPV_FORMAT_STRING), ("audio-params", MPV_FORMAT_STRING),
             ("demuxer-cache-idle", MPV_FORMAT_FLAG), ("seekable", MPV_FORMAT_FLAG), ("partially-seekable", MPV_FORMAT_FLAG),
             ("seeking", MPV_FORMAT_FLAG), ("demuxer-via-network", MPV_FORMAT_FLAG)
         ]
@@ -1372,9 +1372,10 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         let ffIndex = getStringProperty(handle: handle, name: "current-tracks/audio/ff-index").flatMap(Int32.init)
         let language = getStringProperty(handle: handle, name: "current-tracks/audio/lang")
         let startAt = reason == "validation" ? AISubtitleSettings.validationStartSeconds : 0
-        DiagnosticsLogger.shared.playback("PlaybackASR", "scheduled reason=\(reason) ffIndex=\(ffIndex.map(String.init) ?? "nil") lang=\(language ?? "nil") startAt=\(Int(startAt)) bytes=\(bridge.contentLength) size=\(integerProperty(handle: handle, name: "width"))x\(integerProperty(handle: handle, name: "height")) item=\(context?.itemId ?? "nil") hasChineseSubtitles=\(context.map { String($0.hasChineseSubtitles) } ?? "nil") mode=\(AISubtitleSettings.displayMode.rawValue)")
+        DiagnosticsLogger.shared.playback("PlaybackASR", "scheduled reason=\(reason) ffIndex=\(ffIndex.map(String.init) ?? "nil") lang=\(language ?? "nil") startAt=\(Int(startAt)) bytes=\(bridge.contentLength) size=\(integerProperty(handle: handle, name: "width"))x\(integerProperty(handle: handle, name: "height")) item=\(context?.itemId ?? "nil") hasChineseSubtitles=\(context.map { String($0.hasChineseSubtitles) } ?? "nil") mode=\(AISubtitleSettings.displayMode.rawValue) recognitionLang=\(context.flatMap { AISubtitleSettings.recognitionLanguage(itemId: $0.itemId) } ?? "detect")")
         let mediaKey = context.map { PlaybackASRMediaKey(itemId: $0.itemId, mediaSourceId: $0.mediaSourceId) }
-        let probe = PlaybackASRProbe(reader: { [session] offset, length, timeout in await session.readCachedPassively(offset: offset, length: length, timeout: timeout) }, contentLength: bridge.contentLength, audioStreamIndex: ffIndex, audioLanguage: language, clock: asrClock, readTrace: bridge.readTrace, startAt: startAt, mediaKey: mediaKey, configuration: PlaybackASRConfiguration(maxCacheWaitSeconds: AISubtitleSettings.maxCacheWaitSeconds))
+        let languageOverride = context.flatMap { AISubtitleSettings.recognitionLanguage(itemId: $0.itemId) }
+        let probe = PlaybackASRProbe(reader: { [session] offset, length, timeout in await session.readCachedPassively(offset: offset, length: length, timeout: timeout) }, contentLength: bridge.contentLength, audioStreamIndex: ffIndex, audioLanguage: language, clock: asrClock, readTrace: bridge.readTrace, startAt: startAt, mediaKey: mediaKey, languageOverride: languageOverride, configuration: PlaybackASRConfiguration(maxCacheWaitSeconds: AISubtitleSettings.maxCacheWaitSeconds))
         asrProbe = probe
         let liveStatus = AISubtitleLiveStatus.shared
         let clock = asrClock
@@ -1426,6 +1427,17 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
         asrProbe = nil
         aiTranslator?.cancel()
         aiTranslator = nil
+    }
+
+    /// 字幕设置面板「识别语言」：nil = 自动检测。只对这一集生效；正在识别时换新语言重新开始（各语言的缓存分开存）。
+    func setAIRecognitionLanguage(_ code: String?) {
+        guard let itemId = aiSubtitleContext?.itemId else { return }
+        AISubtitleSettings.setRecognitionLanguage(code, itemId: itemId)
+        queue.async { [weak self] in
+            guard let self, !self.isStopping, let handle = self.mpv, self.asrProbe != nil else { return }
+            DiagnosticsLogger.shared.playback("PlaybackASR", "menu action=recognition-language-\(code ?? "detect") restart=true")
+            self.startASRProbeIfEnabled(handle: handle, manual: true)
+        }
     }
 
     /// 字幕菜单「AI 字幕」：选一种显示方式（没在运行就启动），nil = 本次播放关闭。
@@ -1550,11 +1562,6 @@ final class MPVPlayerEngine: PlayerEngine, PlaybackPresentationEngineAdapter, Pl
             if name == "aid", let asrProbe {
                 asrProbe.updateAudioTrack(streamIndex: getStringProperty(handle: handle, name: "current-tracks/audio/ff-index").flatMap(Int32.init), language: getStringProperty(handle: handle, name: "current-tracks/audio/lang"))
             }
-        case "sid":
-            // The AI subtitle layer moves above MPV's own subtitle while one is shown.
-            let value = getStringProperty(handle: handle, name: "sid")
-            let active = value != nil && value != "no" && value != "false"
-            DispatchQueue.main.async { AISubtitleLiveStatus.shared.setBuiltInSubtitleActive(active) }
         case "demuxer-cache-idle", "seekable", "partially-seekable", "demuxer-via-network":
             var flag = Int32(0)
             if getProperty(handle: handle, name: name, format: MPV_FORMAT_FLAG, value: &flag) >= 0 { DiagnosticsLogger.shared.log("MPVNetwork", "\(name)=\(flag != 0)") }

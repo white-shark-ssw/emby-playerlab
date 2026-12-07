@@ -57,6 +57,18 @@ enum AISubtitleSettings {
         return AISubtitleTranslationEndpoint(baseURL: base, model: model, apiKey: KeychainStore.get(account: translationKeyAccount) ?? "")
     }
 
+    /// Recognition language the user picked for one item (nil = detect from the speech).
+    static let recognitionLanguages: [(code: String, title: String)] = [("ja", "日语"), ("en", "英语"), ("ko", "韩语"), ("zh", "中文"), ("yue", "粤语")]
+    private static let recognitionLanguageKey = "OnePlayer.AISubtitles.RecognitionLanguageByItem"
+    static func recognitionLanguage(itemId: String) -> String? {
+        (UserDefaults.standard.dictionary(forKey: recognitionLanguageKey) as? [String: String])?[itemId]
+    }
+    static func setRecognitionLanguage(_ code: String?, itemId: String) {
+        var map = (UserDefaults.standard.dictionary(forKey: recognitionLanguageKey) as? [String: String]) ?? [:]
+        map[itemId] = code
+        UserDefaults.standard.set(map, forKey: recognitionLanguageKey)
+    }
+
     static let promptTokensKey = "OnePlayer.AISubtitles.PromptTokens"
     static let completionTokensKey = "OnePlayer.AISubtitles.CompletionTokens"
     static func addTokenUsage(_ usage: AISubtitleTokenUsage) {
@@ -137,7 +149,7 @@ struct PlaybackASRRunReport {
     var reasons: [String] = []
 
     static let interruptions: Set<String> = ["playback-jumped", "audio-track-changed", "cancelled"]
-    static let completions: Set<String> = ["window-complete", "end-of-stream", "joined-covered"]
+    static let completions: Set<String> = ["window-complete", "end-of-stream", "joined-covered", "language-detected"]
 
     mutating func judge(configuration: PlaybackASRConfiguration) {
         reasons = []
@@ -191,6 +203,8 @@ final class PlaybackASRProbe: @unchecked Sendable {
     private let readTrace: PlaybackReadTrace?
     private let startAt: Double
     private let mediaKey: PlaybackASRMediaKey?
+    /// Recognition language picked by the user for this item; nil = detect from the speech.
+    private let languageOverride: String?
     private var transcripts: [String: PlaybackASRTranscript] = [:]
     private var active: PlaybackASRTranscript?
 
@@ -208,8 +222,9 @@ final class PlaybackASRProbe: @unchecked Sendable {
     private var modelLoaded = false
     private var memoryObserver: NSObjectProtocol?
 
-    init(reader: @escaping PassiveCacheBytes.Reader, contentLength: Int64, audioStreamIndex: Int32?, audioLanguage: String?, clock: PlaybackASRClock, readTrace: PlaybackReadTrace?, startAt: Double, mediaKey: PlaybackASRMediaKey? = nil, configuration: PlaybackASRConfiguration = PlaybackASRConfiguration()) {
+    init(reader: @escaping PassiveCacheBytes.Reader, contentLength: Int64, audioStreamIndex: Int32?, audioLanguage: String?, clock: PlaybackASRClock, readTrace: PlaybackReadTrace?, startAt: Double, mediaKey: PlaybackASRMediaKey? = nil, languageOverride: String? = nil, configuration: PlaybackASRConfiguration = PlaybackASRConfiguration()) {
         self.mediaKey = mediaKey
+        self.languageOverride = languageOverride
         self.reader = reader
         self.contentLength = contentLength
         self.audioStreamIndex = audioStreamIndex
@@ -307,7 +322,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
         let created = PlaybackASRTranscript(cacheURL: url)
         transcripts[key] = created
         let ranges = created.coveredRanges.map { String(format: "%.1f-%.1f", $0.lowerBound, $0.upperBound) }.joined(separator: ",")
-        DiagnosticsLogger.shared.playback("PlaybackASR", "transcript track=\(track.index.map(String.init) ?? "nil") model=\(modelID) lang=\(language) cache=\(url == nil ? "none" : "file") loaded \(created.sizeSummary) covered=[\(ranges)] end=\(created.mediaEnd.map { String(format: "%.1f", $0) } ?? "nil")")
+        DiagnosticsLogger.shared.playback("PlaybackASR", "transcript track=\(track.index.map(String.init) ?? "nil") model=\(modelID) lang=\(language) detected=\(created.detectedLanguage ?? "nil") cache=\(url == nil ? "none" : "file") loaded \(created.sizeSummary) covered=[\(ranges)] end=\(created.mediaEnd.map { String(format: "%.1f", $0) } ?? "nil")")
         return created
     }
 
@@ -336,8 +351,11 @@ final class PlaybackASRProbe: @unchecked Sendable {
         func currentTranscript() -> (PlaybackASRTranscript, SpeechModelDescriptor, String) {
             let track = currentTrack
             let model = SpeechModelCatalog.recognizer(forAudioLanguage: track.language)
-            let language = SpeechModelCatalog.senseVoiceLanguage(forAudioLanguage: track.language)
-            let transcript = transcript(for: track, modelID: model.id, language: language)
+            // Cache key: the user's pick, or "detect". The recognizer runs auto until the transcript has decided the
+            // language from the speech itself, then reloads forced to it (track tags lie: Japanese tagged eng).
+            let policy = languageOverride ?? "detect"
+            let transcript = transcript(for: track, modelID: model.id, language: policy)
+            let language = languageOverride ?? transcript.detectedLanguage ?? "auto"
             if shownTranscript !== transcript {
                 shownTranscript = transcript
                 lock.lock(); active = transcript; lock.unlock()
@@ -435,8 +453,9 @@ final class PlaybackASRProbe: @unchecked Sendable {
             // A seek outside the covered range or an audio-track switch starts a new run right away (the start is
             // recomputed from the coverage above).
             if outcome == "playback-jumped" || outcome == "audio-track-changed" { continue }
-            // A finished window, or one that ran into older coverage, continues where it stopped decoding.
-            if outcome == "window-complete" || outcome == "joined-covered" {
+            // A finished window, one that ran into older coverage, or one that just decided the language (the model
+            // reloads forced to it) continues where it stopped decoding.
+            if outcome == "window-complete" || outcome == "joined-covered" || outcome == "language-detected" {
                 continueFrom = report.decodedEnd
                 continue
             }
@@ -571,6 +590,11 @@ final class PlaybackASRProbe: @unchecked Sendable {
             transcript.saveIfDirty()
         }
 
+        var languageDecided = false
+        let trackTag: String? = {
+            let code = SpeechModelCatalog.senseVoiceLanguage(forAudioLanguage: track.language)
+            return code == "auto" ? nil : code
+        }()
         var nextStatusAt = 0.0
         func sendStatusIfDue() {
             let now = CACurrentMediaTime()
@@ -615,6 +639,10 @@ final class PlaybackASRProbe: @unchecked Sendable {
                 }
                 report.segments.append(recognized)
                 onStatus?(.segment(recognized))
+                if recognizer.language == "auto", !languageDecided, let decided = transcript.noteDetectedLanguage(result.language, seconds: duration, trackTag: trackTag) {
+                    languageDecided = true
+                    DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) language-detected lang=\(decided) trackTag=\(trackTag ?? "nil") at=\(String(format: "%.1f", start)) action=reload-forced")
+                }
                 nextStatusAt = 0
                 sendStatusIfDue()
                 DiagnosticsLogger.shared.playback("PlaybackASR", "run=\(number) seg=\(report.segments.count) t=\(String(format: "%.2f", start))-\(String(format: "%.2f", start + duration)) asrMs=\(Int(elapsed * 1000)) segRTF=\(String(format: "%.3f", elapsed / max(0.001, duration))) lead=\(String(format: "%.1f", lead))s lang=\(result.language) footprintMB=\(memory) availableMB=\(available) text=\"\(text)\"")
@@ -653,6 +681,7 @@ final class PlaybackASRProbe: @unchecked Sendable {
                 vadSeconds += CACurrentMediaTime() - vadStarted
                 recognize(ready)
                 updateCoverage(vadOpen: vad.isSpeechDetected)
+                if languageDecided { outcome = "language-detected"; break readLoop }
                 sendStatusIfDue()
                 peakMB = max(peakMB, Self.footprintMB())
                 if audioSeconds >= nextProgressAt {

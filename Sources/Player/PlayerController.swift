@@ -571,22 +571,27 @@ final class PlayerController: ObservableObject {
         return result
     }
 
-    /// 字幕菜单里独立的「AI 字幕」一组（仅 MPV）：关闭 / 中文 / 原文 / 双语，和上面自带字幕的勾选互不影响。
+    /// 字幕菜单里的「AI 字幕 · 双语」一行（仅 MPV），点开是系统带动效的二级菜单：原文 / 双语 / 中文 / 关闭。
+    /// 和自带字幕的勾选完全独立。
     func aiSubtitleMenu() -> UIMenuElement? {
         guard let engine = engine as? MPVPlayerEngine else { return nil }
         let running = AISubtitleLiveStatus.shared.active
         let current = AISubtitleSettings.displayMode
-        var actions: [UIMenuElement] = [UIAction(title: "关闭", state: running ? .off : .on) { _ in engine.setAISubtitles(mode: nil) }]
-        actions += AISubtitleSettings.DisplayMode.allCases.map { mode in
+        var actions: [UIMenuElement] = [AISubtitleSettings.DisplayMode.original, .bilingual, .chinese].map { mode in
             UIAction(title: mode.title, state: running && mode == current ? .on : .off) { _ in engine.setAISubtitles(mode: mode) }
         }
-        return UIMenu(title: "AI 字幕：\(running ? current.title : "关闭")", options: .displayInline, children: actions)
+        actions.append(UIAction(title: "关闭", state: running ? .off : .on) { _ in engine.setAISubtitles(mode: nil) })
+        return UIMenu(title: "AI 字幕 · \(running ? current.title : "关闭")", image: UIImage(systemName: "sparkles"), children: actions)
     }
 
-    var supportsAISubtitles: Bool { engine is MPVPlayerEngine }
-
-    func setAISubtitles(mode: AISubtitleSettings.DisplayMode?) {
-        (engine as? MPVPlayerEngine)?.setAISubtitles(mode: mode)
+    func aiSubtitlePanelActions() -> AISubtitlePanelActions? {
+        guard engine is MPVPlayerEngine else { return nil }
+        let itemId = source.itemId
+        return AISubtitlePanelActions(
+            setMode: { [weak self] mode in (self?.engine as? MPVPlayerEngine)?.setAISubtitles(mode: mode) },
+            recognitionLanguage: { AISubtitleSettings.recognitionLanguage(itemId: itemId) },
+            setRecognitionLanguage: { [weak self] code in (self?.engine as? MPVPlayerEngine)?.setAIRecognitionLanguage(code) }
+        )
     }
 
     private func makeAISubtitleContext() -> AISubtitleContext {

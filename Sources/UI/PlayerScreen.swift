@@ -254,7 +254,7 @@ private struct PlayerSessionScreen: View {
                 onRateSelected: applyBasePlaybackRate,
                 adjustmentValue: { controller.playbackAdjustment($0) },
                 onAdjustmentChanged: { controller.setPlaybackAdjustment($0, $1) },
-                onAISubtitleMode: controller.supportsAISubtitles ? { controller.setAISubtitles(mode: $0) } : nil
+                aiActions: controller.aiSubtitlePanelActions()
             )
         }
     }

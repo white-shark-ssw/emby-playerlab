@@ -9,7 +9,7 @@ struct PlayerFloatingPanelOverlay: View {
     let onRateSelected: (Double) -> Void
     let adjustmentValue: (MPVAdjustableProperty) -> Double?
     let onAdjustmentChanged: (MPVAdjustableProperty, Double) -> Void
-    let onAISubtitleMode: ((AISubtitleSettings.DisplayMode?) -> Void)?
+    let aiActions: AISubtitlePanelActions?
     let onDismiss: () -> Void
 
     var body: some View {
@@ -39,7 +39,7 @@ struct PlayerFloatingPanelOverlay: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                         .padding(.trailing, Self.trailingPanelInset)
                 case .subtitleSettings:
-                    PlayerSubtitleSettingsFloatingPanel(read: adjustmentValue, write: onAdjustmentChanged, onAISubtitleMode: onAISubtitleMode, maxHeight: geometry.size.height - 24)
+                    PlayerSubtitleSettingsFloatingPanel(read: adjustmentValue, write: onAdjustmentChanged, aiActions: aiActions, maxHeight: geometry.size.height - 24)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                         .padding(.trailing, Self.trailingPanelInset)
                 case .episodes:
@@ -294,7 +294,7 @@ private struct PlayerAudioDelayFloatingPanel: View {
 private struct PlayerSubtitleSettingsFloatingPanel: View {
     let read: (MPVAdjustableProperty) -> Double?
     let write: (MPVAdjustableProperty, Double) -> Void
-    let onAISubtitleMode: ((AISubtitleSettings.DisplayMode?) -> Void)?
+    let aiActions: AISubtitlePanelActions?
     let maxHeight: CGFloat
 
     @AppStorage(PlayerSubtitleStyle.scaleKey) private var scale = 1.0
@@ -306,6 +306,7 @@ private struct PlayerSubtitleSettingsFloatingPanel: View {
     @AppStorage(AISubtitleSettings.displayModeKey) private var aiModeRaw = AISubtitleSettings.DisplayMode.bilingual.rawValue
     @ObservedObject private var aiStatus = AISubtitleLiveStatus.shared
     @State private var delay = 0.0
+    @State private var recognitionLanguage: String?
 
     var body: some View {
         PlayerFloatingPanelChrome(width: 280, height: min(maxHeight, 560)) {
@@ -326,18 +327,22 @@ private struct PlayerSubtitleSettingsFloatingPanel: View {
                         write(.subtitleScale, 1)
                         write(.subtitlePosition, PlayerSubtitleStyle(scale: 1, positionOffset: 0).mpvPosition)
                     }
-                    if let onAISubtitleMode { aiSection(onAISubtitleMode) }
+                    if let aiActions { aiSection(aiActions) }
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 12)
                 .padding(.bottom, 4)
             }
         }
-        .onAppear { delay = read(.subtitleDelay) ?? 0 }
+        .onAppear {
+            delay = read(.subtitleDelay) ?? 0
+            recognitionLanguage = aiActions?.recognitionLanguage()
+        }
     }
 
     @ViewBuilder
-    private func aiSection(_ setMode: @escaping (AISubtitleSettings.DisplayMode?) -> Void) -> some View {
+    private func aiSection(_ actions: AISubtitlePanelActions) -> some View {
+        let setMode = actions.setMode
         Divider().background(Color.white.opacity(0.2))
         HStack {
             Text("AI 字幕").font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
@@ -353,17 +358,40 @@ private struct PlayerSubtitleSettingsFloatingPanel: View {
                 }
             }
         }
+        HStack {
+            Text("识别语言").font(.system(size: 13, weight: .medium)).foregroundColor(.white)
+            Spacer()
+            Menu {
+                Button { choose(nil, actions) } label: { if recognitionLanguage == nil { Label("自动检测", systemImage: "checkmark") } else { Text("自动检测") } }
+                ForEach(AISubtitleSettings.recognitionLanguages, id: \.code) { option in
+                    Button { choose(option.code, actions) } label: { if recognitionLanguage == option.code { Label(option.title, systemImage: "checkmark") } else { Text(option.title) } }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(AISubtitleSettings.recognitionLanguages.first { $0.code == recognitionLanguage }?.title ?? "自动检测")
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold))
+                }
+                .font(.system(size: 13))
+                .foregroundColor(.white.opacity(0.75))
+            }
+        }
         PlayerAdjustmentRow(title: "AI 字幕大小", value: $aiScale, range: 0.5...2.5, step: 0.05, format: { String(format: "%.2f", $0) }) { _ in }
         PlayerAdjustmentRow(title: "双语原文大小", value: $aiOriginalScale, range: 0.5...1.2, step: 0.05, format: { String(format: "%.2f", $0) }) { _ in }
         PlayerAdjustmentRow(title: "AI 垂直位置", value: $aiOffset, range: -10...60, step: 1, format: { String(format: "%.0f", $0) }) { _ in }
         PlayerAdjustmentRow(title: "AI 背景深浅", value: $aiBackground, range: 0...0.9, step: 0.05, format: { String(format: "%.0f%%", $0 * 100) }) { _ in }
-        PlayerAdjustmentNote(text: "自带字幕显示时，AI 字幕自动排在它上方；垂直位置在此基础上再抬高。")
+        PlayerAdjustmentNote(text: "识别语言只对这一集生效；自动检测会先听几句再固定语言。AI 字幕和自带字幕各自调整，互不影响。")
         PlayerAdjustmentResetButton {
             aiScale = 1
             aiOriginalScale = AISubtitleSettings.defaultOriginalScale
             aiOffset = 0
             aiBackground = AISubtitleSettings.defaultBackgroundOpacity
         }
+    }
+
+    private func choose(_ code: String?, _ actions: AISubtitlePanelActions) {
+        guard code != recognitionLanguage else { return }
+        recognitionLanguage = code
+        actions.setRecognitionLanguage(code)
     }
 
     private func modeButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
