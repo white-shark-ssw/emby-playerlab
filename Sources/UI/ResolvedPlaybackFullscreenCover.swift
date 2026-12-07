@@ -99,11 +99,6 @@ private final class DismissAwareHostingController<Content: View>: UIHostingContr
     var onDismissed: (() -> Void)?
     private var didNotifyDismissed = false
 
-    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
-        _ = PlayerRotationAnimator.viewWillTransition(in: self, to: size, with: coordinator)
-        super.viewWillTransition(to: size, with: coordinator)
-    }
-
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         guard !didNotifyDismissed, presentingViewController == nil || isBeingDismissed else { return }

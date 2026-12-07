@@ -43,6 +43,7 @@
 - 切回 App：恢复 `vid` 后对音频位置做一次 `absolute+exact` seek，等 playback-restart 再交接；期间桥接画面冻结；MPV 就绪 0.4 秒后 gate 仍未释放就 replay surface 重试。
 - PiP 快进：MPV 落到关键帧（前一关键帧更近时也 snap），PiP 不做整 GOP 预解码；关键帧查询预算 150 ms。等待 MPV 落地期间忽略 AVKit 的 setPlaying(false)，其余系统暂停延后 150 ms，被 skip 取消。
 - 旋转：`CAMetalLayer.contentsGravity = .resizeAspect`，drawable 滞后时不拉伸。
+- 暂停时旋转（PR #325）：MPVKit 的 moltenvk 上下文没有 resize 事件，MPV 只在 VO 重配时读 `drawableSize`。暂停且需重排时先把 drawableSize 设为目标尺寸，临时比例用当前显示比例 ×1.005，等 `dwidth×dheight` 变了（VO 已重配）再切回目标比例。不要用 1:1 临时比例（暂停时会停在屏幕上约 0.7s），也不要在 VO 重配前切回。
 - 自动画中画（设置项，默认关）：播放中预备 PiP 会话（采样管线只解一帧后暂停，承载层放在 MPV 画面下方），`canStartPictureInPictureAutomaticallyFromInline` 交给系统在进后台时启动；willStart 时把采样管线 seek 到 MPV 当前位置再放开，didStart 后照常 `vid=no`，不再调 suspend。
 - 前后台生命周期：播放页由 UIKit 模态的 UIHostingController 承载，SwiftUI `scenePhase` 不更新，挂起暂停 / 回前台播放必须监听 `UIApplication` 通知。“回到前台自动播放”独立于挂起暂停：进过后台（非 PiP）回来时，手动暂停的也恢复。非 PiP 进后台时关视频轨（`vid=no`），回前台重开视频轨并精确 seek 后再恢复播放，之后展示闸门若仍 hold 就 replay 一次：iOS 后台会作废 VideoToolbox 会话，否则 MPV 会掉到软解。
 
