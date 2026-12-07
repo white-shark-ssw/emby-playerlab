@@ -16,7 +16,7 @@ struct PlayerTrackMenuButton: UIViewRepresentable {
     let trackProvider: () -> [PlayerSelectableTrack]
     let onSelect: (PlayerSelectableTrack) -> Void
     let extraActions: [PlayerTrackMenuAction]
-    /// Extra submenu built each time the menu opens (subtitle menu: AI 字幕).
+    /// Extra section built each time the menu opens (subtitle menu: AI 字幕 group).
     var submenuProvider: (() -> UIMenuElement?)?
     let onMenuVisibilityChanged: (Bool) -> Void
 
@@ -59,7 +59,7 @@ struct PlayerTrackMenuButton: UIViewRepresentable {
             }
             if trackItems.isEmpty { trackItems = [UIAction(title: "没有可用的\(parent.kind.title)", attributes: .disabled) { _ in }] }
             var elements: [UIMenuElement] = [UIMenu(title: "", options: .displayInline, children: trackItems)]
-            if let submenu = parent.submenuProvider?() { elements.append(UIMenu(title: "", options: .displayInline, children: [submenu])) }
+            if let section = parent.submenuProvider?() { elements.append(section) }
             let extras = parent.extraActions.map { extra in UIAction(title: extra.title, image: UIImage(systemName: extra.systemImage)) { _ in extra.handler() } }
             if !extras.isEmpty { elements.append(UIMenu(title: "", options: .displayInline, children: extras)) }
             return elements

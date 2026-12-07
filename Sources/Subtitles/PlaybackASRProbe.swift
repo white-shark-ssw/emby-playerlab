@@ -39,9 +39,13 @@ enum AISubtitleSettings {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: displayModeKey) }
     }
 
-    /// How captions reach the screen: self-drawn SwiftUI layer (default) or an SRT fed to MPV with sub-reload.
-    static let renderThroughMPVKey = "OnePlayer.AISubtitles.RenderThroughMPV"
-    static var renderThroughMPV: Bool { UserDefaults.standard.bool(forKey: renderThroughMPVKey) }
+    /// AI caption style (independent of MPV's own subtitle style).
+    static let captionScaleKey = "OnePlayer.AISubtitles.CaptionScale"
+    static let originalScaleKey = "OnePlayer.AISubtitles.OriginalScale"
+    static let captionOffsetKey = "OnePlayer.AISubtitles.CaptionOffset"
+    static let backgroundOpacityKey = "OnePlayer.AISubtitles.BackgroundOpacity"
+    static let defaultOriginalScale = 0.8
+    static let defaultBackgroundOpacity = 0.35
 
     static let translationBaseURLKey = "OnePlayer.AISubtitles.TranslationBaseURL"
     static let translationModelKey = "OnePlayer.AISubtitles.TranslationModel"

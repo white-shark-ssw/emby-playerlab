@@ -6,7 +6,6 @@ struct AISubtitleSettingsView: View {
     @AppStorage(AISubtitleSettings.overlayEnabledKey) private var overlayEnabled = true
     @AppStorage(AISubtitleSettings.autoGenerateKey) private var autoGenerate = false
     @AppStorage(AISubtitleSettings.displayModeKey) private var modeRaw = AISubtitleSettings.DisplayMode.bilingual.rawValue
-    @AppStorage(AISubtitleSettings.renderThroughMPVKey) private var renderThroughMPV = false
     @AppStorage(AISubtitleSettings.translationBaseURLKey) private var baseURL = AISubtitleTranslationEndpoint.deepSeekBaseURL
     @AppStorage(AISubtitleSettings.translationModelKey) private var model = AISubtitleTranslationEndpoint.deepSeekModel
     @AppStorage(AISubtitleSettings.promptTokensKey) private var promptTokens = 0
@@ -18,12 +17,11 @@ struct AISubtitleSettingsView: View {
 
     var body: some View {
         Form {
-            Section(header: Text("AI 字幕"), footer: Text("打开“自动生成”后，没有中文字幕的片子开始播放就在本机识别对白并翻译；也可以在播放器的字幕菜单里选“AI 字幕”手动打开或关闭。识别结果和译文保存在本机，再次播放同一集直接读取，不再识别也不消耗 tokens。")) {
+            Section(header: Text("AI 字幕"), footer: Text("打开“自动生成”后，没有中文字幕的片子开始播放就在本机识别对白并翻译；也可以在播放器的字幕菜单里选“AI 字幕”手动打开或关闭；字幕大小、位置在播放器的“字幕设置”里调。识别结果和译文保存在本机，再次播放同一集直接读取，不再识别也不消耗 tokens。")) {
                 Toggle("自动生成 AI 字幕", isOn: $autoGenerate)
                 Picker("显示", selection: $modeRaw) {
                     ForEach(AISubtitleSettings.DisplayMode.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
                 }
-                Toggle("用 MPV 字幕轨显示（对比测试）", isOn: $renderThroughMPV)
             }
             .onePlayerRowBackground()
             Section(header: Text("翻译服务"), footer: Text("兼容 OpenAI 接口（默认 DeepSeek）。API Key 只保存在本机钥匙串。")) {
@@ -47,8 +45,12 @@ struct AISubtitleSettingsView: View {
                 Button("清零用量") { promptTokens = 0; completionTokens = 0 }
             }
             .onePlayerRowBackground()
-            Section(header: Text("识别验证（实验）"), footer: Text("打开后，播放时在手机本地连续识别对白，结果写入播放日志（实时率、内存、领先秒数和识别原文）。打开“屏幕调试信息”时，画面左上角显示当前阶段和失败原因（红字），识别出的原文直接显示为字幕。音频只从已缓存的数据读取，不额外请求网络。设了起始时间时，播放走到该时间点才开始识别；为 0 时从当前位置开始。拖动进度或切换音轨后在新位置、新音轨上重新开始；定位或读取失败 3 秒后自动重试；可用内存低于 600 MB 时停止识别。")) {
-                Toggle("播放时运行识别验证", isOn: $validationEnabled)
+            Section(header: Text("识别模型"), footer: Text("模型首次使用前下载到本机，不随 App 安装。")) {
+                ForEach(SpeechModelCatalog.all) { model in modelRow(model) }
+            }
+            .onePlayerRowBackground()
+            Section(header: Text("调试"), footer: Text("“每次播放都识别”只用于测试：不管片子有没有中文字幕都会启动，平时请关掉，用上面的自动生成或字幕菜单。识别过程写入播放日志（实时率、内存、领先秒数和识别原文）。打开“屏幕调试信息”时，画面左上角显示当前阶段和失败原因（红字）。音频只从已缓存的数据读取，不额外请求网络。设了起始时间时，播放走到该时间点才开始识别；为 0 时从当前位置开始。拖动进度或切换音轨后在新位置、新音轨上重新开始；定位或读取失败 3 秒后自动重试；可用内存低于 600 MB 时停止识别。")) {
+                Toggle("每次播放都识别（测试）", isOn: $validationEnabled)
                 Toggle("屏幕调试信息", isOn: $overlayEnabled)
                 HStack {
                     Text("从")
@@ -59,10 +61,6 @@ struct AISubtitleSettingsView: View {
                     Spacer()
                     if startSeconds > 0 { Button("清除") { startSeconds = 0 } }
                 }
-            }
-            .onePlayerRowBackground()
-            Section(header: Text("识别模型"), footer: Text("模型首次使用前下载到本机，不随 App 安装。")) {
-                ForEach(SpeechModelCatalog.all) { model in modelRow(model) }
             }
             .onePlayerRowBackground()
         }

@@ -9,6 +9,7 @@ struct PlayerFloatingPanelOverlay: View {
     let onRateSelected: (Double) -> Void
     let adjustmentValue: (MPVAdjustableProperty) -> Double?
     let onAdjustmentChanged: (MPVAdjustableProperty, Double) -> Void
+    let onAISubtitleMode: ((AISubtitleSettings.DisplayMode?) -> Void)?
     let onDismiss: () -> Void
 
     var body: some View {
@@ -38,7 +39,7 @@ struct PlayerFloatingPanelOverlay: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                         .padding(.trailing, Self.trailingPanelInset)
                 case .subtitleSettings:
-                    PlayerSubtitleSettingsFloatingPanel(read: adjustmentValue, write: onAdjustmentChanged)
+                    PlayerSubtitleSettingsFloatingPanel(read: adjustmentValue, write: onAdjustmentChanged, onAISubtitleMode: onAISubtitleMode, maxHeight: geometry.size.height - 24)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                         .padding(.trailing, Self.trailingPanelInset)
                 case .episodes:
@@ -293,35 +294,88 @@ private struct PlayerAudioDelayFloatingPanel: View {
 private struct PlayerSubtitleSettingsFloatingPanel: View {
     let read: (MPVAdjustableProperty) -> Double?
     let write: (MPVAdjustableProperty, Double) -> Void
+    let onAISubtitleMode: ((AISubtitleSettings.DisplayMode?) -> Void)?
+    let maxHeight: CGFloat
 
     @AppStorage(PlayerSubtitleStyle.scaleKey) private var scale = 1.0
     @AppStorage(PlayerSubtitleStyle.positionOffsetKey) private var positionOffset = 0.0
+    @AppStorage(AISubtitleSettings.captionScaleKey) private var aiScale = 1.0
+    @AppStorage(AISubtitleSettings.originalScaleKey) private var aiOriginalScale = AISubtitleSettings.defaultOriginalScale
+    @AppStorage(AISubtitleSettings.captionOffsetKey) private var aiOffset = 0.0
+    @AppStorage(AISubtitleSettings.backgroundOpacityKey) private var aiBackground = AISubtitleSettings.defaultBackgroundOpacity
+    @AppStorage(AISubtitleSettings.displayModeKey) private var aiModeRaw = AISubtitleSettings.DisplayMode.bilingual.rawValue
+    @ObservedObject private var aiStatus = AISubtitleLiveStatus.shared
     @State private var delay = 0.0
 
     var body: some View {
-        PlayerFloatingPanelChrome(width: 280) {
-            VStack(alignment: .leading, spacing: 12) {
-                PlayerAdjustmentPanelTitle(title: "字幕设置")
-                PlayerAdjustmentRow(title: "字幕延迟", value: $delay, range: -10...10, step: 0.1, format: { String(format: "%.1fs", $0) }) { write(.subtitleDelay, $0) }
-                PlayerAdjustmentRow(title: "字幕大小", value: $scale, range: 0.5...2.5, step: 0.05, format: { String(format: "%.2f", $0) }) { write(.subtitleScale, $0) }
-                PlayerAdjustmentRow(title: "垂直位置", value: $positionOffset, range: -10...50, step: 1, format: { String(format: "%.0f", $0) }) {
-                    write(.subtitlePosition, PlayerSubtitleStyle(scale: scale, positionOffset: $0).mpvPosition)
+        PlayerFloatingPanelChrome(width: 280, height: min(maxHeight, 560)) {
+            ScrollView(showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 12) {
+                    PlayerAdjustmentPanelTitle(title: "字幕设置")
+                    PlayerAdjustmentRow(title: "字幕延迟", value: $delay, range: -10...10, step: 0.1, format: { String(format: "%.1fs", $0) }) { write(.subtitleDelay, $0) }
+                    PlayerAdjustmentRow(title: "字幕大小", value: $scale, range: 0.5...2.5, step: 0.05, format: { String(format: "%.2f", $0) }) { write(.subtitleScale, $0) }
+                    PlayerAdjustmentRow(title: "垂直位置", value: $positionOffset, range: -10...50, step: 1, format: { String(format: "%.0f", $0) }) {
+                        write(.subtitlePosition, PlayerSubtitleStyle(scale: scale, positionOffset: $0).mpvPosition)
+                    }
+                    PlayerAdjustmentNote(text: "延迟只对本次播放生效；大小和位置会记住。")
+                    PlayerAdjustmentResetButton {
+                        delay = 0
+                        scale = 1
+                        positionOffset = 0
+                        write(.subtitleDelay, 0)
+                        write(.subtitleScale, 1)
+                        write(.subtitlePosition, PlayerSubtitleStyle(scale: 1, positionOffset: 0).mpvPosition)
+                    }
+                    if let onAISubtitleMode { aiSection(onAISubtitleMode) }
                 }
-                PlayerAdjustmentNote(text: "延迟只对本次播放生效；大小和位置会记住。")
-                PlayerAdjustmentResetButton {
-                    delay = 0
-                    scale = 1
-                    positionOffset = 0
-                    write(.subtitleDelay, 0)
-                    write(.subtitleScale, 1)
-                    write(.subtitlePosition, PlayerSubtitleStyle(scale: 1, positionOffset: 0).mpvPosition)
-                }
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+                .padding(.bottom, 4)
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 12)
-            .padding(.bottom, 4)
         }
         .onAppear { delay = read(.subtitleDelay) ?? 0 }
+    }
+
+    @ViewBuilder
+    private func aiSection(_ setMode: @escaping (AISubtitleSettings.DisplayMode?) -> Void) -> some View {
+        Divider().background(Color.white.opacity(0.2))
+        HStack {
+            Text("AI 字幕").font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
+            Spacer()
+            Text(aiStatus.activeModeTitle.map { "已开启 · \($0)" } ?? "已关闭").font(.system(size: 13)).foregroundColor(.white.opacity(0.55))
+        }
+        HStack(spacing: 6) {
+            modeButton("关闭", selected: !aiStatus.active) { setMode(nil) }
+            ForEach(AISubtitleSettings.DisplayMode.allCases, id: \.rawValue) { mode in
+                modeButton(mode.title, selected: aiStatus.active && aiModeRaw == mode.rawValue) {
+                    aiModeRaw = mode.rawValue
+                    setMode(mode)
+                }
+            }
+        }
+        PlayerAdjustmentRow(title: "AI 字幕大小", value: $aiScale, range: 0.5...2.5, step: 0.05, format: { String(format: "%.2f", $0) }) { _ in }
+        PlayerAdjustmentRow(title: "双语原文大小", value: $aiOriginalScale, range: 0.5...1.2, step: 0.05, format: { String(format: "%.2f", $0) }) { _ in }
+        PlayerAdjustmentRow(title: "AI 垂直位置", value: $aiOffset, range: -10...60, step: 1, format: { String(format: "%.0f", $0) }) { _ in }
+        PlayerAdjustmentRow(title: "AI 背景深浅", value: $aiBackground, range: 0...0.9, step: 0.05, format: { String(format: "%.0f%%", $0 * 100) }) { _ in }
+        PlayerAdjustmentNote(text: "自带字幕显示时，AI 字幕自动排在它上方；垂直位置在此基础上再抬高。")
+        PlayerAdjustmentResetButton {
+            aiScale = 1
+            aiOriginalScale = AISubtitleSettings.defaultOriginalScale
+            aiOffset = 0
+            aiBackground = AISubtitleSettings.defaultBackgroundOpacity
+        }
+    }
+
+    private func modeButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                .foregroundColor(selected ? .black : .white)
+                .frame(maxWidth: .infinity, minHeight: 28)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(selected ? Color.white : Color.white.opacity(0.14)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

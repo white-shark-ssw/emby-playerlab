@@ -253,7 +253,8 @@ private struct PlayerSessionScreen: View {
                 currentRate: sessionOverrides.basePlaybackRate,
                 onRateSelected: applyBasePlaybackRate,
                 adjustmentValue: { controller.playbackAdjustment($0) },
-                onAdjustmentChanged: { controller.setPlaybackAdjustment($0, $1) }
+                onAdjustmentChanged: { controller.setPlaybackAdjustment($0, $1) },
+                onAISubtitleMode: controller.supportsAISubtitles ? { controller.setAISubtitles(mode: $0) } : nil
             )
         }
     }

@@ -571,16 +571,22 @@ final class PlayerController: ObservableObject {
         return result
     }
 
-    /// 字幕菜单里的「AI 字幕」子菜单（仅 MPV）：中文 / 原文 / 双语 / 关闭。
+    /// 字幕菜单里独立的「AI 字幕」一组（仅 MPV）：关闭 / 中文 / 原文 / 双语，和上面自带字幕的勾选互不影响。
     func aiSubtitleMenu() -> UIMenuElement? {
         guard let engine = engine as? MPVPlayerEngine else { return nil }
         let running = AISubtitleLiveStatus.shared.active
         let current = AISubtitleSettings.displayMode
-        var actions: [UIMenuElement] = AISubtitleSettings.DisplayMode.allCases.map { mode in
+        var actions: [UIMenuElement] = [UIAction(title: "关闭", state: running ? .off : .on) { _ in engine.setAISubtitles(mode: nil) }]
+        actions += AISubtitleSettings.DisplayMode.allCases.map { mode in
             UIAction(title: mode.title, state: running && mode == current ? .on : .off) { _ in engine.setAISubtitles(mode: mode) }
         }
-        actions.append(UIAction(title: "关闭", state: running ? .off : .on) { _ in engine.setAISubtitles(mode: nil) })
-        return UIMenu(title: "AI 字幕", image: UIImage(systemName: "sparkles"), children: actions)
+        return UIMenu(title: "AI 字幕：\(running ? current.title : "关闭")", options: .displayInline, children: actions)
+    }
+
+    var supportsAISubtitles: Bool { engine is MPVPlayerEngine }
+
+    func setAISubtitles(mode: AISubtitleSettings.DisplayMode?) {
+        (engine as? MPVPlayerEngine)?.setAISubtitles(mode: mode)
     }
 
     private func makeAISubtitleContext() -> AISubtitleContext {

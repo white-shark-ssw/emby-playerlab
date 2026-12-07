@@ -13,6 +13,8 @@ final class AISubtitleLiveStatus: ObservableObject {
     @Published private(set) var translationVersion: String?
     @Published private(set) var translationDetail: String?
     @Published private(set) var translationFailure: String?
+    /// MPV is showing one of the file's own subtitle tracks (sid != no).
+    @Published private(set) var builtInSubtitleActive = false
     private(set) var clock: PlaybackASRClock?
 
     func begin(clock: PlaybackASRClock) {
@@ -31,6 +33,15 @@ final class AISubtitleLiveStatus: ObservableObject {
         active = false
         clock = nil
         transcript = nil
+    }
+
+    func setBuiltInSubtitleActive(_ value: Bool) {
+        if builtInSubtitleActive != value { builtInSubtitleActive = value }
+    }
+
+    /// Short state for the subtitle menu and panel: "双语" or nil when off.
+    var activeModeTitle: String? {
+        active ? AISubtitleSettings.displayMode.title : nil
     }
 
     func setTranslation(version: String?, failure: String?) {
@@ -114,71 +125,88 @@ final class AISubtitleLiveStatus: ObservableObject {
     }
 }
 
-/// AI subtitles on the player: the captions (self-drawn, option B) and, with 屏幕调试信息 on, the phase line and red
-/// failure reasons.
+/// AI subtitles on the player: the captions (self-drawn) and, with 屏幕调试信息 on, the phase line and red failure
+/// reasons. Sizes follow MPV's own subtitle geometry (font 55/720 of the height, margin 22/720) so the two styles
+/// compare directly; while MPV shows its own subtitle the captions sit above it.
 struct AISubtitleOverlay: View {
     @ObservedObject private var status = AISubtitleLiveStatus.shared
     @AppStorage(AISubtitleSettings.overlayEnabledKey) private var overlayEnabled = true
     @AppStorage(AISubtitleSettings.displayModeKey) private var modeRaw = AISubtitleSettings.DisplayMode.bilingual.rawValue
-    @AppStorage(AISubtitleSettings.renderThroughMPVKey) private var renderThroughMPV = false
+    @AppStorage(AISubtitleSettings.captionScaleKey) private var captionScale = 1.0
+    @AppStorage(AISubtitleSettings.originalScaleKey) private var originalScale = AISubtitleSettings.defaultOriginalScale
+    @AppStorage(AISubtitleSettings.captionOffsetKey) private var captionOffset = 0.0
+    @AppStorage(AISubtitleSettings.backgroundOpacityKey) private var backgroundOpacity = AISubtitleSettings.defaultBackgroundOpacity
+    @AppStorage(PlayerSubtitleStyle.scaleKey) private var builtInScale = 1.0
+    @AppStorage(PlayerSubtitleStyle.positionOffsetKey) private var builtInOffset = 0.0
 
     private var mode: AISubtitleSettings.DisplayMode { AISubtitleSettings.DisplayMode(rawValue: modeRaw) ?? .bilingual }
 
     var body: some View {
         if status.active {
-            ZStack {
-                if overlayEnabled {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(status.phase).foregroundColor(.white)
-                        if let detail = status.detail { Text(detail).foregroundColor(.white.opacity(0.85)) }
-                        if let detail = status.translationDetail { Text(detail).foregroundColor(.white.opacity(0.85)) }
-                        if let failure = status.failure {
-                            Text(failure).foregroundColor(Color(red: 1, green: 0.35, blue: 0.35))
-                        }
-                        if let failure = status.translationFailure {
-                            Text(failure).foregroundColor(Color(red: 1, green: 0.35, blue: 0.35))
-                        }
-                        if status.failure != nil || status.translationFailure != nil {
-                            Text("可以停止测试，导出播放日志发给我").foregroundColor(.white.opacity(0.75))
-                        }
-                    }
-                    .font(.system(size: 12, weight: .medium, design: .monospaced))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(Color.black.opacity(0.55))
-                    .cornerRadius(6)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(.top, 56)
-                    .padding(.leading, 12)
-                }
-
-                if !renderThroughMPV {
+            GeometryReader { geometry in
+                ZStack {
+                    if overlayEnabled { debugPanel }
                     TimelineView(.periodic(from: .now, by: 0.25)) { _ in
                         if let caption = status.clock.flatMap({ status.caption(at: $0.snapshot.position, mode: mode) }) {
-                            VStack(spacing: 2) {
-                                Text(caption.0)
-                                    .font(.system(size: 19, weight: .semibold))
-                                if let second = caption.1 {
-                                    Text(second)
-                                        .font(.system(size: 14, weight: .medium))
-                                        .foregroundColor(.white.opacity(0.85))
-                                }
-                            }
-                            .foregroundColor(.white)
-                            .shadow(color: .black, radius: 2)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Color.black.opacity(0.35))
-                            .cornerRadius(4)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                            .padding(.bottom, 64)
-                            .padding(.horizontal, 24)
+                            captionView(caption, height: geometry.size.height)
                         }
                     }
                 }
             }
             .allowsHitTesting(false)
         }
+    }
+
+    private func captionView(_ caption: (String, String?), height: CGFloat) -> some View {
+        // Scale 1 ≈ 20 pt on an iPhone in landscape, about two thirds of MPV's default subtitle.
+        let font = height * 55 / 720 * 0.62 * captionScale
+        let margin = height * 22 / 720
+        // Above MPV's subtitle: its bottom offset plus room for two of its lines (55 scaled px each at its scale).
+        let builtInTop = status.builtInSubtitleActive ? height * builtInOffset / 100 + 2 * height * 55 / 720 * 1.15 * builtInScale : 0
+        let bottom = margin + builtInTop + height * captionOffset / 100
+        return VStack(spacing: 2) {
+            Text(caption.0)
+                .font(.system(size: font, weight: .semibold))
+            if let second = caption.1 {
+                Text(second)
+                    .font(.system(size: font * originalScale, weight: .medium))
+                    .foregroundColor(.white.opacity(0.85))
+            }
+        }
+        .foregroundColor(.white)
+        .shadow(color: .black, radius: 2)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(Color.black.opacity(backgroundOpacity))
+        .cornerRadius(4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .padding(.bottom, max(0, bottom))
+        .padding(.horizontal, 24)
+    }
+
+    private var debugPanel: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(status.phase).foregroundColor(.white)
+            if let detail = status.detail { Text(detail).foregroundColor(.white.opacity(0.85)) }
+            if let detail = status.translationDetail { Text(detail).foregroundColor(.white.opacity(0.85)) }
+            if let failure = status.failure {
+                Text(failure).foregroundColor(Color(red: 1, green: 0.35, blue: 0.35))
+            }
+            if let failure = status.translationFailure {
+                Text(failure).foregroundColor(Color(red: 1, green: 0.35, blue: 0.35))
+            }
+            if status.failure != nil || status.translationFailure != nil {
+                Text("可以停止测试，导出播放日志发给我").foregroundColor(.white.opacity(0.75))
+            }
+        }
+        .font(.system(size: 12, weight: .medium, design: .monospaced))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(Color.black.opacity(0.55))
+        .cornerRadius(6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.top, 56)
+        .padding(.leading, 12)
     }
 }

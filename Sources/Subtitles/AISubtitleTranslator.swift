@@ -62,7 +62,8 @@ final class AISubtitleTranslator: @unchecked Sendable {
     static let batchMinimum = 20
     static let batchMaximum = 30
     /// A batch goes out early when its first sentence is this close to the playhead.
-    static let urgentLeadSeconds = 25.0
+    /// Recognition runs about 50-60 s ahead (Build390 log: batches of 3-8 with 25 s, lead down to 4.5 s).
+    static let urgentLeadSeconds = 45.0
     static let contextBefore = 5
     static let contextAfter = 3
     /// A gap longer than this ends a scene: a batch does not cross it.
@@ -285,7 +286,7 @@ final class AISubtitleTranslator: @unchecked Sendable {
     }
 }
 
-/// Caption text for a sentence in the chosen display mode; shared by the overlay and the MPV SRT path.
+/// Caption text for a sentence in the chosen display mode.
 enum AISubtitleCaption {
     static func text(_ segment: PlaybackASRTranscript.Segment, transcript: PlaybackASRTranscript, version: String?, mode: AISubtitleSettings.DisplayMode) -> String {
         let zh = version.flatMap { transcript.translation(of: segment.id, version: $0) }.flatMap { $0.isEmpty ? nil : $0 }
@@ -296,15 +297,4 @@ enum AISubtitleCaption {
         }
     }
 
-    static func srt(transcript: PlaybackASRTranscript, version: String?, mode: AISubtitleSettings.DisplayMode) -> String {
-        func stamp(_ seconds: Double) -> String {
-            let ms = Int((max(0, seconds) * 1000).rounded())
-            return String(format: "%02d:%02d:%02d,%03d", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
-        }
-        var lines: [String] = []
-        for (index, segment) in transcript.allSegments.enumerated() {
-            lines.append("\(index + 1)\n\(stamp(segment.start)) --> \(stamp(segment.end + 0.5))\n\(text(segment, transcript: transcript, version: version, mode: mode))\n")
-        }
-        return lines.joined(separator: "\n")
-    }
 }

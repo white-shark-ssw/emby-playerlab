@@ -106,6 +106,7 @@ struct PlayerControlPanelSheet: View {
     let onRateSelected: (Double) -> Void
     let adjustmentValue: (MPVAdjustableProperty) -> Double?
     let onAdjustmentChanged: (MPVAdjustableProperty, Double) -> Void
+    var onAISubtitleMode: ((AISubtitleSettings.DisplayMode?) -> Void)?
 
     @Environment(\.presentationMode) private var presentationMode
 
@@ -120,6 +121,7 @@ struct PlayerControlPanelSheet: View {
                 onRateSelected: onRateSelected,
                 adjustmentValue: adjustmentValue,
                 onAdjustmentChanged: onAdjustmentChanged,
+                onAISubtitleMode: onAISubtitleMode,
                 onDismiss: dismiss
             )
             .playerFloatingPanelPresentation()
